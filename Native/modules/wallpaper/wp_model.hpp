@@ -19,7 +19,7 @@ struct Wallpaper {
     bool online = false;                          // обоям разрешён выход в интернет
     std::vector<Param> params;
     std::map<std::string, std::string> values;
-    bool tmpl = false, overlay = false;
+    bool tmpl = false, overlay = false, editor = false;   // editor — у обоев есть своё окно-редактор (студия, «Терминал»)
     std::string background;                       // обои под прозрачным слоем
     std::vector<std::string> telemetry;           // sys, audio, media, input, journal, weather
     std::wstring dir;

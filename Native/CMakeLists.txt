@@ -93,7 +93,7 @@ gs_embed_tree(${CMAKE_BINARY_DIR}/wp_assets.cpp kWpAssets ${CMAKE_SOURCE_DIR}/mo
 add_library(mod_wallpaper STATIC modules/wallpaper/wp_model.cpp modules/wallpaper/wp_telemetry.cpp modules/wallpaper/wp_controller.cpp
   modules/wallpaper/wallpaper_module.cpp modules/wallpaper/wallpaper_test.cpp ${CMAKE_BINARY_DIR}/wp_assets.cpp)
 target_include_directories(mod_wallpaper PUBLIC modules/wallpaper)
-target_link_libraries(mod_wallpaper PUBLIC gscore winhttp iphlpapi dwmapi shell32 ole32 uuid)
+target_link_libraries(mod_wallpaper PUBLIC gscore winhttp iphlpapi dwmapi shell32 ole32 uuid comdlg32)
 
 add_library(mod_taskbar STATIC modules/taskbar/tb_logic.cpp modules/taskbar/tb_settings.cpp modules/taskbar/tb_engine.cpp modules/taskbar/tb_overlay.cpp
   modules/taskbar/tb_registry.cpp modules/taskbar/taskbar_module.cpp modules/taskbar/logic_test.cpp)

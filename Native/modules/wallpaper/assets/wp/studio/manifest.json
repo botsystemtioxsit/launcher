@@ -1,0 +1,15 @@
+{
+  "Id": "studio",
+  "Title": "Студия обоев",
+  "Type": "html",
+  "Entry": "index.html",
+  "Description": "Свои живые обои с нуля: слои (текст, часы, картинки, видео, фигуры, частицы, эквалайзер), эффекты, перетаскивание мышью, отмена действий. Нажмите «Новая сцена в студии».",
+  "Author": "Ghost Shell",
+  "Version": 1,
+  "Template": true,
+  "Editor": true,
+  "Telemetry": ["sys", "audio"],
+  "Params": [
+    { "Key": "layout", "Label": "Сцена", "Type": "layout", "Default": "" }
+  ]
+}

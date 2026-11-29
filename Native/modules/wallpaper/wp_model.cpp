@@ -81,7 +81,7 @@ static Wallpaper fromJson(const Json& j) {
     Wallpaper w;
     w.id = j.str("Id"); w.title = j.str("Title"); w.type = j.str("Type", "html"); w.entry = j.str("Entry", "index.html");
     w.description = j.str("Description"); w.author = j.str("Author"); w.source = j.str("Source"); w.version = j.num("Version", 1);
-    w.online = j.boolean("Online"); w.tmpl = j.boolean("Template"); w.overlay = j.boolean("Overlay"); w.background = j.str("Background");
+    w.online = j.boolean("Online"); w.tmpl = j.boolean("Template"); w.overlay = j.boolean("Overlay"); w.editor = j.boolean("Editor"); w.background = j.str("Background");
     if (auto* ps = j.get("Params")) if (ps->t == Json::Arr) for (auto& pj : ps->a) {
         Param p; p.key = pj.str("Key"); p.label = pj.str("Label"); p.type = pj.str("Type", "range");
         if (auto* o = pj.get("Options")) if (o->t == Json::Arr) for (auto& x : o->a) p.options.push_back(jstr(x));
@@ -110,7 +110,7 @@ static Json toJson(const Wallpaper& w) {
     j.set("Params", ps);
     Json vs = Json::Object(); for (auto& kv : w.values) vs.set(kv.first, Json::String(kv.second));
     j.set("Values", vs);
-    j.set("Template", Json::Boolean(w.tmpl)); j.set("Overlay", Json::Boolean(w.overlay)); j.set("Background", Json::String(w.background));
+    j.set("Template", Json::Boolean(w.tmpl)); j.set("Overlay", Json::Boolean(w.overlay)); j.set("Editor", Json::Boolean(w.editor)); j.set("Background", Json::String(w.background));
     Json ts = Json::Array(); for (auto& x : w.telemetry) ts.a.push_back(Json::String(x));
     j.set("Telemetry", ts);
     return j;
@@ -500,7 +500,7 @@ Result createFrom(const Wallpaper& tmpl, const std::string& title, const std::ma
     std::string tt = title; while (!tt.empty() && tt.back() == ' ') tt.pop_back();
     Wallpaper w = newWallpaper(tt.empty() ? tmpl.title + " (мои)" : tt, tmpl.type, "создано в Ghost Style");
     w.entry = tmpl.entry; w.description = tmpl.description; w.params = tmpl.params; w.values = values; w.tmpl = false;
-    w.overlay = tmpl.overlay; w.telemetry = tmpl.telemetry; w.background = tmpl.overlay ? background : "";
+    w.overlay = tmpl.overlay; w.editor = tmpl.editor; w.telemetry = tmpl.telemetry; w.background = tmpl.overlay ? background : "";
     std::error_code ec; fs::create_directories(w.dir, ec);
     for (fs::recursive_directory_iterator it(tmpl.dir, ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
