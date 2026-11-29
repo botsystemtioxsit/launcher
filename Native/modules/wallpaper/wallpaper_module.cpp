@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <commdlg.h>
 #include <filesystem>
+#include <set>
 #include "imgui.h"
 #include "json.hpp"
 #include "loc.hpp"
@@ -18,7 +20,7 @@ namespace wp {
 using gs::L;
 using namespace sp::ui;
 
-static const char* kVersion = "ghoststyle-1";
+static const char* kVersion = "ghoststyle-2";
 
 // ---------- окно редактора панелей («Терминал») ----------
 class EditorWindow {
@@ -38,6 +40,7 @@ public:
         Wallpaper ww = w_; ww.values = values_;
         page_.open(hwnd_, ww, s_, lo, nullptr, [this](const std::string& json) {
             gs::Json j;
+            if (gs::jsonParse(json, j) && j.t == gs::Json::Obj && j.str("t") == "pick") { pickFile(j.str("kind"), j.str("req")); return; }
             if (!gs::jsonParse(json, j) || j.t != gs::Json::Obj || j.str("t") != "layout") return;
             std::string v = j.str("v");
             gs::Json chk;
@@ -49,7 +52,35 @@ public:
     bool open() const { return hwnd_ && IsWindow(hwnd_); }
     void focus() { if (hwnd_) { ShowWindow(hwnd_, SW_RESTORE); SetForegroundWindow(hwnd_); } }
     bool closed() const { return closed_; }
+    // Студия просит файл (картинку, видео, шрифт): человек выбирает его в окне Windows, файл копируется в папку этих обоев (media\), странице уходит его имя.
+    void pickFile(const std::string& kind, const std::string& req) {
+        if (w_.builtin() || w_.dir.empty()) { reply(req, "", "Сначала создайте свою сцену: встроенные обои не меняются."); return; }
+        const wchar_t* filter = kind == "video" ? L"Видео\0*.mp4;*.webm;*.m4v\0\0" : kind == "font" ? L"Шрифты\0*.ttf;*.otf;*.woff;*.woff2\0\0" : L"Картинки и GIF\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.svg\0\0";
+        wchar_t buf[MAX_PATH * 2] = {};
+        OPENFILENAMEW o{}; o.lStructSize = sizeof o; o.hwndOwner = hwnd_; o.lpstrFilter = filter; o.lpstrFile = buf; o.nMaxFile = (DWORD)std::size(buf); o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&o)) { reply(req, "", ""); return; }
+        std::error_code ec; std::filesystem::path src(buf);
+        auto sz = std::filesystem::file_size(src, ec);
+        if (ec || sz > 300ull * 1024 * 1024) { reply(req, "", "Файл слишком большой (больше 300 МБ)."); return; }
+        std::wstring ext = src.extension().wstring(); for (auto& c : ext) c = (wchar_t)towlower(c);
+        static const std::set<std::wstring> okExt = {L".png", L".jpg", L".jpeg", L".webp", L".gif", L".svg", L".mp4", L".webm", L".m4v", L".ttf", L".otf", L".woff", L".woff2"};
+        if (!okExt.count(ext)) { reply(req, "", "Такой тип файла не подходит."); return; }
+        std::wstring stem = src.stem().wstring(), clean;
+        for (wchar_t c : stem) clean += (iswalnum(c) && c < 128) || c == L'-' || c == L'_' ? c : L'_';
+        if (clean.empty()) clean = L"file";
+        clean = clean.substr(0, 40) + L"-" + std::to_wstring(GetTickCount64() % 100000);
+        std::filesystem::path dir = std::filesystem::path(w_.dir) / L"media"; std::filesystem::create_directories(dir, ec);
+        std::filesystem::path dest = dir / (clean + ext);
+        std::filesystem::copy_file(src, dest, std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) { reply(req, "", "Не получилось скопировать файл."); return; }
+        reply(req, "media/" + gs::narrow(clean + ext), "");
+    }
 private:
+    void reply(const std::string& req, const std::string& name, const std::string& err) {
+        gs::Json d = gs::Json::Object(); d.set("req", gs::Json::String(req)); d.set("name", gs::Json::String(name)); d.set("err", gs::Json::String(err));
+        gs::Json m = gs::Json::Object(); m.set("gs", gs::Json::Number(1)); m.set("k", gs::Json::String("picked")); m.set("d", d);
+        std::string out; gs::jsonDump(m, out); page_.web.postJson(out);
+    }
     HWND hwnd_ = nullptr; Wallpaper w_; Settings s_; std::map<std::string, std::string> values_; PageHost page_; std::function<void(const std::string&)> onLayout_; bool closed_ = false;
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp_, LPARAM lp) {
         auto* e = (EditorWindow*)GetWindowLongPtrW(h, GWLP_USERDATA);
@@ -151,7 +182,11 @@ void WallpaperModule::openEditor() {
     if (!w) return;
     if (editor_ && editor_->open() && !editor_->closed()) { editor_->focus(); return; }
     editor_.reset();
-    editor_ = std::make_unique<EditorWindow>(*w, saved_, edit_, editBg_, [this](const std::string& layout) { edit_["layout"] = layout; });
+    editor_ = std::make_unique<EditorWindow>(*w, saved_, edit_, editBg_, [this](const std::string& layout) {
+        edit_["layout"] = layout;
+        const Wallpaper* cw = find(editId_);
+        if (cw && !cw->builtin() && !cw->tmpl && cw->editor) { Wallpaper c = *cw; updateValues(c, edit_, editBg_); listDirty_ = true; if (saved_.Active == c.id) liveAt_ = ImGui::GetTime() + 0.2; }   // студия сохраняет сама
+    });
 }
 
 // ---------- вкладки ----------
@@ -172,10 +207,11 @@ void WallpaperModule::drawPanel() {
     ImGui::PopStyleColor(); ImGui::PopFont();
     note("Живые обои рабочего стола: видео, GIF, картинки, страницы и «Терминал». Системные обои Windows не меняются: «Выключить» возвращает рабочий стол как был.");
     ImGui::Spacing();
+    bool gc = gotoCreate_; gotoCreate_ = false; (void)gc;
     if (ImGui::BeginTabBar("wptabs")) {
         if (ImGui::BeginTabItem(L("Мои обои"))) { tabLibrary(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem(L("Каталог"))) { tabCatalog(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem(L("Создать"))) { tabCreate(); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(L("Создать"), nullptr, gc ? ImGuiTabItemFlags_SetSelected : 0)) { tabCreate(); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem(L("Настройки"))) { tabSettings(); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
@@ -211,7 +247,7 @@ void WallpaperModule::tabLibrary() {
             if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13)); }
             if (ImGui::Button(L(on ? "Включено ✓" : "Включить"))) activate(w.id);
             if (on) ImGui::PopStyleColor(2);
-            if (!w.params.empty()) { ImGui::SameLine(); if (ImGui::Button(L("Настроить"))) { startEdit(w.id); } }
+            if (!w.params.empty()) { ImGui::SameLine(); if (ImGui::Button(L(w.editor ? "Открыть в студии" : "Настроить"))) { startEdit(w.id); gotoCreate_ = true; } }
             if (!w.builtin()) {
                 ImGui::SameLine();
                 bool online = w.online;
@@ -315,6 +351,16 @@ void WallpaperModule::tabCreate() {
             }
         }
         ImGui::PopID();
+        ImGui::Spacing();
+    }
+    if (cur->editor && !cur->overlay) {
+        ImGui::Spacing();
+        if (cur->builtin() || cur->tmpl) {
+            ImGui::PushStyleColor(ImGuiCol_Button, rgb(141, 184, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13));
+            if (ImGui::Button(L("Новая сцена в студии"))) { Result r = createFrom(*cur, "", edit_, ""); status_ = r.message; listDirty_ = true; if (r.ok) { refreshList(); startEdit(r.id); openEditor(); } }
+            ImGui::PopStyleColor(2);
+        } else if (ImGui::Button(L("Открыть студию"))) openEditor();
+        ImGui::SameLine(); ImGui::PushStyleColor(ImGuiCol_Text, muted()); ImGui::TextUnformatted(L("слои, текст, часы, картинки, видео, частицы, эффекты — всё мышью")); ImGui::PopStyleColor();
         ImGui::Spacing();
     }
     if (cur->overlay) {

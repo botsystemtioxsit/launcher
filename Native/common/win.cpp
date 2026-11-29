@@ -159,8 +159,8 @@ bool fullscreenBusy() {
     // 3 — игра (Direct3D), 4 — презентация верим сразу; 2 («занят») Windows ставит и по другим поводам (в том числе из-за нашего же прозрачного окна
     // во весь экран — тогда слой прятался и показывался по кругу, это и было мигание), поэтому для него проверяем сами: впереди чужое окно без рамки на весь монитор
     if (fn(&s) != 0) return false;
-    if (s == 3 || s == 4) return true;
-    if (s != 2) return false;
+    if (s == 4) return true;
+    if (s != 2 && s != 3) return false;   // 3 («игра») Windows ставит и по нашему прозрачному окну во весь экран — это прятало плашки панели при включённых сезонах, поэтому и 3 проверяем сами
     HWND fg = GetForegroundWindow();
     if (!fg || !IsWindowVisible(fg)) return false;
     DWORD pid = 0; GetWindowThreadProcessId(fg, &pid);

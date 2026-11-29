@@ -57,6 +57,7 @@ private:
     void applySettings();
     void activate(const std::string& id);
     void startEdit(const std::string& id);
+    bool gotoCreate_ = false;
     void tabLibrary(); void tabCatalog(); void tabCreate(); void tabSettings();
     void importFrom(const std::wstring& path);
     void openEditor();
