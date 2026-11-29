@@ -45,8 +45,6 @@ object Catalog {
             "battle-admin-bot", "com.tioxsit.battleadmin.icontest", "battle-admin.apk", "android-latest",
             setOf("moderator", "admin", "superadmin", "token"),
             site = "https://botsystemtioxsit.github.io/battle-admin-bot/public/admin.html"),
-        AppDef("videochat", "ВидеоЧат", "Случайные видеоразговоры. Аккаунт тот же, что в «Тролль-Баттле».",
-            "videochat", null, null, "android-latest", null),
     )
 
     fun refresh(force: Boolean = false) {
