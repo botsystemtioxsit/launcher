@@ -50,24 +50,6 @@
         "asset": "battle-admin.apk",
         "package": "com.tioxsit.battleadmin.icontest"
       }
-    },
-    {
-      "id": "videochat",
-      "name": "ВидеоЧат",
-      "desc": "Случайные видеоразговоры. Аккаунт тот же, что в «Тролль-Баттле».",
-      "roles": null,
-      "lite": {
-        "repo": "videochat",
-        "productName": "ВидеоЧат",
-        "site": null
-      },
-      "desktop": {
-        "repo": "launcher",
-        "tag": "latest",
-        "asset": "TIOXSITVideoChat.exe",
-        "name": "ВидеоЧат (Desktop)"
-      },
-      "android": null
     }
   ],
   "downloads": [
