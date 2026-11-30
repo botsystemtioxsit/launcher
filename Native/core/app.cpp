@@ -425,6 +425,20 @@ int runOverlayTest(App& app, const std::wstring& dir) {
     return app.overlay.healthy ? 0 : 1;
 }
 
+int runComboTest(App& app, const std::wstring& dir, bool withSeason = true) {
+    gs::makeDirs(dir);
+    for (auto& m : *app.modules) if (withSeason && std::string(m->id()) == "season") { m->prepareOverlayTest(); if (auto* l = m->layer()) app.overlay.addLayer(l); }
+    if (withSeason) app.overlay.start();
+    Sleep(3000);
+    std::string log = std::string("слой сезонов: ") + (!withSeason ? "не запускался (контроль)" : app.overlay.running() ? "работает" : "НЕ работает") + "\n";
+    int fails = 0;
+    for (auto& m : *app.modules) if (std::string(m->id()) == "taskbar") fails += m->comboTest(dir, log);
+    app.overlay.stop();
+    log += fails == 0 ? "ВСЁ В ПОРЯДКЕ\n" : "ЕСТЬ ОШИБКИ: " + std::to_string(fails) + "\n";
+    gs::writeFileAtomic(dir + L"\\combo-test.txt", log);
+    return fails == 0 ? 0 : 1;
+}
+
 }  // namespace
 
 int runApp(const AppInfo& info, std::vector<std::unique_ptr<Module>>& modules, int argc, wchar_t** argv) {
@@ -461,6 +475,8 @@ int runApp(const AppInfo& info, std::vector<std::unique_ptr<Module>>& modules, i
     }
     if (auto d = arg(L"--screenshot="); !d.empty()) return runScreenshot(app, d);
     if (auto d = arg(L"--overlay-test="); !d.empty()) return runOverlayTest(app, d);
+    if (auto d = arg(L"--combo-test="); !d.empty()) return runComboTest(app, d);
+    if (auto d = arg(L"--combo-control="); !d.empty()) return runComboTest(app, d, false);
 
     gs::SingleInstance single;
     if (!single.acquire(info.mutexName, info.showEvent, info.quitEvent, [&] { if (app.hwnd) PostMessageW(app.hwnd, WM_SHOWUI, 0, 0); }, [&] { if (app.hwnd) PostMessageW(app.hwnd, WM_QUITAPP, 0, 0); })) return 0;

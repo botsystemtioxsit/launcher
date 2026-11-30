@@ -21,6 +21,7 @@ public:
     void init(ID3D11Device* dev) override;
     void shutdownUi() override { canvas_.release(); }
     void tick(double dt) override;
+    int comboTest(const std::wstring& dir, std::string& log) override;
     void drawPanel() override;
     bool hasPreview() const override { return true; }
     void drawPreview() override;

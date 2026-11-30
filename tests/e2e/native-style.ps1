@@ -11,37 +11,6 @@ $len = (Get-Item $exe).Length
 Say "GhostStyle.exe: $len байт"
 Say ("Windows: " + [Environment]::OSVersion.Version)
 
-Say ''
-Say '=== логика (под Windows) ==='
-$lt = Join-Path (Split-Path $exe) 'sp_logic_test.exe'
-& $lt 2>$null | Tee-Object -FilePath (Join-Path $outFull 'logic-test.txt') | ForEach-Object { Say $_ }
-
-Say ''
-Say '=== проверки модулей на настоящей Windows ==='
-$st = Join-Path $outFull 'selftest'
-New-Item -ItemType Directory -Force $st | Out-Null
-$p = Start-Process -FilePath $exe -ArgumentList "--selftest=$st" -PassThru
-if (-not $p.WaitForExit(300000)) { $p.Kill(); Say 'selftest: не завершился за 5 минут' } else { Say "selftest: код $($p.ExitCode)" }
-if (Test-Path (Join-Path $st 'selftest.txt')) { Get-Content (Join-Path $st 'selftest.txt') | ForEach-Object { Say $_ } } else { Say 'selftest.txt не появился' }
-
-Say ''
-Say '=== снимки сцен и окна ==='
-$ui = Join-Path $outFull 'ui'
-New-Item -ItemType Directory -Force $ui | Out-Null
-$p = Start-Process -FilePath $exe -ArgumentList "--screenshot=$ui" -PassThru
-if (-not $p.WaitForExit(240000)) { $p.Kill(); Say 'screenshot: не завершился за 4 минуты' } else { Say "screenshot: код $($p.ExitCode)" }
-Get-ChildItem $ui | ForEach-Object { Say "  файл: $($_.Name) ($($_.Length) байт)" }
-if (Test-Path (Join-Path $ui 'screenshot-log.txt')) { Get-Content (Join-Path $ui 'screenshot-log.txt') | ForEach-Object { Say $_ } }
-
-Say ''
-Say '=== настоящий экран: прозрачное окно поверх рабочего стола ==='
-$ov = Join-Path $outFull 'overlay'
-New-Item -ItemType Directory -Force $ov | Out-Null
-$notes = @(); 1..2 | ForEach-Object { $notes += Start-Process notepad -PassThru }
-Start-Sleep -Seconds 3
-$env:GS_DUMP = Join-Path $ov 'overlay-frame.png'
-$p = Start-Process -FilePath $exe -ArgumentList "--overlay-test=$ov" -PassThru
-Start-Sleep -Seconds 6
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices;
 public static class ShotN {
@@ -74,6 +43,63 @@ public static class ShotN {
   }
 }
 '@
+
+$ov = Join-Path $outFull 'overlay'
+Say ''
+Say '=== контроль: панель без сезонов (отдельный процесс, как «вместе») ==='
+$ct = Join-Path $outFull 'combo-control'
+New-Item -ItemType Directory -Force $ct | Out-Null
+$pk = Start-Process -FilePath $exe -ArgumentList "--combo-control=$ct" -PassThru
+if (-not $pk.WaitForExit(150000)) { $pk.Kill(); Say 'combo-control: не завершился' } else { Say "combo-control: код $($pk.ExitCode)" }
+$krep = Join-Path $ct 'combo-test.txt'
+if (Test-Path $krep) { Get-Content $krep | ForEach-Object { Say $_ } } else { Say 'combo-control: файла нет' }
+
+Say ''
+Say '=== панель и сезоны вместе (одновременно) ==='
+$cb = Join-Path $outFull 'combo'
+New-Item -ItemType Directory -Force $cb | Out-Null
+$pc = Start-Process -FilePath $exe -ArgumentList "--combo-test=$cb" -PassThru
+$waited = 0
+while (-not (Test-Path (Join-Path $cb 'shot-now.txt')) -and $waited -lt 120 -and -not $pc.HasExited) { Start-Sleep -Seconds 1; $waited++ }
+try { Say ("снимок экрана (вместе): " + [ShotN]::Shot((Join-Path $cb 'screen.bmp'))) } catch { Say ("снимок не удался: " + $_) }
+if (-not $pc.WaitForExit(120000)) { $pc.Kill(); Say 'combo-test: не завершился за 120 секунд' } else { Say "combo-test: код $($pc.ExitCode)" }
+$crep = Join-Path $cb 'combo-test.txt'
+if (Test-Path $crep) { Get-Content $crep | ForEach-Object { Say $_ } } else { Say 'combo-test.txt не появился' }
+
+
+try { Add-Type -AssemblyName System.Drawing.Common -ErrorAction SilentlyContinue; foreach ($b in @((Join-Path $cb 'screen.bmp'))) { if (Test-Path $b) { $img = [System.Drawing.Image]::FromFile($b); $img.Save(($b -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose() } } } catch { Say ("png: " + $_) }
+
+Say ''
+Say '=== логика (под Windows) ==='
+$lt = Join-Path (Split-Path $exe) 'sp_logic_test.exe'
+& $lt 2>$null | Tee-Object -FilePath (Join-Path $outFull 'logic-test.txt') | ForEach-Object { Say $_ }
+
+Say ''
+Say '=== проверки модулей на настоящей Windows ==='
+$st = Join-Path $outFull 'selftest'
+New-Item -ItemType Directory -Force $st | Out-Null
+$p = Start-Process -FilePath $exe -ArgumentList "--selftest=$st" -PassThru
+if (-not $p.WaitForExit(300000)) { $p.Kill(); Say 'selftest: не завершился за 5 минут' } else { Say "selftest: код $($p.ExitCode)" }
+if (Test-Path (Join-Path $st 'selftest.txt')) { Get-Content (Join-Path $st 'selftest.txt') | ForEach-Object { Say $_ } } else { Say 'selftest.txt не появился' }
+
+Say ''
+Say '=== снимки сцен и окна ==='
+$ui = Join-Path $outFull 'ui'
+New-Item -ItemType Directory -Force $ui | Out-Null
+$p = Start-Process -FilePath $exe -ArgumentList "--screenshot=$ui" -PassThru
+if (-not $p.WaitForExit(240000)) { $p.Kill(); Say 'screenshot: не завершился за 4 минуты' } else { Say "screenshot: код $($p.ExitCode)" }
+Get-ChildItem $ui | ForEach-Object { Say "  файл: $($_.Name) ($($_.Length) байт)" }
+if (Test-Path (Join-Path $ui 'screenshot-log.txt')) { Get-Content (Join-Path $ui 'screenshot-log.txt') | ForEach-Object { Say $_ } }
+
+Say ''
+Say '=== настоящий экран: прозрачное окно поверх рабочего стола ==='
+$ov = Join-Path $outFull 'overlay'
+New-Item -ItemType Directory -Force $ov | Out-Null
+$notes = @(); 1..2 | ForEach-Object { $notes += Start-Process notepad -PassThru }
+Start-Sleep -Seconds 3
+$env:GS_DUMP = Join-Path $ov 'overlay-frame.png'
+$p = Start-Process -FilePath $exe -ArgumentList "--overlay-test=$ov" -PassThru
+Start-Sleep -Seconds 6
 try { Say ("снимок экрана: " + [ShotN]::Shot((Join-Path $ov 'screen.bmp'))) } catch { Say ("снимок экрана не удался: " + $_) }
 if (-not $p.WaitForExit(90000)) { $p.Kill(); Say 'overlay-test: не завершился за 90 секунд' } else { Say "overlay-test: код $($p.ExitCode)" }
 $orep = Join-Path $ov 'overlay-test.txt'
@@ -89,3 +115,4 @@ Start-Sleep -Seconds 2
 Say ("без включённых эффектов фоновый запуск сразу выходит: " + $a.HasExited)
 if (Test-Path $env:GS_TRACE) { Say '=== журнал шагов ==='; Get-Content $env:GS_TRACE | Select-Object -Last 40 | ForEach-Object { Say $_ } }
 Get-ChildItem $outFull -Recurse -File | ForEach-Object { Say ("  итого файл: " + $_.FullName.Substring($outFull.Length) + " " + $_.Length) }
+try { Add-Type -AssemblyName System.Drawing.Common -ErrorAction SilentlyContinue; foreach ($b in @((Join-Path $cb 'screen.bmp'), (Join-Path $outFull 'overlay\screen.bmp'))) { if (Test-Path $b) { $img = [System.Drawing.Image]::FromFile($b); $img.Save(($b -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose() } } } catch { Say ("png: " + $_) }

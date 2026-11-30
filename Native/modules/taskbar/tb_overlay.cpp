@@ -203,7 +203,7 @@ void OverlayManager::tick() {
             double scale = dpiScale(hwnd);
             std::string hide;
             if (!IsWindowVisible(hwnd)) hide = "панель не видна";
-            else if (!topmost(hwnd)) hide = "панель опущена под окно (полноэкранное приложение)";
+            else if (!topmost(hwnd) && gs::fullscreenBusy()) hide = "панель опущена под окно (полноэкранное приложение)";
             else if (hiddenAtBottom(hwnd, rc, scale)) hide = "панель спрятана (автоскрытие)";
             else if (gs::fullscreenBusy()) hide = "на экране полноэкранное приложение";
             const BarGeometry* bar = hide.empty() ? match(rc, n == 0) : nullptr;
@@ -211,7 +211,7 @@ void OverlayManager::tick() {
             if (!hide.empty()) {
                 auto it = windows_.find(hwnd); if (it != windows_.end()) it->second->hide();
                 notes_[hwnd] = hide;
-                if ((n == 0 && hide.rfind("нет данных", 0) == 0) || hide.rfind("измерения", 0) == 0) issues.push_back(hide);
+                issues.push_back("плашки скрыты: " + hide);   // причину всегда показываем в окне «Панели»
                 seen.push_back(hwnd); continue;
             }
             // план плашек пересчитываем, только когда поменялись настройки, измерения или размер окна

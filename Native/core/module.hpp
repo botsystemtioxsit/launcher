@@ -31,6 +31,7 @@ public:
     virtual void shutdownUi() {}                           // окно спрятано — отпустить ресурсы предпросмотра
     virtual void tick(double dt) {}                        // кадр окна (предпросмотр)
     virtual void drawPanel() = 0;                          // содержимое вкладки (между NewFrame и Render)
+    virtual int comboTest(const std::wstring& dir, std::string& log) { (void)dir; (void)log; return 0; }   // проверка «вместе со слоем сезонов» (--combo-test)
     virtual bool hasPreview() const { return false; }      // есть ли предпросмотр: тогда он показывается справа, а настройки — слева
     virtual void drawPreview() {}                          // содержимое правой части (предпросмотр)
     virtual bool active() const = 0;                       // включён ли (применён)
