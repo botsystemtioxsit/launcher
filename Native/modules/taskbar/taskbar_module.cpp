@@ -275,7 +275,8 @@ int TaskbarModule::comboTest(const std::wstring& dir, std::string& log) {
     for (int i = 0; i < 12; i++) {
         pump(1000);
         bool shown = overlay_.anyShown(); if (!shown) hidden++;
-        log += std::string("секунда ") + std::to_string(i) + ": плашки " + (shown ? "видны" : "СКРЫТЫ") + "; " + overlay_.note() + "\n";
+        log += std::string("секунда ") + std::to_string(i) + ": плашки " + (shown ? "видны" : "СКРЫТЫ") + "; панель: " + overlay_.note() + "; движок: " + engine_.status() + "\n";
+        if (i == 2 || i == 11) { std::string st, cf; gs::readFile(gs::appDataDir() + L"\\taskbar-plus-engine-status.txt", st); gs::readFile(gs::appDataDir() + L"\\taskbar-plus-engine.cfg", cf); log += "--- status ---\n" + st + "--- cfg ---\n" + cf.substr(0, 400) + "\n--- tick now=" + std::to_string(GetTickCount64()) + "\n"; }
     }
     check("плашки не пропадали за 12 секунд работы сезонов", hidden == 0, "скрыты " + std::to_string(hidden) + " из 12");
     log += overlay_.describeWindows();
