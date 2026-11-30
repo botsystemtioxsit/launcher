@@ -91,6 +91,15 @@ if (Test-Path $env:GS_TRACE) { Say '=== журнал шагов ==='; Get-Conten
 Get-ChildItem $outFull -Recurse -File | ForEach-Object { Say ("  итого файл: " + $_.FullName.Substring($outFull.Length) + " " + $_.Length) }
 
 Say ''
+Say '=== контроль: панель без сезонов (отдельный процесс, как «вместе») ==='
+$ct = Join-Path $outFull 'combo-control'
+New-Item -ItemType Directory -Force $ct | Out-Null
+$pk = Start-Process -FilePath $exe -ArgumentList "--combo-control=$ct" -PassThru
+if (-not $pk.WaitForExit(150000)) { $pk.Kill(); Say 'combo-control: не завершился' } else { Say "combo-control: код $($pk.ExitCode)" }
+$krep = Join-Path $ct 'combo-test.txt'
+if (Test-Path $krep) { Get-Content $krep | ForEach-Object { Say $_ } } else { Say 'combo-control: файла нет' }
+
+Say ''
 Say '=== панель и сезоны вместе (одновременно) ==='
 $cb = Join-Path $outFull 'combo'
 New-Item -ItemType Directory -Force $cb | Out-Null
