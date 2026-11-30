@@ -165,7 +165,7 @@ void OverlayHost::loop() {
             if (nx != vx || ny != vy || nw != vw || nh != vh || !haveTarget) {
                 vx = nx; vy = ny; vw = nw; vh = nh;
                 for (auto* ly : layers) ly->onResize(vx, vy, vw, vh);
-                SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_NOACTIVATE);
+                SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh - 1, SWP_NOACTIVATE);   // на пиксель ниже экрана: окно ровно во весь монитор Windows считает «полноэкранным приложением» и опускает панель задач под него
                 gfx.begin(nullptr);
                 tg = Target();
                 gs::trace("overlay: создаю цель");

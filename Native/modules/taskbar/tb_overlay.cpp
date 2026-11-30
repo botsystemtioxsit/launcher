@@ -203,7 +203,7 @@ void OverlayManager::tick() {
             double scale = dpiScale(hwnd);
             std::string hide;
             if (!IsWindowVisible(hwnd)) hide = "панель не видна";
-            else if (!topmost(hwnd)) hide = "панель опущена под окно (полноэкранное приложение)";
+            else if (!topmost(hwnd) && gs::fullscreenBusy()) hide = "панель опущена под окно (полноэкранное приложение)";
             else if (hiddenAtBottom(hwnd, rc, scale)) hide = "панель спрятана (автоскрытие)";
             else if (gs::fullscreenBusy()) hide = "на экране полноэкранное приложение";
             const BarGeometry* bar = hide.empty() ? match(rc, n == 0) : nullptr;
