@@ -211,7 +211,7 @@ void OverlayManager::tick() {
             if (!hide.empty()) {
                 auto it = windows_.find(hwnd); if (it != windows_.end()) it->second->hide();
                 notes_[hwnd] = hide;
-                if ((n == 0 && hide.rfind("нет данных", 0) == 0) || hide.rfind("измерения", 0) == 0) issues.push_back(hide);
+                issues.push_back("плашки скрыты: " + hide);   // причину всегда показываем в окне «Панели»
                 seen.push_back(hwnd); continue;
             }
             // план плашек пересчитываем, только когда поменялись настройки, измерения или размер окна
