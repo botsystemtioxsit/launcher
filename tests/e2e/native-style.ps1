@@ -89,3 +89,17 @@ Start-Sleep -Seconds 2
 Say ("без включённых эффектов фоновый запуск сразу выходит: " + $a.HasExited)
 if (Test-Path $env:GS_TRACE) { Say '=== журнал шагов ==='; Get-Content $env:GS_TRACE | Select-Object -Last 40 | ForEach-Object { Say $_ } }
 Get-ChildItem $outFull -Recurse -File | ForEach-Object { Say ("  итого файл: " + $_.FullName.Substring($outFull.Length) + " " + $_.Length) }
+
+Say ''
+Say '=== панель и сезоны вместе (одновременно) ==='
+$cb = Join-Path $outFull 'combo'
+New-Item -ItemType Directory -Force $cb | Out-Null
+$pc = Start-Process -FilePath $exe -ArgumentList "--combo-test=$cb" -PassThru
+$waited = 0
+while (-not (Test-Path (Join-Path $cb 'shot-now.txt')) -and $waited -lt 120 -and -not $pc.HasExited) { Start-Sleep -Seconds 1; $waited++ }
+try { Say ("снимок экрана (вместе): " + [ShotN]::Shot((Join-Path $cb 'screen.bmp'))) } catch { Say ("снимок не удался: " + $_) }
+if (-not $pc.WaitForExit(120000)) { $pc.Kill(); Say 'combo-test: не завершился за 120 секунд' } else { Say "combo-test: код $($pc.ExitCode)" }
+$crep = Join-Path $cb 'combo-test.txt'
+if (Test-Path $crep) { Get-Content $crep | ForEach-Object { Say $_ } } else { Say 'combo-test.txt не появился' }
+
+try { Add-Type -AssemblyName System.Drawing.Common -ErrorAction SilentlyContinue; foreach ($b in @((Join-Path $cb 'screen.bmp'), (Join-Path $ov 'screen.bmp'))) { if (Test-Path $b) { $img = [System.Drawing.Image]::FromFile($b); $img.Save(($b -replace '\.bmp$', '.png'), [System.Drawing.Imaging.ImageFormat]::Png); $img.Dispose() } } } catch { Say ("png: " + $_) }

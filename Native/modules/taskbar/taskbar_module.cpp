@@ -254,4 +254,34 @@ int TaskbarModule::selfTest(const std::wstring& dir, std::string& log) {
     return fails;
 }
 
+// Панель + слой сезонов одновременно (Season уже работает в этом процессе): плашки должны оставаться на месте.
+int TaskbarModule::comboTest(const std::wstring& dir, std::string& log) {
+    int fails = 0;
+    auto check = [&](const std::string& name, bool ok, const std::string& extra = "") { log += (ok ? "PASS " : "FAIL ") + name + (extra.empty() ? "" : " — " + extra) + "\n"; if (!ok) fails++; };
+    std::string un = Engine::unavailableReason();
+    if (!un.empty()) { log += "ПРОПУСК: " + un + "\n"; return 0; }
+    Appearance orig = loadAppearance();
+    Appearance live; live.Shape = "pill"; live.Radius = 16; live.IslandPadding = 10; live.UseXaml = true; live.XamlConsentShown = true; live.AutoReport = false; live.KeepEdges = true;
+    engine_.debugText = [this] { return overlay_.debugText(); };
+    engine_.update(live); overlay_.update(live);
+    auto pump = [&](int ms) { ULONGLONG e = GetTickCount64() + ms; while (GetTickCount64() < e) { MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } overlay_.tick(); Sleep(40); } };
+    ULONGLONG end = GetTickCount64() + 90000;
+    while (GetTickCount64() < end && !(engine_.ready() && engine_.barTransparent() && overlay_.anyShown())) pump(200);
+    check("движок подключился и панель стала прозрачной (при работающих сезонах)", engine_.ready() && engine_.barTransparent());
+    check("окно с плашками показано (при работающих сезонах)", overlay_.anyShown());
+    pump(3000);
+    gs::writeFileAtomic(dir + L"\\shot-now.txt", "go");
+    int hidden = 0;
+    for (int i = 0; i < 12; i++) {
+        pump(1000);
+        bool shown = overlay_.anyShown(); if (!shown) hidden++;
+        log += std::string("секунда ") + std::to_string(i) + ": плашки " + (shown ? "видны" : "СКРЫТЫ") + "; " + overlay_.note() + "\n";
+    }
+    check("плашки не пропадали за 12 секунд работы сезонов", hidden == 0, "скрыты " + std::to_string(hidden) + " из 12");
+    log += overlay_.describeWindows();
+    engine_.shutdown(); overlay_.update(Appearance{});
+    saveAppearance(orig);
+    return fails;
+}
+
 }  // namespace tb
