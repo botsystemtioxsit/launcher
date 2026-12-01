@@ -746,7 +746,23 @@ int Engine::repairAll() {
                 }
                 continue;
             }
-            if (bad && lnkWriteIcon(f, "", 0)) n++;
+            // значок «в порядке» по записи, но Проводник рисует пустое место (панель задач показывает белый листок) — тоже чиним
+            if (!bad && (std::string(id) == "lnk-taskbar" || std::string(id) == "lnk-desktop")) { std::vector<Img> rs; if (!(loadSizes("lnktarget:" + narrow(f), rs) && !isBlankSet(rs))) bad = true; }
+            if (bad) {
+                bool done = false;
+                std::string tg = lnkTarget(f);                        // сначала значок самой программы (её .exe), чтобы у ярлыка был настоящий файл значка
+                if (!tg.empty() && fs::exists(widen(tg))) {
+                    std::vector<Img> sz;
+                    if (loadSizes(tg + ",0", sz) && !isBlankSet(sz)) {
+                        gs::makeDirs(rootDir() + L"\\restored");
+                        std::wstring ico = rootDir() + L"\\restored\\" + widen(fnvHex(narrow(f))) + L".ico";
+                        gs::writeFileAtomic(ico, buildIco(sz));
+                        done = lnkWriteIcon(f, narrow(ico), 0);
+                    }
+                }
+                if (!done) done = lnkWriteIcon(f, "", 0);
+                if (done) n++;
+            }
         }
     }
     // реестр: значки типов файлов, дисков и системных папок, записанные нами
