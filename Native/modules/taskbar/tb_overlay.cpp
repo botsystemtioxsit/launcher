@@ -222,7 +222,7 @@ void OverlayManager::tick() {
             auto& plan = plans_[hwnd];
             ow->setShapes(plan, fill);
             ow->place(hwnd, rc);
-            for (auto& q : plan) { sp::Surf sf; sf.id = (long long)(intptr_t)hwnd + (long long)platesOut.size() + 1; sf.left = rc.left + q.x; sf.right = rc.left + q.x + q.w; sf.top = rc.top + q.y; sf.radius = 0; sf.taskbar = true; platesOut.push_back(sf); }
+            for (auto& q : plan) { sp::Surf sf; sf.id = (long long)(intptr_t)hwnd + (long long)platesOut.size() + 1; sf.left = rc.left + q.x; sf.right = rc.left + q.x + q.w; sf.top = rc.top + q.y; sf.radius = q.r; sf.taskbar = true; platesOut.push_back(sf); }
             notes_[hwnd] = plan.empty() ? "плашек нет: значки не найдены" : "плашек: " + std::to_string(plan.size());
             if (plan.empty()) issues.push_back("значки панели не найдены");
             seen.push_back(hwnd);

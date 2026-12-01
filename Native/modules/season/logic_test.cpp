@@ -59,7 +59,7 @@ int main() {
     check("край на самом углу провален на радиус", std::fabs(Engine::dip(pl, 100) - 8) < 0.01);
     check("за пределами угла провала нет", Engine::dip(pl, 300) == 0);
     check("провал плавно уменьшается", Engine::dip(pl, 103) > Engine::dip(pl, 106) && Engine::dip(pl, 106) > 0);
-    { Pile t; t.L = 0; t.R = 500; t.taskbar = true; check("у панели задач провала нет", Engine::dip(t, 1) == 0); }
+    { Pile t; t.L = 0; t.R = 500; t.taskbar = true; check("у панели задач без скругления провала нет", Engine::dip(t, 1) == 0); }
 
     // сугроб растёт и упирается в предел
     {

@@ -729,9 +729,23 @@ int Engine::repairAll() {
     // ярлыки
     for (const char* id : {"lnk-desktop", "lnk-desktop-all", "lnk-start", "lnk-start-all", "lnk-taskbar"}) {
         for (auto& f : shortcutFiles(id)) {
-            std::string path; int idx = 0; if (!lnkReadIcon(f, path, idx) || path.empty()) continue;
-            bool bad = ours(path);
+            std::string path; int idx = 0; if (!lnkReadIcon(f, path, idx)) continue;
+            bool bad = path.empty() || ours(path);
             if (!bad && path.find("shell:") != 0) { std::wstring full = expandEnv(widen(path)); std::error_code ec; bad = !fs::exists(full, ec); }
+            // ярлык без обычной цели (на приложение из магазина/системное, цель — только идентификатор): значок у него был наш, а теперь «белый листок»
+            bool shellTarget = !isUrl(f) && lnkTarget(f).empty();
+            if (shellTarget) {
+                if (!bad) continue;
+                if (std::string(id) == "lnk-start") { std::error_code ec; if (fs::remove(f, ec)) n++; continue; }   // лишние «Новое»-дубли, которые когда-то создала прежняя Icon Plus
+                std::vector<Img> sz;
+                if (loadSizes("lnktarget:" + narrow(f), sz) && !isBlankSet(sz)) {      // значок так, как его рисует Проводник
+                    gs::makeDirs(rootDir() + L"\\restored");
+                    std::wstring ico = rootDir() + L"\\restored\\" + widen(fnvHex(narrow(f))) + L".ico";
+                    gs::writeFileAtomic(ico, buildIco(sz));
+                    if (lnkWriteIcon(f, narrow(ico), 0)) n++;
+                }
+                continue;
+            }
             if (bad && lnkWriteIcon(f, "", 0)) n++;
         }
     }
