@@ -294,7 +294,7 @@ struct App {
             ImGui::SetCursorPosX(10 * scale);
             ImGui::PushID(i);
             bool on = selected == i;
-            ImGui::PushStyleColor(ImGuiCol_Button, on ? ui::rgb(76, 194, 255) : ui::rgb(255, 255, 255)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ui::rgb(96, 205, 255) : ui::rgb(220, 226, 234)); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(30, 36, 48));
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? ui::rgb(51, 51, 51) : ui::rgb(32, 32, 32, 0.f)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ui::rgb(58, 58, 58) : ui::rgb(43, 43, 43)); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(255, 255, 255));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5 * scale);
             std::string t0 = m.title();
             const char* gl = t0 == "Сезоны" ? "\xEE\x9C\x86" : t0 == "Обои" ? "\xEE\xA4\x9B" : t0 == "Панель" ? "\xEE\x9F\xB4" : t0 == "Значки" ? "\xEE\x9C\x9D" : t0 == "Курсор" ? "\xEE\xA5\xA2" : t0 == "Цвет" ? "\xEE\x9E\x90" : "\xEE\x9C\x93";   // E706 E91B E7F4 E71D E962 E790 E713
