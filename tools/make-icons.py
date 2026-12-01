@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-# Рисует значки программ Ghost Shell (лаунчер, Терминал, плагины) в киберпанк-стиле владельца и собирает .ico (16–256).
+# Рисует значки программ Ghost Shell в стиле Windows 11 (плоская скруглённая плитка с акцентным градиентом, белый знак без свечения) и собирает .ico (16–256).
+# Значок Терминала (Terminal/app.ico) нарисован раньше в киберпанк-стиле и здесь НЕ перерисовывается: Терминал остаётся в прежнем виде.
 # Запуск: python3 tools/make-icons.py  (нужен Pillow). Готовые .ico лежат рядом с проектами; этот файл — чтобы их можно было перерисовать.
 import math, os
 from PIL import Image, ImageDraw, ImageFilter, ImageChops
 
 S = 1024
-BG1, BG2 = (6, 5, 13), (24, 18, 52)
-LINE = (45, 32, 96)
-CYAN, MAG, GREEN, YEL = (0, 240, 255), (255, 42, 157), (44, 255, 154), (255, 214, 64)
+# Windows 11: плитка от глубокого синего к акценту, знак белый; «неоновые» цвета прежних значков заменены спокойными
+BG1, BG2 = (0, 94, 184), (76, 194, 255)
+LINE = (255, 255, 255)
+CYAN, MAG, GREEN, YEL = (255, 255, 255), (255, 214, 92), (190, 236, 255), (255, 228, 120)
+DARK = (0, 52, 112)
 
 def base():
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -17,17 +20,19 @@ def base():
         t = y / (S - 1)
         gd.line([(0, y), (S, y)], fill=tuple(int(BG1[i] + (BG2[i] - BG1[i]) * t) for i in range(3)) + (255,))
     mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([24, 24, S - 24, S - 24], radius=170, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle([24, 24, S - 24, S - 24], radius=230, fill=255)
     img.paste(grad, (0, 0), mask)
-    ImageDraw.Draw(img).rounded_rectangle([24, 24, S - 24, S - 24], radius=170, outline=LINE + (255,), width=12)
+    # мягкий блик сверху, как у плиток Windows 11
+    hi = Image.new("RGBA", (S, S), (255, 255, 255, 0))
+    hd = ImageDraw.Draw(hi)
+    for y in range(0, 420):
+        hd.line([(0, 24 + y), (S, 24 + y)], fill=(255, 255, 255, int(46 * (1 - y / 420))))
+    hi.putalpha(ImageChops.multiply(hi.split()[3], mask))
+    img.alpha_composite(hi)
     return img, mask
 
 def glow(img, layer, color, radius=26, strength=1.0):
-    a = layer.split()[3]
-    g = Image.new("RGBA", (S, S), color + (0,))
-    g.putalpha(a.filter(ImageFilter.GaussianBlur(radius)).point(lambda v: min(255, int(v * strength))))
-    img.alpha_composite(g)
-    img.alpha_composite(layer)
+    img.alpha_composite(layer)   # стиль Windows 11: без неонового свечения
 
 def layer(): return Image.new("RGBA", (S, S), (0, 0, 0, 0))
 
@@ -47,7 +52,7 @@ def ghost():
     glow(img, l, CYAN, 30, 0.9)
     e = ImageDraw.Draw(img)
     for dx in (-95, 95):
-        e.rounded_rectangle([cx + dx - 42, 440, cx + dx + 42, 560], radius=36, fill=(6, 5, 13, 255))
+        e.rounded_rectangle([cx + dx - 42, 440, cx + dx + 42, 560], radius=36, fill=DARK + (255,))
         e.ellipse([cx + dx - 14, 470, cx + dx + 14, 498], fill=MAG + (255,))
     e.rounded_rectangle([cx - 70, 620, cx + 70, 650], radius=14, fill=MAG + (255,))
     return img
@@ -68,7 +73,7 @@ def terminal():
 def taskbar():
     img, _ = base()
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([120, 640, S - 120, 790], radius=70, fill=(21, 17, 43, 255), outline=LINE + (255,), width=10)
+    d.rounded_rectangle([120, 640, S - 120, 790], radius=70, fill=(0, 70, 140, 255), outline=LINE + (255,), width=10)
     l = layer(); ld = ImageDraw.Draw(l)
     cols = (CYAN, MAG, CYAN, GREEN)
     for i, c in enumerate(cols):
@@ -131,7 +136,7 @@ def cursor():
     l2 = layer(); d2 = ImageDraw.Draw(l2)
     arrow = [(520, 220), (520, 760), (650, 640), (740, 840), (830, 800), (740, 600), (900, 600)]
     d2.polygon(arrow, fill=MAG + (255,))
-    d2.line(arrow + [arrow[0]], fill=(10, 6, 24, 255), width=22, joint="curve")
+    d2.line(arrow + [arrow[0]], fill=DARK + (255,), width=22, joint="curve")
     glow(img, l2, MAG, 26, 0.9)
     return img
 
@@ -157,7 +162,7 @@ def seasonplus():
     glow(img, l2, MAG, 18, 0.7)
     l3 = layer(); d3 = ImageDraw.Draw(l3)
     d3.ellipse([760, 330, 860, 470], fill=YEL + (255,))
-    d3.line([(780, 450), (840, 350)], fill=(10, 6, 24, 255), width=10)
+    d3.line([(780, 450), (840, 350)], fill=DARK + (255,), width=10)
     glow(img, l3, YEL, 14, 0.6)
     return img
 
@@ -203,9 +208,26 @@ def skinloader():
     glow(img, l, CYAN, 14, 0.5)
     return img
 
+def dns():
+    img, _ = base()
+    l = layer(); d = ImageDraw.Draw(l)
+    cx, cy, r = 512, 470, 270
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=CYAN + (255,), width=34)
+    d.ellipse([cx - 120, cy - r, cx + 120, cy + r], outline=CYAN + (255,), width=26)
+    d.line([(cx - r, cy), (cx + r, cy)], fill=CYAN + (255,), width=26)
+    d.line([(cx - 215, cy - 135), (cx + 215, cy - 135)], fill=CYAN + (255,), width=20)
+    d.line([(cx - 215, cy + 135), (cx + 215, cy + 135)], fill=CYAN + (255,), width=20)
+    glow(img, l, CYAN, 0, 0)
+    l2 = layer(); d2 = ImageDraw.Draw(l2)
+    d2.rounded_rectangle([590, 600, 860, 830], radius=42, fill=MAG + (255,))
+    d2.arc([635, 480, 815, 660], 180, 360, fill=MAG + (255,), width=36)
+    d2.ellipse([702, 680, 748, 726], fill=DARK + (255,)); d2.rectangle([718, 715, 732, 780], fill=DARK + (255,))
+    glow(img, l2, MAG, 0, 0)
+    return img
+
 JOBS = {
     "Launcher/app.ico": ghost,
-    "Terminal/app.ico": terminal,
+    "Plugins/DnsPlus/app.ico": dns,
     "Plugins/GatewayPlus/app.ico": gateway,
     "Native/apps/style/app.ico": seasonplus,
 }

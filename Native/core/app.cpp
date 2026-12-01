@@ -3,7 +3,8 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
@@ -50,6 +51,9 @@ struct App {
     ComPtr<ID3D11Device> dev;
     ComPtr<ID3D11DeviceContext> dctx;
     ComPtr<IDXGISwapChain> sc;
+    // прозрачная подложка окна «как в Windows 11» (слюда / акрил): окно рисуется через DirectComposition, настройка общая — appearance.json
+    ComPtr<IDCompositionDevice> dcomp; ComPtr<IDCompositionTarget> dtarget; ComPtr<IDCompositionVisual> dvisual;
+    bool composed = false, glass = false; float bgAlpha = 1.f; int lookOpacity = 82; std::string lookBackdrop = "mica";
     ComPtr<ID3D11RenderTargetView> rtv;
     bool uiReady = false;
 
@@ -84,7 +88,7 @@ struct App {
     void drawTitleBar() {
         ImGuiIO& io = ImGui::GetIO(); ImDrawList* dl = ImGui::GetWindowDrawList();
         float H = titleH(), W = io.DisplaySize.x; hot.clear();
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(28, 28, 28, 255));
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(28, 28, 28, (int)(255 * bgAlpha)));
         dl->AddLine(ImVec2(0, H), ImVec2(W, H), IM_COL32(61, 61, 61, 255));
         // справа: кнопки окна (плашка) и левее — аккаунт
         float bw = 38 * scale, bh = 26 * scale, pad = 10 * scale, y0 = (H - bh) / 2;
@@ -176,7 +180,59 @@ struct App {
     void revertAll() { for (auto& m : *modules) m->revert(); changed(); }
 
     // ---------- видеокарта окна ----------
+    static bool micaSupported() {
+        typedef LONG(WINAPI * RtlGetVersionFn)(OSVERSIONINFOW*);
+        auto f = (RtlGetVersionFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+        OSVERSIONINFOW v{}; v.dwOSVersionInfoSize = sizeof v;
+        return f && f(&v) == 0 && v.dwBuildNumber >= 22621;
+    }
+    void readLook() {
+        lookBackdrop = "mica"; lookOpacity = 82;
+        std::string t; gs::Json j;
+        if (gs::readFile(gs::appDataDir() + L"\\appearance.json", t) && gs::jsonParse(t, j)) {
+            std::string b = j.str("Backdrop"); if (b == "mica" || b == "acrylic" || b == "none") lookBackdrop = b;
+            lookOpacity = std::clamp(j.num("Opacity", 82), 40, 100);
+        }
+    }
+    void saveLook() {
+        gs::Json j = gs::Json::Object();
+        j.set("Backdrop", gs::Json::String(lookBackdrop));
+        j.set("Opacity", gs::Json::Number(lookOpacity));
+        std::string out; gs::jsonDump(j, out);
+        gs::makeDirs(gs::appDataDir());
+        gs::writeFileAtomic(gs::appDataDir() + L"\\appearance.json", out);
+    }
+    void applyLook() {
+        glass = composed && micaSupported() && lookBackdrop != "none";
+        bgAlpha = glass ? lookOpacity / 100.f : 1.f;
+        int dark = 1; DwmSetWindowAttribute(hwnd, 20, &dark, sizeof dark);
+        int type = glass ? (lookBackdrop == "acrylic" ? 3 : 2) : 1;
+        DwmSetWindowAttribute(hwnd, 38, &type, sizeof type);                      // DWMWA_SYSTEMBACKDROP_TYPE
+        MARGINS m = glass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
+        DwmExtendFrameIntoClientArea(hwnd, &m);
+    }
+    bool createCompositionDevice() {
+        RECT rc; GetClientRect(hwnd, &rc);
+        UINT W = std::max<LONG>(1, rc.right - rc.left), H = std::max<LONG>(1, rc.bottom - rc.top);
+        D3D_FEATURE_LEVEL lv[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0}, got;
+        UINT fl = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        HRESULT r = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, fl, lv, 2, D3D11_SDK_VERSION, &dev, &got, &dctx);
+        if (FAILED(r)) return false;
+        ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> ad; ComPtr<IDXGIFactory2> f2;
+        if (FAILED(dev.As(&dxgi)) || FAILED(dxgi->GetAdapter(&ad)) || FAILED(ad->GetParent(IID_PPV_ARGS(&f2)))) return false;
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = W; d.Height = H; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.BufferCount = 2; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        ComPtr<IDXGISwapChain1> s1;
+        if (FAILED(f2->CreateSwapChainForComposition(dev.Get(), &d, nullptr, &s1)) || FAILED(s1.As(&sc))) return false;
+        if (FAILED(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&dcomp))) || FAILED(dcomp->CreateTargetForHwnd(hwnd, TRUE, &dtarget)) || FAILED(dcomp->CreateVisual(&dvisual))) return false;
+        dvisual->SetContent(s1.Get()); dtarget->SetRoot(dvisual.Get()); dcomp->Commit();
+        return true;
+    }
     bool createDevice() {
+        composed = createCompositionDevice();
+        if (!composed) { sc.Reset(); dev.Reset(); dctx.Reset(); dvisual.Reset(); dtarget.Reset(); dcomp.Reset(); }
+        else return true;
         DXGI_SWAP_CHAIN_DESC d{};
         d.BufferCount = 2; d.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
         d.OutputWindow = hwnd; d.SampleDesc.Count = 1; d.Windowed = TRUE; d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -201,6 +257,7 @@ struct App {
         ImGui::GetIO().IniFilename = nullptr;
         scale = dpiScale();
         ui::loadFonts(scale); ui::setupStyle(scale);
+        readLook(); applyLook();
         ImGui_ImplWin32_Init(hwnd);
         ImGui_ImplDX11_Init(dev.Get(), dctx.Get());
         for (auto& m : *modules) m->init(dev.Get());
@@ -211,7 +268,7 @@ struct App {
         if (!uiReady) return;
         for (auto& m : *modules) m->shutdownUi();
         ImGui_ImplDX11_Shutdown(); ImGui_ImplWin32_Shutdown(); ImGui::DestroyContext();
-        rtv.Reset(); sc.Reset(); dctx.Reset(); dev.Reset();
+        rtv.Reset(); sc.Reset(); dvisual.Reset(); dtarget.Reset(); dcomp.Reset(); dctx.Reset(); dev.Reset();
         uiReady = false;
     }
 
@@ -227,7 +284,7 @@ struct App {
         drawTitleBar();
         ImGui::SetCursorPos(ImVec2(0, titleH() + 1));
         float side = 220.f * scale;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::rgb(32, 32, 32));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::rgb(32, 32, 32, bgAlpha));
         ImGui::BeginChild("##side", ImVec2(side, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
         ImGui::SetCursorPos(ImVec2(18 * scale, 12 * scale));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::muted()); ImGui::TextUnformatted("made by AI"); ImGui::PopStyleColor();
@@ -244,6 +301,17 @@ struct App {
             ImGui::PopStyleVar(); ImGui::PopStyleColor(3);
             ImGui::PopID();
             ImGui::Dummy(ImVec2(0, 2 * scale));
+        }
+        // прозрачность окна (только Windows 11 22H2+ с композицией)
+        if (composed && micaSupported()) {
+            ImGui::SetCursorPos(ImVec2(10 * scale, ImGui::GetWindowHeight() - 178 * scale));
+            bool on = lookBackdrop != "none"; bool ch = false;
+            if (ImGui::Checkbox(L("Прозрачный фон"), &on)) { lookBackdrop = on ? "mica" : "none"; ch = true; }
+            if (on) {
+                ImGui::SetCursorPosX(10 * scale); ImGui::SetNextItemWidth(side - 20 * scale);
+                if (ImGui::SliderInt("##look", &lookOpacity, 40, 100, "%d%%")) ch = true;
+            }
+            if (ch) { saveLook(); applyLook(); }
         }
         // низ: язык и «выключить всё»
         ImGui::SetCursorPos(ImVec2(10 * scale, ImGui::GetWindowHeight() - 112 * scale));
@@ -282,10 +350,11 @@ struct App {
     void frame(double dt) {
         if (!uiReady || !rtv) return;
         for (auto& m : *modules) m->tick(dt);
+        { ImVec4* c = ImGui::GetStyle().Colors; c[ImGuiCol_WindowBg].w = bgAlpha; c[ImGuiCol_ChildBg].w = glass ? 0.55f + 0.45f * bgAlpha : 1.f; }
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         drawShell();
         ImGui::Render();
-        float clear[4] = {58 / 255.f, 60 / 255.f, 65 / 255.f, 1.f};
+        float clear[4] = {glass ? 0.f : 32 / 255.f, glass ? 0.f : 32 / 255.f, glass ? 0.f : 32 / 255.f, glass ? 0.f : 1.f};
         ID3D11RenderTargetView* r = rtv.Get();
         dctx->OMSetRenderTargets(1, &r, nullptr);
         dctx->ClearRenderTargetView(r, clear);

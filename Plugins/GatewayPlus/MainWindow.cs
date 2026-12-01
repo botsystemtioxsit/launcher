@@ -59,7 +59,8 @@ sealed class MainWindow : Window
         Width = Math.Min(960, SystemParameters.WorkArea.Width - 40);
         Height = Math.Min(900, SystemParameters.WorkArea.Height - 40);
         MinWidth = 640; MinHeight = 480;
-        Background = Res("Bg"); Foreground = Res("Text");
+        SetResourceReference(BackgroundProperty, "Bg"); Foreground = Res("Text");   // живая ссылка: подложка окна (слюда/акрил) меняется на лету
+        GhostShellUi.WindowFx.Attach(this);
         FontFamily = new FontFamily("Segoe UI"); FontSize = 14;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         page.Margin = new Thickness(28, 22, 28, 24);

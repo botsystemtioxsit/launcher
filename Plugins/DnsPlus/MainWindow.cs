@@ -14,7 +14,7 @@ public class MainWindow : Window
     readonly Button checkBtn = new() { Content = "Проверить" };
     StackPanel page = null!;
 
-    // Цвета берём из общего киберпанк-стиля (Shared/CyberTheme.xaml); неизвестный цвет — как есть
+    // Цвета берём из общего стиля Windows 11 (Shared/FluentTheme.xaml); неизвестный цвет — как есть
     static Brush B(string hex) => hex.ToUpperInvariant() switch
     {
         "#06050D" => (Brush)Application.Current.FindResource("Bg"),
@@ -34,7 +34,8 @@ public class MainWindow : Window
         Title = "DNS Plus";
         Width = 520; Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = B("#06050D");
+        SetResourceReference(BackgroundProperty, "Bg");   // живая ссылка: подложка окна (слюда/акрил) меняется на лету
+        GhostShellUi.WindowFx.Attach(this);
         Foreground = B("#E6F4FF");
         FontFamily = new FontFamily("Segoe UI");
 
