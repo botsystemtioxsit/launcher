@@ -235,7 +235,7 @@ void CursorModule::drawPreview() {
 
 void CursorModule::drawPanel() {
     ImGui::PushFont(mono());
-    ImGui::PushStyleColor(ImGuiCol_Text, rgb(200, 208, 218));
+    ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 255, 255));
     ImGui::TextUnformatted(L("Курсор"));
     ImGui::PopStyleColor(); ImGui::PopFont();
     note("Свой курсор: цвет, форма, шлейф за мышью и эффекты при клике. Выберите — ниже сразу видно, как будет. Понравилось — «Применить». Пока не нажали, в Windows ничего не меняется.");
@@ -246,11 +246,11 @@ void CursorModule::drawPanel() {
         for (size_t i = 0; i < kShapes.size(); i++) {
             ImGui::PushID((int)i);
             bool on = draft_.Shape == kShapes[i].id;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218));
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255));
             ImVec2 sz(64, 64);
             ImGui::BeginGroup();
             bool clicked = thumbs_[i].ready()
-                ? ImGui::ImageButton("##s", (ImTextureID)(intptr_t)thumbs_[i].srv(), sz, ImVec2(0, 0), ImVec2(1, 1), on ? rgb(0, 240, 255, 0.35f) : ImVec4(0, 0, 0, 0))
+                ? ImGui::ImageButton("##s", (ImTextureID)(intptr_t)thumbs_[i].srv(), sz, ImVec2(0, 0), ImVec2(1, 1), on ? rgb(96, 205, 255, 0.35f) : ImVec4(0, 0, 0, 0))
                 : ImGui::Button(L(kShapes[i].title), sz);
             ImGui::TextUnformatted(L(kShapes[i].title));
             ImGui::EndGroup();
@@ -312,7 +312,7 @@ void CursorModule::drawPanel() {
     }
     endCard();
 
-    ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13));
+    ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0));
     if (ImGui::Button(L("Применить"))) {
         std::string err = applyNow(draft_);
         status_ = err.empty() ? std::string(L("Применено. Если какая-то программа показывает старый курсор — перезапустите её.")) : std::string(L("Применилось не всё: ")) + err;

@@ -23,29 +23,32 @@ bool loadFonts(float scale) {
         b.BuildRanges(&ranges);
     }
     ImFont* f = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 17.f * scale, nullptr, ranges.Data);
-    gMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consolab.ttf", 22.f * scale, nullptr, ranges.Data);
+    gMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisb.ttf", 20.f * scale, nullptr, ranges.Data);
     if (!f) io.Fonts->AddFontDefault();
     if (!gMono) gMono = io.Fonts->Fonts[0];
     return f != nullptr;
 }
 
 void setupStyle(float scale) {
+    // «как в Windows 11»: тёмная тема Fluent, мягкие углы, акцент Windows
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle();
-    s.WindowRounding = 0; s.ChildRounding = 20; s.FrameRounding = 12; s.GrabRounding = 8; s.PopupRounding = 14; s.ScrollbarRounding = 8;
-    s.FrameBorderSize = 1; s.ChildBorderSize = 1; s.WindowBorderSize = 0;
-    s.ItemSpacing = ImVec2(8, 8); s.FramePadding = ImVec2(12, 6); s.WindowPadding = ImVec2(26, 22);
+    s.WindowRounding = 0; s.ChildRounding = 8; s.FrameRounding = 4; s.GrabRounding = 4; s.PopupRounding = 8; s.ScrollbarRounding = 6;
+    s.FrameBorderSize = 1; s.ChildBorderSize = 1; s.WindowBorderSize = 0; s.GrabMinSize = 14;
+    s.ItemSpacing = ImVec2(8, 8); s.FramePadding = ImVec2(12, 6); s.WindowPadding = ImVec2(24, 20);
     s.ScaleAllSizes(scale);
     ImVec4* c = s.Colors;
-    c[ImGuiCol_Text] = rgb(238, 241, 246); c[ImGuiCol_TextDisabled] = rgb(180, 187, 200);
-    c[ImGuiCol_WindowBg] = rgb(58, 60, 65); c[ImGuiCol_ChildBg] = rgb(74, 77, 85);
-    c[ImGuiCol_Border] = rgb(94, 98, 108);
-    c[ImGuiCol_Button] = rgb(112, 116, 128); c[ImGuiCol_ButtonHovered] = rgb(132, 137, 150); c[ImGuiCol_ButtonActive] = rgb(141, 184, 255);
-    c[ImGuiCol_FrameBg] = rgb(92, 96, 106); c[ImGuiCol_FrameBgHovered] = rgb(110, 114, 126); c[ImGuiCol_FrameBgActive] = rgb(130, 136, 150);
-    c[ImGuiCol_SliderGrab] = rgb(200, 208, 218); c[ImGuiCol_SliderGrabActive] = rgb(141, 184, 255);
-    c[ImGuiCol_CheckMark] = rgb(141, 184, 255);
-    c[ImGuiCol_ScrollbarBg] = rgb(58, 60, 65); c[ImGuiCol_ScrollbarGrab] = rgb(110, 114, 126);
-    c[ImGuiCol_Header] = rgb(92, 96, 106); c[ImGuiCol_HeaderHovered] = rgb(110, 114, 126); c[ImGuiCol_HeaderActive] = rgb(141, 184, 255);
+    c[ImGuiCol_Text] = rgb(255, 255, 255); c[ImGuiCol_TextDisabled] = rgb(197, 197, 197);
+    c[ImGuiCol_WindowBg] = rgb(32, 32, 32); c[ImGuiCol_ChildBg] = rgb(43, 43, 43); c[ImGuiCol_PopupBg] = rgb(43, 43, 43);
+    c[ImGuiCol_Border] = rgb(61, 61, 61);
+    c[ImGuiCol_Button] = rgb(51, 51, 51); c[ImGuiCol_ButtonHovered] = rgb(61, 61, 61); c[ImGuiCol_ButtonActive] = rgb(41, 41, 41);
+    c[ImGuiCol_FrameBg] = rgb(51, 51, 51); c[ImGuiCol_FrameBgHovered] = rgb(61, 61, 61); c[ImGuiCol_FrameBgActive] = rgb(41, 41, 41);
+    c[ImGuiCol_SliderGrab] = rgb(96, 205, 255); c[ImGuiCol_SliderGrabActive] = rgb(76, 194, 255);
+    c[ImGuiCol_CheckMark] = rgb(96, 205, 255);
+    c[ImGuiCol_ScrollbarBg] = rgb(43, 43, 43, 0.f); c[ImGuiCol_ScrollbarGrab] = rgb(107, 107, 107); c[ImGuiCol_ScrollbarGrabHovered] = rgb(154, 154, 154); c[ImGuiCol_ScrollbarGrabActive] = rgb(181, 181, 181);
+    c[ImGuiCol_Header] = rgb(51, 51, 51); c[ImGuiCol_HeaderHovered] = rgb(61, 61, 61); c[ImGuiCol_HeaderActive] = rgb(76, 194, 255, 0.35f);
+    c[ImGuiCol_Separator] = rgb(61, 61, 61);
+    c[ImGuiCol_TextSelectedBg] = rgb(96, 205, 255, 0.35f);
 }
 
 void rowTitle(const char* title, const char* hint) {
@@ -65,7 +68,7 @@ bool seg(const char* id, const char* const* labels, int n, int& sel) {
         if (i > 0) { if (x + w + 8 > avail) x = 0; else ImGui::SameLine(); }
         x += w + 8;
         bool on = sel == i;
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13)); }
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0)); }
         ImGui::PushID(i);
         if (ImGui::Button(t) && !on) { sel = i; ch = true; }
         ImGui::PopID();
