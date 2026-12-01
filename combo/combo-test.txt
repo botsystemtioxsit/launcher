@@ -1,0 +1,76 @@
+слой сезонов: работает
+PASS движок подключился и панель стала прозрачной (при работающих сезонах)
+PASS окно с плашками показано (при работающих сезонах)
+секунда 0: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 1: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 2: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+--- status ---
+state=ready
+engine=7
+pid=5632
+tick=335093
+module=C:\Users\runneradmin\AppData\Local\GhostShell\TaskbarPlus\engine\GhostShellTap-e122a3b5dcaf.dll
+sessions=1
+threads=1
+nodes=301
+bgfill=1
+stroke=1
+apps=6
+widgets=0
+system=43
+bars=1
+geobars=1
+rects=13
+rectnames=[ScreenEdgeStroke][Gripper][BackgroundFill][BackgroundStroke][DefaultIcon][RunningIndicator][LeftDropInsertionMarker][RightDropInsertionMarker][ShowDesktopPipe]
+applied=1
+alive=1
+queue=1
+tries=36
+error=
+--- cfg ---
+enabled=1
+hideStroke=1
+dump=325500
+
+--- tick now=335843
+секунда 3: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 4: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 5: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 6: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 7: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 8: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 9: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 10: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+секунда 11: плашки видны; панель: ; движок: Движок работает. Значков на панели: 6.
+--- status ---
+state=ready
+engine=7
+pid=5632
+tick=344156
+module=C:\Users\runneradmin\AppData\Local\GhostShell\TaskbarPlus\engine\GhostShellTap-e122a3b5dcaf.dll
+sessions=1
+threads=1
+nodes=301
+bgfill=1
+stroke=1
+apps=6
+widgets=0
+system=43
+bars=1
+geobars=1
+rects=13
+rectnames=[ScreenEdgeStroke][Gripper][BackgroundFill][BackgroundStroke][DefaultIcon][RunningIndicator][LeftDropInsertionMarker][RightDropInsertionMarker][ShowDesktopPipe]
+applied=1
+alive=1
+queue=1
+tries=42
+error=
+--- cfg ---
+enabled=1
+hideStroke=1
+dump=325500
+
+--- tick now=345000
+PASS плашки не пропадали за 12 секунд работы сезонов — скрыты 0 из 12
+панель 000000000003007c (0,720,1024,768); окно плашек показано (0,720,1024,768); сразу под панелью: да
+ВСЁ В ПОРЯДКЕ
