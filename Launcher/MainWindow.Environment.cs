@@ -67,7 +67,46 @@ public partial class MainWindow
         };
         st.Children.Add(preview);
         EnvBody.Children.Add(FbCard(st));
+        EnvBody.Children.Add(FbCard(BuildWindowLook()));
         envLoading = false;
+    }
+
+    // «Вид окон»: прозрачная подложка (слюда / акрил Windows 11) — общая для лаунчера, плагинов и Ghost Style.
+    StackPanel BuildWindowLook()
+    {
+        var look = GhostShellUi.WindowFx.Load();
+        var p = new StackPanel();
+        p.Children.Add(new TextBlock { Text = "Вид окон", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        p.Children.Add(new TextBlock
+        {
+            Text = GhostShellUi.WindowFx.Supported
+                ? "Прозрачный фон окон, как в Windows 11: сквозь окно виден рабочий стол и обои. Относится к лаунчеру, плагинам и Ghost Style."
+                : "Прозрачный фон работает в Windows 11 (22H2 и новее). На этом компьютере окна остаются обычными тёмными.",
+            Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10),
+        });
+        var combo = new ComboBox { Width = 260, HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = GhostShellUi.WindowFx.Supported };
+        string[] names = { "Слюда (Mica)", "Акрил (размытие)", "Без прозрачности" };
+        string[] keys = { "mica", "acrylic", "none" };
+        foreach (var n in names) combo.Items.Add(new ComboBoxItem { Content = n });
+        combo.SelectedIndex = Math.Max(0, Array.IndexOf(keys, look.Backdrop));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0), IsEnabled = GhostShellUi.WindowFx.Supported };
+        row.Children.Add(new TextBlock { Text = "Плотность окна", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+        var slider = new Slider { Minimum = 40, Maximum = 100, Width = 220, Value = look.Opacity, VerticalAlignment = VerticalAlignment.Center, IsMoveToPointEnabled = true };
+        var val = new TextBlock { Text = look.Opacity + "%", Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Res("Muted") };
+        row.Children.Add(slider); row.Children.Add(val);
+        void Push()
+        {
+            if (envLoading) return;
+            var c = new GhostShellUi.WindowFx.Config { Backdrop = keys[Math.Max(0, combo.SelectedIndex)], Opacity = (int)Math.Round(slider.Value) };
+            val.Text = c.Opacity + "%";
+            GhostShellUi.WindowFx.Save(c);
+            GhostShellUi.WindowFx.ApplyAll();
+        }
+        combo.SelectionChanged += (_, _) => Push();
+        slider.ValueChanged += (_, _) => Push();
+        p.Children.Add(combo); p.Children.Add(row);
+        p.Children.Add(new TextBlock { Text = "Чем меньше плотность, тем сильнее виден фон. Ghost Style подхватит настройку при следующем запуске.", Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        return p;
     }
 
     void SaveEnv()

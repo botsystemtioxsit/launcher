@@ -11,7 +11,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Версию поднимать при каждом изменении -->
-    <Version>3.6.1</Version>
+    <Version>3.6.2</Version>
     <Product>Gateway Plus</Product>
     <Company>TIOXSIT</Company>
     <Authors>TIOXSIT</Authors>
@@ -43,6 +43,7 @@
   <ItemGroup>
     <!-- языки интерфейса (русский / English / Deutsch): общий модуль и словари -->
     <Compile Include="..\..\Shared\Loc.cs" Link="Loc.cs"/>
+    <Compile Include="..\..\Shared\WindowFx.cs" Link="WindowFx.cs"/>
     <EmbeddedResource Include="..\..\Shared\Loc\common.loc" LogicalName="loc/common.loc"/>
     <EmbeddedResource Include="Loc\app.loc" LogicalName="loc/app.loc"/>
   </ItemGroup>

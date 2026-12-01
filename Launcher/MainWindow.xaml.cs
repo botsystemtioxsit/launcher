@@ -40,8 +40,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        GhostShellUi.WindowFx.Attach(this);
         InitOps();
-        StateChanged += (_, _) => { WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "❐" : "☐"; };
+        StateChanged += (_, _) => { WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
         SetNavIcons();
         loginTimer.Tick += (_, _) => LoginTick();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); ToastBox.Visibility = Visibility.Collapsed; };
