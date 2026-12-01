@@ -202,7 +202,7 @@ void WallpaperModule::drawPanel() {
     }
     if (editor_ && editor_->closed()) { editor_.reset(); }
     ImGui::PushFont(mono());
-    ImGui::PushStyleColor(ImGuiCol_Text, rgb(200, 208, 218));
+    ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 255, 255));
     ImGui::TextUnformatted(L("Обои"));
     ImGui::PopStyleColor(); ImGui::PopFont();
     note("Живые обои рабочего стола: видео, GIF, картинки, страницы и «Терминал». Системные обои Windows не меняются: «Выключить» возвращает рабочий стол как был.");
@@ -224,7 +224,7 @@ void WallpaperModule::tabLibrary() {
     ImGui::PopStyleColor();
     if (!importMsg_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, muted()); ImGui::TextWrapped("%s", L(importMsg_.c_str())); ImGui::PopStyleColor(); }
     if (!status_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, muted()); ImGui::TextWrapped("%s", L(status_.c_str())); ImGui::PopStyleColor(); }
-    if (!sp::WebView::available()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 176, 32)); ImGui::TextWrapped("%s", L("Не найден «Microsoft Edge WebView2 Runtime» — без него обои не показываются. В Windows 11 он есть; для Windows 10 скачайте его с сайта Microsoft.")); ImGui::PopStyleColor(); }
+    if (!sp::WebView::available()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(252, 225, 0)); ImGui::TextWrapped("%s", L("Не найден «Microsoft Edge WebView2 Runtime» — без него обои не показываются. В Windows 11 он есть; для Windows 10 скачайте его с сайта Microsoft.")); ImGui::PopStyleColor(); }
     ImGui::Spacing();
     if (ImGui::Button(L("Добавить файл…"))) { auto p = pick(false); if (!p.empty()) importFrom(p); }
     ImGui::SameLine();
@@ -244,7 +244,7 @@ void WallpaperModule::tabLibrary() {
             char info[160]; std::snprintf(info, sizeof info, "  %s · %s · %.1f %s%s", L(w.typeLabel()), L(w.builtin() ? "встроенные" : w.source.empty() ? "мои" : w.source.c_str()), w.sizeBytes / 1048576.0, L("МБ"), w.overlay ? L(" · слой") : "");
             ImGui::TextUnformatted(info); ImGui::PopStyleColor();
             if (!w.description.empty() && w.type == "html") { ImGui::PushStyleColor(ImGuiCol_Text, muted()); ImGui::TextWrapped("%s", L(w.description.c_str())); ImGui::PopStyleColor(); }
-            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13)); }
+            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0)); }
             if (ImGui::Button(L(on ? "Включено ✓" : "Включить"))) activate(w.id);
             if (on) ImGui::PopStyleColor(2);
             if (!w.params.empty()) { ImGui::SameLine(); if (ImGui::Button(L(w.editor ? "Открыть в студии" : "Настроить"))) { startEdit(w.id); gotoCreate_ = true; } }
@@ -276,7 +276,7 @@ void WallpaperModule::tabCatalog() {
             catalogBusy_ = false;
         });
     }
-    if (!catalogErr_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 90, 90)); ImGui::TextWrapped("%s", catalogErr_.c_str()); ImGui::PopStyleColor(); }
+    if (!catalogErr_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 153, 164)); ImGui::TextWrapped("%s", catalogErr_.c_str()); ImGui::PopStyleColor(); }
     if (!catalogMsg_.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, muted()); ImGui::TextWrapped("%s", L(catalogMsg_.c_str())); ImGui::PopStyleColor(); }
     std::vector<CatalogItem> items; { std::lock_guard<std::mutex> g(mu_); items = catalog_; }
     for (size_t i = 0; i < items.size(); i++) {
@@ -356,7 +356,7 @@ void WallpaperModule::tabCreate() {
     if (cur->editor && !cur->overlay) {
         ImGui::Spacing();
         if (cur->builtin() || cur->tmpl) {
-            ImGui::PushStyleColor(ImGuiCol_Button, rgb(141, 184, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13));
+            ImGui::PushStyleColor(ImGuiCol_Button, rgb(76, 194, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0));
             if (ImGui::Button(L("Новая сцена в студии"))) { Result r = createFrom(*cur, "", edit_, ""); status_ = r.message; listDirty_ = true; if (r.ok) { refreshList(); startEdit(r.id); openEditor(); } }
             ImGui::PopStyleColor(2);
         } else if (ImGui::Button(L("Открыть студию"))) openEditor();
@@ -381,7 +381,7 @@ void WallpaperModule::tabCreate() {
     ImGui::SetNextItemWidth(360);
     ImGui::InputText(L("Название"), editTitle_, sizeof editTitle_);
     ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Button, rgb(200, 208, 218)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(6, 5, 13));
+    ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0));
     if (ImGui::Button(L(own ? "Сохранить и показать" : "Сохранить как мои обои и включить"))) {
         if (own) { Wallpaper w = *cur; updateValues(w, edit_, editBg_); if (editTitle_[0]) { w.title = editTitle_; saveWallpaper(w); } listDirty_ = true; activate(w.id); status_ = L("Сохранено."); }
         else { Result r = createFrom(*cur, editTitle_, edit_, editBg_); status_ = r.message; listDirty_ = true; if (r.ok) { refreshList(); activate(r.id); startEdit(r.id); } }

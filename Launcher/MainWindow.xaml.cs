@@ -433,18 +433,18 @@ public partial class MainWindow : Window
         FeedbackView.Visibility = name == "feedback" ? Visibility.Visible : Visibility.Collapsed;
         EnvView.Visibility = name == "env" ? Visibility.Visible : Visibility.Collapsed;
         PhoneView.Visibility = name == "phone" ? Visibility.Visible : Visibility.Collapsed;
-        NavPhone.Background = name == "phone" ? Res("Accent2") : Res("Accent");
-        NavEnv.Background = name == "env" ? Res("Accent2") : Res("Accent");
-        NavFeedback.Background = name == "feedback" ? Res("Accent2") : Res("Accent");
+        NavPhone.Background = name == "phone" ? Res("Panel2") : Brushes.Transparent;
+        NavEnv.Background = name == "env" ? Res("Panel2") : Brushes.Transparent;
+        NavFeedback.Background = name == "feedback" ? Res("Panel2") : Brushes.Transparent;
         // «Аккаунт»: без входа показываем форму входа, со входом — сведения об аккаунте
         var signedIn = store.Active != null;
         LoginView.Visibility = name == "account" && !signedIn ? Visibility.Visible : Visibility.Collapsed;
         AccountView.Visibility = name == "account" && signedIn ? Visibility.Visible : Visibility.Collapsed;
-        NavApps.Background = name == "apps" ? Res("Accent2") : Res("Accent");
-        NavStyle.Background = name == "style" ? Res("Accent2") : Res("Accent");
-        NavNet.Background = name == "net" ? Res("Accent2") : Res("Accent");
-        NavExt.Background = name == "ext" ? Res("Accent2") : Res("Accent");
-        NavAccount.Background = name == "account" ? Res("Accent2") : Res("Accent");
+        NavApps.Background = name == "apps" ? Res("Panel2") : Brushes.Transparent;
+        NavStyle.Background = name == "style" ? Res("Panel2") : Brushes.Transparent;
+        NavNet.Background = name == "net" ? Res("Panel2") : Brushes.Transparent;
+        NavExt.Background = name == "ext" ? Res("Panel2") : Brushes.Transparent;
+        NavAccount.Background = name == "account" ? Res("Panel2") : Brushes.Transparent;
         if (name == "apps") _ = LoadApps(false);
         if (isPlug) SetPluginsView(name);
         if (name is "style" or "net") _ = LoadPlugins(false);
@@ -1000,14 +1000,12 @@ public partial class MainWindow : Window
         Brush edge = fg;
         if (!filled) { edge = fg.Clone(); edge.Opacity = 0.55; }
         var g = new Grid { Margin = new Thickness(0, 0, 8, 0), SnapsToDevicePixels = true };
-        g.Children.Add(new GhostShellUi.ChamferBorder { Fill = bg ?? Res("Panel2"), Stroke = filled ? bg : edge, Thickness = 1, Cut = 6 });
+        g.Children.Add(new Border { Background = bg ?? Res("Panel2"), BorderBrush = filled ? bg : edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4) });
         g.Children.Add(new TextBlock
         {
             Text = (filled ? "▲ " : "") + text, FontFamily = (FontFamily)Application.Current.FindResource("Mono"), FontSize = 11.5,
-            FontWeight = filled ? FontWeights.Bold : FontWeights.Normal, Foreground = fg, Margin = new Thickness(11, 3, 11, 4),
+            FontWeight = filled ? FontWeights.SemiBold : FontWeights.Normal, Foreground = fg, Margin = new Thickness(11, 3, 11, 4),
         });
-        if (filled && bg is SolidColorBrush sb)
-            g.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = sb.Color, BlurRadius = 12, ShadowDepth = 0, Opacity = 0.5 };
         return g;
     }
 
