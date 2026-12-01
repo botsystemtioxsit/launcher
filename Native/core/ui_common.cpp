@@ -23,6 +23,11 @@ bool loadFonts(float scale) {
         b.BuildRanges(&ranges);
     }
     ImFont* f = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 17.f * scale, nullptr, ranges.Data);
+    if (f) {   // значки как в Windows 11: глифы Segoe MDL2 Assets (E700–F8FF) дополняют основной шрифт
+        static const ImWchar iconRange[] = {0xE700, 0xF8FF, 0};
+        ImFontConfig cfg; cfg.MergeMode = true; cfg.GlyphMinAdvanceX = 18.f * scale; cfg.PixelSnapH = true;
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segmdl2.ttf", 16.f * scale, &cfg, iconRange);
+    }
     gMono = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\seguisb.ttf", 20.f * scale, nullptr, ranges.Data);
     if (!f) io.Fonts->AddFontDefault();
     if (!gMono) gMono = io.Fonts->Fonts[0];

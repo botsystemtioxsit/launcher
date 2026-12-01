@@ -128,9 +128,9 @@ EXE-версия не установлена ⇒ The EXE version is not installe
 Из очереди убрано: {}. То, что уже идёт, доработает. ⇒ Removed from the queue: {0}. Whatever is already running will finish. ⇒ Aus der Warteschlange entfernt: {0}. Was schon läuft, wird noch beendet.
 В очереди ничего нет ⇒ The queue is empty ⇒ Die Warteschlange ist leer
  и ещё {} ⇒  and {0} more ⇒  und {0} weitere
-☰ Очередь · {} ⇒ ☰ Queue · {0} ⇒ ☰ Warteschlange · {0}
-☰ Очередь ⇒ ☰ Queue ⇒ ☰ Warteschlange
-⟳ Идёт работа · готово {} из {} ⇒ ⟳ Working · {0} of {1} done ⇒ ⟳ In Arbeit · {0} von {1} erledigt
+Очередь · {} ⇒ Queue · {0} ⇒ Warteschlange · {0}
+Очередь ⇒ Queue ⇒ Warteschlange
+Идёт работа · готово {} из {} ⇒ Working · {0} of {1} done ⇒ In Arbeit · {0} von {1} erledigt
 Сейчас: {} — {} ⇒ Now: {0} — {1} ⇒ Jetzt: {0} – {1}
 \nДальше: {} ⇒ \nNext: {0} ⇒ \nAls Nächstes: {0}
 Ждут своей очереди: {} ⇒ Waiting their turn: {0} ⇒ Warten auf ihre Reihe: {0}
@@ -154,9 +154,9 @@ EXE-версия не установлена ⇒ The EXE version is not installe
 Mask Plus (расширение) ⇒ Mask Plus (extension) ⇒ Mask Plus (Erweiterung)
 Обновить сейчас ⇒ Update now ⇒ Jetzt aktualisieren
 Что сейчас обновляется, что стоит в очереди и чем всё закончилось ⇒ What is updating now, what is queued and how everything ended ⇒ Was gerade aktualisiert wird, was in der Warteschlange steht und wie alles ausgegangen ist
-⟳ Обновить всё ⇒ ⟳ Update all ⇒ ⟳ Alles aktualisieren
+Обновить всё ⇒ Update all ⇒ Alles aktualisieren
 Обновить все приложения, плагины и расширения, у которых вышла новая версия ⇒ Update all apps, plugins and extensions that have a new version ⇒ Alle Apps, Plugins und Erweiterungen mit neuer Version aktualisieren
-▶ Запустить всё ⇒ ▶ Launch all ⇒ ▶ Alles starten
+Запустить всё ⇒ Launch all ⇒ Alles starten
 Запустить все установленные приложения и плагины, которые сейчас не работают ⇒ Launch all installed apps and plugins that are not running now ⇒ Alle installierten Apps und Plugins starten, die gerade nicht laufen
 создано нейросетью ⇒ made by AI ⇒ von einer KI erstellt
 Приложения ⇒ Apps ⇒ Apps

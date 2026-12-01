@@ -296,9 +296,14 @@ struct App {
             bool on = selected == i;
             ImGui::PushStyleColor(ImGuiCol_Button, on ? ui::rgb(76, 194, 255) : ui::rgb(255, 255, 255)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ui::rgb(96, 205, 255) : ui::rgb(220, 226, 234)); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(30, 36, 48));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5 * scale);
-            std::string label = std::string(m.active() ? "\xE2\x97\x8F " : "\xE2\x97\x8B ") + L(m.title());
+            std::string t0 = m.title();
+            const char* gl = t0 == "Сезоны" ? "\xEE\x9C\x86" : t0 == "Обои" ? "\xEE\xA4\x9B" : t0 == "Панель" ? "\xEE\x9F\xB4" : t0 == "Значки" ? "\xEE\x9C\x9D" : t0 == "Курсор" ? "\xEE\xA5\xA2" : t0 == "Цвет" ? "\xEE\x9E\x90" : "\xEE\x9C\x93";   // E706 E91B E7F4 E71D E962 E790 E713
+            std::string label = std::string(gl) + "   " + L(m.title());
+            if (m.active()) ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(96, 205, 255));
+            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
             if (ImGui::Button(label.c_str(), ImVec2(side - 20 * scale, 36 * scale))) selected = i;
-            ImGui::PopStyleVar(); ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar(2); ImGui::PopStyleColor(3);
+            if (m.active()) ImGui::PopStyleColor();
             ImGui::PopID();
             ImGui::Dummy(ImVec2(0, 2 * scale));
         }

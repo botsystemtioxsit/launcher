@@ -23,9 +23,9 @@
         <Button x:Name="TopAccount" Style="{StaticResource Pill}" Margin="0,8,10,8" Padding="12,0" Click="TopAccount_Click"/>
         <Border Background="Transparent" Margin="0,0,6,0">
           <StackPanel Orientation="Horizontal">
-            <Button Content="—" Style="{StaticResource CapBtn}" Click="CapMin_Click" ToolTip="Свернуть"/>
-            <Button x:Name="CapMaxBtn" Content="☐" Style="{StaticResource CapBtn}" Click="CapMax_Click" ToolTip="Развернуть"/>
-            <Button Content="✕" Style="{StaticResource CapBtn}" Tag="close" Click="CapClose_Click" ToolTip="Закрыть"/>
+            <Button Content="&#xE921;" Style="{StaticResource CapBtn}" Click="CapMin_Click" ToolTip="Свернуть"/>
+            <Button x:Name="CapMaxBtn" Content="&#xE922;" Style="{StaticResource CapBtn}" Click="CapMax_Click" ToolTip="Развернуть"/>
+            <Button Content="&#xE8BB;" Style="{StaticResource CapBtn}" Tag="close" Click="CapClose_Click" ToolTip="Закрыть"/>
           </StackPanel>
         </Border>
       </StackPanel>
@@ -34,7 +34,7 @@
     <!-- Плашка «вышла новая версия лаунчера» -->
     <Border x:Name="UpdateBar" Grid.Row="1" Visibility="Collapsed" Background="#3A3300" BorderBrush="{DynamicResource Yellow}" BorderThickness="0,0,0,1" Padding="14,8">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-        <TextBlock Text="▲" Foreground="{DynamicResource Yellow}" FontFamily="{DynamicResource Mono}" FontWeight="Bold" Margin="0,0,10,0" VerticalAlignment="Center"/>
+        <TextBlock Text="&#xE74A;" Foreground="{DynamicResource Yellow}" FontFamily="{DynamicResource Icons}" Margin="0,0,10,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="UpdateText" Foreground="{DynamicResource Yellow}" FontFamily="{DynamicResource Mono}" FontWeight="SemiBold" VerticalAlignment="Center"/>
         <Button x:Name="UpdateBtn" Content="Обновить сейчас" Style="{StaticResource Warn}" Margin="16,0,0,0" Padding="14,5" Click="UpdateBtn_Click"/>
       </StackPanel>
@@ -53,9 +53,9 @@
             <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
             <StackPanel x:Name="LangRow" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,0,0,12"/>
             <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,14">
-              <Button x:Name="OpsToggleBtn" Content="☰ Очередь" Style="{StaticResource Ghost}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
-              <Button x:Name="BulkUpdateBtn" Content="⟳ Обновить всё" Style="{StaticResource Ghost}" Click="BulkUpdateBtn_Click" ToolTip="Обновить все приложения, плагины и расширения, у которых вышла новая версия"/>
-              <Button x:Name="BulkLaunchBtn" Content="▶ Запустить всё" Style="{StaticResource Ghost}" Margin="0,6,0,0" Click="BulkLaunchBtn_Click" ToolTip="Запустить все установленные приложения и плагины, которые сейчас не работают"/>
+              <Button x:Name="OpsToggleBtn" Content="Очередь" Tag="&#xE8FD;" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
+              <Button x:Name="BulkUpdateBtn" Content="Обновить всё" Tag="&#xE72C;" Style="{StaticResource Nav}" Click="BulkUpdateBtn_Click" ToolTip="Обновить все приложения, плагины и расширения, у которых вышла новая версия"/>
+              <Button x:Name="BulkLaunchBtn" Content="Запустить всё" Tag="&#xE768;" Style="{StaticResource Nav}" Margin="0,6,0,0" Click="BulkLaunchBtn_Click" ToolTip="Запустить все установленные приложения и плагины, которые сейчас не работают"/>
             </StackPanel>
             <StackPanel>
               <StackPanel Orientation="Horizontal" Margin="6,0,0,20">
@@ -65,14 +65,14 @@
                   <TextBlock Text="создано нейросетью" FontSize="11" Foreground="{DynamicResource Muted}"/>
                 </StackPanel>
               </StackPanel>
-              <Button x:Name="NavApps" Content="Приложения" Style="{StaticResource Nav}" Click="NavApps_Click"/>
-              <Button x:Name="NavStyle" Content="Оформление" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavStyle_Click"/>
-              <Button x:Name="NavNet" Content="Сеть и защита" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavNet_Click"/>
-              <Button x:Name="NavExt" Content="Расширения" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavExt_Click"/>
-              <Button x:Name="NavEnv" Content="Окружение" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavEnv_Click"/>
-              <Button x:Name="NavPhone" Content="Телефон" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavPhone_Click"/>
-              <Button x:Name="NavFeedback" Content="Написать нам" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavFeedback_Click"/>
-              <Button x:Name="NavAccount" Content="Аккаунт" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavAccount_Click"/>
+              <Button x:Name="NavApps" Tag="&#xE71D;" Content="Приложения" Style="{StaticResource Nav}" Click="NavApps_Click"/>
+              <Button x:Name="NavStyle" Tag="&#xE790;" Content="Оформление" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavStyle_Click"/>
+              <Button x:Name="NavNet" Tag="&#xE72E;" Content="Сеть и защита" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavNet_Click"/>
+              <Button x:Name="NavExt" Tag="&#xEA86;" Content="Расширения" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavExt_Click"/>
+              <Button x:Name="NavEnv" Tag="&#xE7E8;" Content="Окружение" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavEnv_Click"/>
+              <Button x:Name="NavPhone" Tag="&#xE8EA;" Content="Телефон" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavPhone_Click"/>
+              <Button x:Name="NavFeedback" Tag="&#xE715;" Content="Написать нам" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavFeedback_Click"/>
+              <Button x:Name="NavAccount" Tag="&#xE77B;" Content="Аккаунт" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavAccount_Click"/>
             </StackPanel>
           </DockPanel>
         </Border>

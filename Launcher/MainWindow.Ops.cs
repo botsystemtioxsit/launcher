@@ -129,7 +129,7 @@ public partial class MainWindow
         var failed = snap.Count(v => v.State == OpState.Failed);
         var cancelled = snap.Count(v => v.State == OpState.Cancelled);
 
-        OpsToggleBtn.Content = active > 0 ? $"☰ Очередь · {active}" : "☰ Очередь";
+        OpsToggleBtn.Content = active > 0 ? $"Очередь · {active}" : "Очередь";
 
         // Когда всё закончилось, итог висит ещё немного (если нет ошибок), потом плашка прячется сама
         if (active > 0) { opsDismissed = false; opsHideAt = DateTime.MinValue; }
@@ -145,7 +145,7 @@ public partial class MainWindow
         if (active > 0)
         {
             var all = active + done + failed;
-            summary = $"⟳ Идёт работа · готово {done} из {all}" + (failed > 0 ? $" · не вышло: {failed}" : "");
+            summary = $"Идёт работа · готово {done} из {all}" + (failed > 0 ? $" · не вышло: {failed}" : "");
             if (running != null)
             {
                 now = $"Сейчас: {running.Title} — {running.Phase}";
