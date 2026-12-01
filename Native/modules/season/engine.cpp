@@ -67,7 +67,7 @@ void Engine::shed(Pile& p) {
 
 // Провал верхнего края у скруглённых углов Windows 11.
 double Engine::dip(const Pile& p, double x) {
-    if (p.taskbar || p.rad <= 0) return 0;
+    if (p.rad <= 0) return 0;
     double d = std::min(x - p.L, p.R - x);
     if (d >= p.rad) return 0;
     if (d < 0) d = 0;
