@@ -1,0 +1,6 @@
+19:51:16 init webview
+19:51:19 webview ready
+19:51:19 screenshot start
+19:51:20 navigation completed: ok=True status=Unknown
+19:51:20 navigated or timeout
+19:51:26 captured
