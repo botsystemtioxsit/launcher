@@ -21,7 +21,7 @@ public partial class MainWindow
     async void PluginsLaunchAll_Click(object sender, RoutedEventArgs e) => await LaunchAllAsync(currentView);
 
     static bool InScope(string scope, string part) => scope == "all" || scope == part;
-    static bool PluginInScope(string scope, AppDef d) => scope == "all" || Catalog.CategoryOf(d) == scope;
+    static bool PluginInScope(string scope, AppDef d) => scope == "all" ? Catalog.CategoryOf(d) != "game" : Catalog.CategoryOf(d) == scope;
 
     // Обновляет всё, у чего вышла новая версия. Сначала всё ставится в очередь менеджера (видно, что за чем идёт),
     // потом очередь выполняет по одному: каждый плагин сам просит выйти, заменяется и запускается снова.
@@ -35,7 +35,7 @@ public partial class MainWindow
             Toast("Проверяю, что можно обновить…");
             // 1) читаем, что есть нового, — ничего ещё не трогая
             if (InScope(scope, "apps")) await LoadApps(true);
-            if (InScope(scope, "style") || InScope(scope, "net")) await LoadPlugins(true);
+            if (InScope(scope, "style") || InScope(scope, "net") || InScope(scope, "game")) await LoadPlugins(true);
             if (InScope(scope, "ext")) await LoadBrowserPlugins(true);
 
             // 2) всё найденное — в очередь одним махом
@@ -48,7 +48,7 @@ public partial class MainWindow
                     if (a.Native != null && a.NativeUpdate) tasks.Add(InstallNative(a, "Обновлено"));
                 }
             }
-            if (InScope(scope, "style") || InScope(scope, "net"))
+            if (InScope(scope, "style") || InScope(scope, "net") || InScope(scope, "game"))
                 foreach (var p in pluginInfos.Where(x => x.Native != null && x.NativeUpdate && PluginInScope(scope, x.Def)).ToList())
                     tasks.Add(InstallPlugin(p, "Обновлено"));
             if (InScope(scope, "ext"))
@@ -112,7 +112,7 @@ public partial class MainWindow
                     catch (Exception ex) { failed++; OpsNote("Запуск", a.Def.Name, false, ex.Message); }
                 }
             }
-            if (InScope(scope, "style") || InScope(scope, "net"))
+            if (InScope(scope, "style") || InScope(scope, "net") || InScope(scope, "game"))
             {
                 if (pluginInfos.Count == 0) await LoadPlugins(false);
                 foreach (var p in pluginInfos.Where(x => x.Native != null && PluginInScope(scope, x.Def)).ToList())
