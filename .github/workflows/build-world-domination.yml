@@ -1,0 +1,108 @@
+name: Build World Domination (desktop app)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Games/WorldDomination/**'
+      - '.github/workflows/build-world-domination.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare page
+        shell: bash
+        run: |
+          test -s Games/WorldDomination/world-domination.html
+          grep -q '<title>Мировое господство</title>' Games/WorldDomination/world-domination.html
+          cp Games/WorldDomination/world-domination.html Games/WorldDomination/desktop/game.html
+      - name: Install
+        working-directory: Games/WorldDomination/desktop
+        run: npm ci
+      - name: Build portable .exe
+        working-directory: Games/WorldDomination/desktop
+        run: npm run build:win
+      - name: Checksum
+        shell: bash
+        working-directory: Games/WorldDomination/desktop/dist
+        run: |
+          ls -la
+          sha256sum WorldDomination.exe | cut -d' ' -f1 > WorldDomination.exe.sha256
+          cat WorldDomination.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wd-windows
+          path: |
+            Games/WorldDomination/desktop/dist/WorldDomination.exe
+            Games/WorldDomination/desktop/dist/WorldDomination.exe.sha256
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Prepare page
+        run: |
+          test -s Games/WorldDomination/world-domination.html
+          cp Games/WorldDomination/world-domination.html Games/WorldDomination/desktop/game.html
+      - name: Install
+        working-directory: Games/WorldDomination/desktop
+        run: npm ci
+      - name: Build AppImage
+        working-directory: Games/WorldDomination/desktop
+        run: npm run build:linux
+      - name: Checksum
+        working-directory: Games/WorldDomination/desktop/dist
+        run: |
+          ls -la
+          sha256sum WorldDomination.AppImage | cut -d' ' -f1 > WorldDomination.AppImage.sha256
+          cat WorldDomination.AppImage.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wd-linux
+          path: |
+            Games/WorldDomination/desktop/dist/WorldDomination.AppImage
+            Games/WorldDomination/desktop/dist/WorldDomination.AppImage.sha256
+
+  release:
+    needs: [windows, linux]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Add the page itself (for phones)
+        run: |
+          cp Games/WorldDomination/world-domination.html out/world-domination.html
+          ls -la out
+      # prerelease и не «последний»: «последним» остаётся релиз Windows-лаунчера (от него зависит самообновление).
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: world-domination-latest
+          name: Мировое господство — последняя сборка
+          prerelease: true
+          make_latest: false
+          files: |
+            out/WorldDomination.exe
+            out/WorldDomination.exe.sha256
+            out/WorldDomination.AppImage
+            out/WorldDomination.AppImage.sha256
+            out/world-domination.html
+          body: |
+            Мировое господство: настольное приложение (Windows — один .exe без установки, Linux — AppImage) и страница для телефона. Сборка ${{ github.run_number }}, коммит ${{ github.sha }}.
+            Этот релиз всегда переиспользуется под фиксированным тегом `world-domination-latest`.

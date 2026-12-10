@@ -86,6 +86,18 @@ button{font:inherit;color:inherit}
 .toast{position:fixed;left:50%;bottom:calc(var(--gy) + 70px);transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 14px;z-index:60;font-size:13px;max-width:90vw;display:none}
 .toast.on{display:block}
 details>summary{list-style:revert}
+.chip.evb{border:1px solid var(--line);cursor:pointer;color:inherit;font:inherit}
+.ft{position:relative;margin:4px 0 4px 10px;padding-left:14px;border-left:2px solid var(--line)}
+.fn{position:relative;background:var(--panel2);border-radius:10px;padding:8px 10px;margin:8px 0;border:1px solid transparent}
+.fn:before{content:'';position:absolute;left:-21px;top:16px;width:12px;height:12px;border-radius:50%;background:var(--line);border:2px solid var(--panel)}
+.fn.done{border-color:#1f6b4a}.fn.done:before{background:var(--acc)}
+.fn.prog{border-color:var(--info)}.fn.prog:before{background:var(--info)}
+.fn.av{border-color:var(--gold)}.fn.av:before{background:var(--gold)}
+.fn.lock{opacity:.72}
+.fn b{font-family:var(--f-d)}
+.fn .rq{color:var(--warn);font-size:12px;margin-top:2px}
+.fn .fx{color:var(--acc);font-size:12px}
+.ide{display:grid;grid-template-columns:1fr;gap:6px}
 .dock{gap:3px;overflow:hidden}
 .dock .tab{flex:1 1 0;overflow:hidden;font-size:11px;padding:6px 0}
 @media (max-width:520px){.dock .tab{flex:.8 1 0}.spd{flex:2.4}}
@@ -625,6 +637,7 @@ function runOp(owner, tid, op) {
     else if (op === 'subvert') { T.stab = Math.max(0, T.stab - 15); out.text = 'Стабильность ' + T.name + ' упала до ' + Math.round(T.stab) + '.'; if (T.stab < 25 && !confOf(tid) && !T.failed) spawnConflict(tid, 'мятеж'); }
     else if (op === 'cyber') { var st = T.money * .15; T.money -= st; O.money += st * .6; T.cyber = S.turn + 2; out.text = 'Кибератака: похищено ' + money(st) + ', авиация ' + T.name + ' выведена из строя на 2 хода.'; }
     else if (op === 'coup') { puppet(owner, tid, .08); T.stab = 45; S.C[tid].coup = true; relAdd(owner, tid, 40); out.text = 'Переворот в ' + T.name + ': к власти пришло дружественное правительство. Страна теперь ваш клиент.'; }
+    else if (op === 'agit') agitate(owner, tid, out);
   } else {
     out.text = 'Операция против ' + T.name + ' провалилась.';
     if (Math.random() < .5) { relAdd(owner, tid, -30); S.cb[tid + '>' + owner] = S.turn; out.text += ' Агенты раскрыты: отношения испорчены, у ' + T.name + ' теперь есть повод для войны.'; O.trust = Math.max(0, O.trust - 5); }
@@ -868,7 +881,7 @@ function makeClaim(key) {
   m.money -= c; S.claims[S.me + '>' + key] = S.turn; relAdd(S.me, o, -12); news('Выдвинуто притязание: ' + rlabel(key) + '.', 'me'); return '';
 }
 function devCost(key) { return (8 + (S.lv[key] || 0) * 8) * sf(S.C[S.me]); }
-function devRegion(key) { var m = S.C[S.me]; if (rOwner(key) !== S.me) return 'Не ваш регион'; var lv = S.lv[key] || 0; if (lv >= 3) return 'Максимальный уровень'; var c = devCost(key); if (m.money < c) return 'Не хватает денег'; m.money -= c; S.lv[key] = lv + 1; m.gdp *= 1 + .012 * (1 + lv * .3) * (REG[RK[key].cid].length > 1 ? 1.6 : 1); m.stab = Math.min(100, m.stab + 1.5); return ''; }
+function devRegion(key) { var m = S.C[S.me]; if (rOwner(key) !== S.me) return 'Не ваш регион'; var lv = S.lv[key] || 0; if (lv >= 5) return 'Максимальный уровень'; var c = devCost(key); if (m.money < c) return 'Не хватает денег'; m.money -= c; S.lv[key] = lv + 1; m.gdp *= 1 + .012 * (1 + lv * .3) * (REG[RK[key].cid].length > 1 ? 1.6 : 1); m.stab = Math.min(100, m.stab + 1.5); return ''; }
 
 /* ---------- ресурсов больше нет: только деньги ---------- */
 function oilUse() { return 0; } function oilProd() { return 0; } function metProd() { return 0; }
@@ -1269,7 +1282,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 window.__ww = { get S() { return S; }, ACT: ACT, UI: UI, GEO: GEO, endTurn: endTurn, dip: dip, startGame: startGame, refresh: refresh, powerOf: powerOf, moveUnits: moveUnits, declareWar: declareWar, runOp: runOp, launchNuke: launchNuke, airStrike: airStrike };
 /* ======================= ЧАСТЬ 3b: упрощённый интерфейс с регионами ======================= */
 UI.selR = null; UI.tab = 'act';
-var TABS = [['act', '🧭', 'Действия'], ['country', '🏛', 'Страна'], ['sci', '🔬', 'Наука'], ['log', '📰', 'События']];
+var TABS = [['act', '🧭', 'Действия'], ['country', '🏛', 'Страна'], ['focus', '🏴', 'Курс'], ['sci', '🔬', 'Наука']];
 
 function draw() {
   UI.dirty = false; var c = cx2, v = UI.view;
@@ -1321,7 +1334,7 @@ function selectC(key) { if (!RK[key] && REG[key]) key = REG[key][0].key; if (!RK
 function renderHud() {
   var m = S.C[S.me], inc = incomeOf(m) - upkeep(m), ch = function (k, v, cls) { return '<div class="chip ' + (cls || '') + '"><b>' + v + '</b><small>' + k + '</small></div>'; };
   var tot = 0; Object.keys(S.C).forEach(function (id) { if (S.C[id].alive) tot += S.C[id].gdp; }); S.share = S.share == null ? m.gdp / tot : S.share;
-  $('#hud').innerHTML = '<div class="chip"><b>' + dateStr(S.turn) + '</b><small>Дата</small></div>' + ch('Казна', money(m.money) + ' <span style="font-size:11px;color:' + (inc >= 0 ? 'var(--acc)' : 'var(--bad)') + '">' + (inc >= 0 ? '+' : '') + fmt(inc) + '</span>', m.money < 0 ? 'bad' : '') + ch('Корпуса', totalCorps(m)) + ch('Регионы', regionsOf(S.me).length) + ch('Стабильность', Math.round(m.stab) + '%', m.stab < 30 ? 'bad' : m.stab < 50 ? 'warn' : 'ok') + (S.fallout > 0 ? ch('Радиация', Math.round(S.fallout) + '%', 'bad') : '');
+  $('#hud').innerHTML = '<div class="chip"><b>' + dateStr(S.turn) + '</b><small>Дата</small></div>' + ch('Казна', money(m.money) + ' <span style="font-size:11px;color:' + (inc >= 0 ? 'var(--acc)' : 'var(--bad)') + '">' + (inc >= 0 ? '+' : '') + fmt(inc) + '</span>', m.money < 0 ? 'bad' : '') + ch('Корпуса', totalCorps(m)) + ch('Регионы', regionsOf(S.me).length) + ch('Стабильность', Math.round(m.stab) + '%', m.stab < 30 ? 'bad' : m.stab < 50 ? 'warn' : 'ok') + (S.fallout > 0 ? ch('Радиация', Math.round(S.fallout) + '%', 'bad') : '') + '<button class="chip evb" data-act="tab" data-t="log"><b>📰' + (S.rep.length ? ' <span style="color:var(--bad)">●</span>' : '') + '</b><small>События</small></button>';
 }
 function renderCard() {
   var key = UI.selR, r = RK[key], el = $('#card'); if (!r) { el.style.display = 'none'; return; }
@@ -1330,7 +1343,7 @@ function renderCard() {
   if (confOf(r.cid)) tags.push('<span class="tag warn">кризис</span>');
   el.innerHTML = '<b>' + esc(REG[r.cid].length > 1 ? r.name + (r.cap ? ' ★' : '') : nm(r.cid)) + '</b><div class="row"><span>' + esc(REG[r.cid].length > 1 ? nm(r.cid) + ' · ' : '') + 'под флагом: ' + esc(nm(o)) + '</span></div><div>' + tags.join('') + '</div>';
 }
-function renderSheet() { var el = $('#sheet'); el.classList.toggle('min', !UI.open); if (!UI.open) { resize(); return; } var top = el.scrollTop; el.innerHTML = ({ act: tabAct, country: tabCountry2, sci: tabSci, log: tabLog2 })[UI.tab](); el.scrollTop = top; resize(); }
+function renderSheet() { var el = $('#sheet'); el.classList.toggle('min', !UI.open); if (!UI.open) { resize(); return; } var top = el.scrollTop; el.innerHTML = ({ act: tabAct, country: tabCountry2, focus: tabFocus, sci: tabSci, log: tabLog2 })[UI.tab](); el.scrollTop = top; resize(); }
 
 function guide() {
   var m = S.C[S.me], en = enemiesOf(S.me), t;
@@ -1346,9 +1359,9 @@ function tabAct() {
   var o = rOwner(key), O = S.C[o], me = o === S.me, war = atWar(S.me, o), cl = hasClaim(S.me, key), al = allied(S.me, o);
   var multi = REG[r.cid].length > 1, share = Math.round(weff(key) / Math.max(.001, sumW(o)) * 100);
   h += '<h3>' + esc(multi ? nm(r.cid) + ' · ' + r.name + (r.cap ? ' ★' : '') : nm(r.cid)) + '</h3><div>' + (me ? '<span class="tag ok">ваш</span>' : '<span class="tag">владелец: ' + esc(O.name) + '</span>' + relTag(rel(S.me, o))) + (war ? '<span class="tag bad">война</span>' : '') + (al && !me ? '<span class="tag info">союзник</span>' : '') + (cl ? '<span class="tag warn">есть притязание</span>' : '') + (O.nukes && !me ? '<span class="tag warn">ядерная держава</span>' : '') + '</div>';
-  h += '<div class="grid" style="margin-top:6px">' + kv('Доля экономики владельца', share + '%') + kv('Владелец: ВВП', money(O.gdp)) + (me ? kv('Уровень развития', (S.lv[key] || 0) + '/3') : kv('Армия владельца', armyWord(O).replace('армия: ', '').replace(/^корпусов/, 'корпусов'))) + '</div>';
+  h += '<div class="grid" style="margin-top:6px">' + kv('Доля экономики владельца', share + '%') + kv('Владелец: ВВП', money(O.gdp)) + (me ? kv('Уровень развития', (S.lv[key] || 0) + '/5') : kv('Армия владельца', armyWord(O).replace('армия: ', '').replace(/^корпусов/, 'корпусов'))) + '</div>';
   if (me) {
-    var lv = S.lv[key] || 0; h += '<h3>Этот регион ваш</h3><div class="note">Развитие повышает доход и стабильность.</div>' + btn('dev', lv >= 3 ? 'Максимум' : 'Развить регион · ' + money(devCost(key)), 'p', 'data-k="' + key + '"', lv >= 3);
+    var lv = S.lv[key] || 0; h += '<h3>Этот регион ваш</h3><div class="note">Развитие повышает доход и стабильность.</div>' + btn('dev', lv >= 5 ? 'Максимум' : 'Развить регион · ' + money(devCost(key)), 'p', 'data-k="' + key + '"', lv >= 5);
     return h + conflictBlock(r.cid) + '<div class="note" style="margin-top:10px">Чужие регионы можно забрать: выберите любой на карте.</div>';
   }
   h += '<h3>Что сделать</h3>';
@@ -1385,7 +1398,7 @@ function tabCountry2() {
   var nk = m.tech.nuc >= 3; h += '<div class="row2"><div class="l"><b>Ядерная боеголовка · ' + m.nukes + '</b><span>' + (nk ? money(unitCost(m, 'inf') * 9) + ' · занимает 2 места' : 'нужна ядерная программа') + '</span></div><div class="r">' + btn('buy', '+1', 'sm', 'data-t="nuke" data-n="1"', !nk) + '</div></div>';
   var abroad = Object.keys(m.u).filter(function (L) { return L !== S.me && sumU(m.u[L]) > 0; });
   if (abroad.length) { h += '<h3>Войска за границей</h3>'; abroad.forEach(function (L) { h += '<div class="row2"><div class="l"><b>' + esc(nm(L)) + '</b><span>' + chips(m.u[L]) + '</span></div><div class="r">' + btn('recall', 'Вернуть домой', 'sm', 'data-id="' + L + '"') + '</div></div>'; }); }
-  h += '<h3>Мои регионы</h3>'; regionsOf(S.me).forEach(function (k) { var r = RK[k], lv = S.lv[k] || 0; h += '<div class="row2"><div class="l"><b>' + esc(rlabel(k)) + (r.cap ? ' ★' : '') + '</b><span>уровень ' + lv + '/3</span></div><div class="r">' + btn('sel', 'На карте', 'sm', 'data-k="' + k + '" data-f="1"') + btn('dev', lv >= 3 ? 'Макс.' : money(devCost(k)), 'sm', 'data-k="' + k + '"', lv >= 3) + '</div></div>'; });
+  h += '<h3>Мои регионы</h3>'; regionsOf(S.me).forEach(function (k) { var r = RK[k], lv = S.lv[k] || 0; h += '<div class="row2"><div class="l"><b>' + esc(rlabel(k)) + (r.cap ? ' ★' : '') + '</b><span>уровень ' + lv + '/5</span></div><div class="r">' + btn('sel', 'На карте', 'sm', 'data-k="' + k + '" data-f="1"') + btn('dev', lv >= 5 ? 'Макс.' : money(devCost(k)), 'sm', 'data-k="' + k + '"', lv >= 5) + '</div></div>'; });
   var vas = Object.keys(S.C).filter(function (id) { return S.C[id].alive && S.C[id].lord === S.me; });
   if (vas.length) { h += '<h3>Клиенты и вассалы</h3>'; vas.forEach(function (id) { var c = S.C[id]; h += '<div class="row2"><div class="l"><b>' + esc(c.name) + '</b><span>дань ' + Math.round(c.tribute * 100) + '% дохода</span></div><div class="r">' + btn('annex', 'Присоединить', 'w sm', 'data-id="' + id + '"') + '</div></div>'; }); }
   h += '<div style="margin-top:14px">' + btn('newgame', 'Новая игра', 'd sm') + '</div>';
@@ -1568,7 +1581,7 @@ ACT.republic = function (d) {
 var _tabCountry2 = tabCountry2;
 tabCountry2 = function () {
   var h = _tabCountry2(), i = h.indexOf('<h3>Нанять армию');
-  h = h.replace('</div><h3>Нанять армию', '</div><div class="note">Здесь вы управляете страной: курс, армия и развитие регионов. Сильная армия нужна, чтобы захватывать регионы и защищаться.</div>' + polBlock() + '<h3>Нанять армию');
+  h = h.replace('</div><h3>Нанять армию', '</div><div class="note">Здесь вы управляете страной: курс, армия и развитие регионов. Сильная армия нужна, чтобы захватывать регионы и защищаться.</div>' + '<h3>Нанять армию');
   return h;
 };
 var _tabSci = tabSci;
@@ -1576,9 +1589,220 @@ tabSci = function () { return _tabSci().replace('<div class="note">Очки на
 var _tabAct = tabAct;
 tabAct = function () {
   var h = _tabAct(), key = UI.selR, o = key ? rOwner(key) : null, P = S.pol;
-  if (o && o !== S.me && P && P.id === 'com' && P.done && !atWar(S.me, o) && !S.C[o].lord) h += '<div style="margin-top:8px">' + btn('republic', '☭ Принять в НССР', 'p', 'data-id="' + o + '"') + '</div>';
+  if (o && o !== S.me && false && !atWar(S.me, o) && !S.C[o].lord) h += '<div style="margin-top:8px">' + btn('republic', '☭ Принять в НССР', 'p', 'data-id="' + o + '"') + '</div>';
   return h;
 };
+/* ======================= ИДЕОЛОГИИ, ДЕРЕВО ЦЕЛЕЙ (как в Hearts of Iron), АГИТАЦИЯ ======================= */
+var POLS = {
+  com: { n: 'Коммунизм', ico: '☭', d: 'Государственная экономика, дешёвая армия, высокая стабильность. Цель: объединить пролетариат мира.', fx: { cost: -.2, stab: 6, growth: -.002 }, bloc: 'U', col: '#c0392b', goal: 'Объединить пролетариев всего мира' },
+  cap: { n: 'Капитализм', ico: '💹', d: 'Торговая республика: быстрый рост, торговля и флот. Армия дороже, стабильность ниже.', fx: { cost: .1, stab: -2, growth: .004 }, bloc: 'T', col: '#d4a017', goal: 'Опутать мир торговыми сетями' },
+  nat: { n: 'Национализм', ico: '🦅', d: 'Притязания дешевле, регионы захватываются быстрее. Экономика растёт слабее.', fx: { claim: -.4, occ: .3, growth: -.001 }, bloc: 'E', col: '#7d5ba6', goal: 'Собрать земли и создать империю' },
+  dem: { n: 'Демократия', ico: '🕊', d: 'Высокая стабильность и доверие, рост выше. Войну без повода вести тяжелее.', fx: { stab: 8, growth: .002, cost: .05 }, bloc: 'L', col: '#2e86c1', goal: 'Создать лигу свободных народов' },
+  fas: { n: 'Фашизм', ico: '⚔', d: 'Тотальная мобилизация: дешёвая армия, быстрые захваты. Стабильность и отношения с миром страдают.', fx: { cost: -.15, occ: .25, claim: -.3, stab: -2, growth: -.001 }, bloc: 'O', col: '#555e66', goal: 'Установить новый порядок силой' }
+};
+var OPPOSE = { com: ['cap', 'fas'], cap: ['com'], fas: ['com', 'dem'], dem: ['fas'], nat: [] };
+var GEN = { com: ['Народный Союз', 'Союз социалистических республик'], cap: ['Торговая Лига', 'Союз торговых республик'], nat: ['Великая Держава', 'Объединённая империя'], dem: ['Лига Свободных Наций', 'Союз демократий'], fas: ['Новый Порядок', 'Режим тотальной мобилизации'] };
+var TIER2 = { com: ['Интернациональный коммунистический блок', 'Объединение пролетариев всего мира'], cap: ['Всемирная торговая лига', 'Единый мировой рынок'], nat: ['Империя без границ', 'Империя нескольких континентов'], dem: ['Мировая лига свободных народов', 'Всемирный союз демократий'], fas: ['Новый мировой порядок', 'Господство одного режима'] };
+var STORY = {
+  RUS: { com: ['НССР', 'Новый Союз Советских Социалистических Республик: воссоздание Советского Союза'], nat: ['Российская Империя', 'Третий Рим: возрождение империи'], cap: ['Российская Торговая Республика', 'Северный путь: торговля от Балтики до Тихого океана'], dem: ['Российская Федеративная Республика', 'Демократическая федерация'] },
+  CHN: { com: ['Союз Народных Республик', 'Азиатский социалистический союз под руководством партии'], cap: ['Торговая республика Китай', 'Шёлковый путь нового времени'], nat: ['Срединная Империя', 'Возрождение Поднебесной'] },
+  USA: { cap: ['Всемирная Торговая Республика', 'Американский мировой рынок'], dem: ['Лига Демократий', 'Союз свободных наций под лидерством США'], nat: ['Американская Империя', 'Судьба нации — править'], com: ['Американский Союз Республик', 'Социалистическая Америка'] },
+  GBR: { cap: ['Британская Торговая Республика', 'Торговые пути со всего света'], nat: ['Британская Империя', 'Империя, над которой не заходит солнце'] },
+  DEU: { dem: ['Объединённая Европа', 'Федерация европейских демократий'], nat: ['Германская Империя', 'Объединение германских земель'], cap: ['Ганзейский Союз', 'Новая Ганза: торговля Северного моря'] },
+  FRA: { com: ['Французская Коммуна', 'Парижская коммуна как мировой пример'], nat: ['Французская Империя', 'Великая Франция'], dem: ['Союз Республик Европы', 'Республики Европы'] },
+  JPN: { nat: ['Империя Восходящего Солнца', 'Великая Япония'], cap: ['Торговая республика Ниппон', 'Тихоокеанский рынок'] },
+  IND: { nat: ['Великая Индия', 'Акханд Бхарат: единая Индия'], com: ['Индийский Союз Социалистических Республик', 'Социалистическая Индия'], dem: ['Лига Южной Азии', 'Крупнейшая демократия мира'] },
+  TUR: { nat: ['Новая Османская Империя', 'Возрождение османского величия'], cap: ['Босфорская Торговая Республика', 'Мост между Европой и Азией'] },
+  IRN: { nat: ['Персидская Империя', 'Возрождение Персии'] },
+  BRA: { cap: ['Бразильский Торговый Союз', 'Рынок Латинской Америки'], com: ['Союз Республик Южной Америки', 'Социалистическая Южная Америка'] },
+  PRK: { com: ['Корейская Народная Федерация', 'Объединённая Корея'] },
+  CUB: { com: ['Карибская Социалистическая Федерация', 'Революция на всём Карибском бассейне'] },
+  ITA: { nat: ['Новая Римская Империя', 'Вечный город снова во главе'], fas: ['Корпоративное государство', 'Режим тотальной мобилизации'] },
+  ESP: { nat: ['Испанская Империя', 'Объединение испаноязычного мира'] }
+};
+function storyOf(cid, ideo, tier) { if (tier === 2) return TIER2[ideo]; var s = STORY[cid] && STORY[cid][ideo]; return s || GEN[ideo]; }
+
+/* идеологии стран */
+var IDE_FIX = { com: 'CHN PRK CUB VNM LAO', nat: 'RUS TUR IND IRN PAK SAU HUN SRB BLR', cap: 'USA GBR JPN KOR ARE QAT CHE ISR SGP', dem: 'DEU FRA ITA ESP NLD BEL SWE NOR DNK FIN CAN AUS NZL IRL PRT AUT CZE POL BRA MEX ARG CHL' };
+function ideoOf(c) {
+  if (typeof c === 'string') c = S.C[c]; if (!c) return 'nat'; if (c.ideo) return c.ideo;
+  var id = c.id, r = null; Object.keys(IDE_FIX).forEach(function (k) { if (IDE_FIX[k].split(' ').indexOf(id) >= 0) r = k; });
+  if (!r) { var h = hs(id + 'i') % 100; r = c.tier >= 2 ? (h < 60 ? 'dem' : h < 85 ? 'cap' : 'nat') : (h < 35 ? 'nat' : h < 50 ? 'com' : h < 75 ? 'dem' : h < 92 ? 'cap' : 'fas'); }
+  c.ideo = r; return r;
+}
+
+/* ---------- дерево целей ---------- */
+function members(ideo) {
+  var n = S.anx || 0; Object.keys(S.C).forEach(function (i) { var c = S.C[i]; if (!c.alive || i === S.me) return; if (c.lord === S.me) n++; else if (allied(S.me, i) && ideoOf(c) === ideo) n++; }); return n;
+}
+function tradeTreaties() { var n = 0; Object.keys(S.tr).forEach(function (k) { if (S.tr[k].trade && k.split('|').indexOf(S.me) >= 0) n++; }); return n; }
+function allyCount() { var n = 0; Object.keys(S.C).forEach(function (i) { if (i !== S.me && S.C[i].alive && allied(S.me, i)) n++; }); return n; }
+function comPartner() { var r = null; Object.keys(S.C).forEach(function (i) { var c = S.C[i]; if (!r && i !== S.me && c.alive && ideoOf(c) === 'com' && c.gdp > 1500 && (allied(S.me, i) || c.lord === S.me)) r = i; }); return r; }
+function foundState(id, tier) {
+  var P = S.pol, m = S.C[S.me], d = POLS[id], st = storyOf(S.me, id, tier), b = d.bloc;
+  if (tier === 1) m.name = st[0]; BLOCS[b] = st[0]; COLS[b] = d.col; m.bloc = b;
+  Object.keys(S.C).forEach(function (i) { var c = S.C[i]; if (c.alive && i !== S.me && (c.lord === S.me || (allied(S.me, i) && ideoOf(c) === id))) c.bloc = b; });
+  if (tier === 2) { var pr = id === 'com' ? comPartner() : null; if (pr) S.C[pr].bloc = b; BLOCS[b] = st[0]; }
+  news(tier === 1 ? 'Провозглашено новое государство: ' + st[0] + '. ' + st[1] + '.' : 'Создан блок «' + st[0] + '»: ' + st[1] + '.', 'good');
+}
+var FOCUS = {};
+function nodes(id, cid) {
+  var s1 = storyOf(cid, id, 1), s2 = storyOf(cid, id, 2), D = {
+    com: [
+      ['c1', 'Национализация', 'Промышленность переходит под контроль государства.', 6, 8, null, null, '+5 стабильности'],
+      ['c2', 'Партийная вертикаль', 'Единая партия управляет регионами.', 8, 10, 'corps8', null, '−20% к цене притязаний'],
+      ['c3', 'Агитационная сеть', 'Пропаганда за границей работает вдвое сильнее.', 10, 10, 'intel1', null, 'агитация ×2'],
+      ['c4', 'Провозгласить: ' + s1[0], s1[1] + '.', 16, 14, 'mem2', 'found1', 'новое государство и союз'],
+      ['c5', 'Создать: ' + s2[0], s2[1] + '. Нужен союз с крупной коммунистической державой (например, Китай).', 26, 18, 'comp', 'found2', 'мировой блок']
+    ],
+    cap: [
+      ['k1', 'Свободные рынки', 'Государство уходит из экономики.', 6, 8, null, 'g3', '+3% к ВВП'],
+      ['k2', 'Торговая сеть', 'Торговые договоры с несколькими странами.', 8, 10, 'trade3', 'g3', '+3% к ВВП'],
+      ['k3', 'Торговый флот', 'Флот защищает торговые пути.', 10, 10, 'navy', null, '+3 стабильности'],
+      ['k4', 'Основать: ' + s1[0], s1[1] + '.', 16, 14, 'mem2', 'found1', 'торговая республика'],
+      ['k5', 'Создать: ' + s2[0], s2[1] + '.', 26, 18, 'mem4', 'found2', 'мировой рынок']
+    ],
+    nat: [
+      ['n1', 'Мобилизация нации', 'Общество объединено вокруг цели.', 6, 8, null, null, '+4 стабильности'],
+      ['n2', 'Реванш', 'Нужна законная причина: притязание на чужой регион.', 8, 10, 'claim1', null, '−15% к цене притязаний'],
+      ['n3', 'Собирание земель', 'Захватите два региона.', 10, 10, 'cap2', null, '+3 стабильности'],
+      ['n4', 'Провозгласить: ' + s1[0], s1[1] + '.', 16, 14, 'cap4', 'found1', 'империя'],
+      ['n5', 'Создать: ' + s2[0], s2[1] + '.', 26, 18, 'mem4', 'found2', 'владычество']
+    ],
+    dem: [
+      ['d1', 'Свободные выборы', 'Власть опирается на доверие граждан.', 6, 8, null, null, '+6 стабильности'],
+      ['d2', 'Союз демократий', 'Нужны хотя бы два союзника.', 8, 10, 'ally2', null, '+доверие мира'],
+      ['d3', 'Международный авторитет', 'Доверие мира выше 85%.', 10, 10, 'trust', null, '+3 стабильности'],
+      ['d4', 'Основать: ' + s1[0], s1[1] + '.', 16, 14, 'mem2', 'found1', 'союз демократий'],
+      ['d5', 'Создать: ' + s2[0], s2[1] + '.', 26, 18, 'mem4', 'found2', 'мировая лига']
+    ],
+    fas: [
+      ['f1', 'Тотальная мобилизация', 'Армия — основа государства.', 6, 8, 'corps10', null, '+3 стабильности'],
+      ['f2', 'Единая партия', 'Вся власть сосредоточена в одних руках.', 8, 10, null, null, '+4 стабильности'],
+      ['f3', 'Жизненное пространство', 'Захватите два региона.', 10, 10, 'cap2', null, '−15% к цене притязаний'],
+      ['f4', 'Провозгласить: ' + s1[0], s1[1] + '.', 16, 14, 'mem2', 'found1', 'новый режим'],
+      ['f5', 'Создать: ' + s2[0], s2[1] + '.', 26, 18, 'mem4', 'found2', 'господство']
+    ]
+  };
+  return D[id].map(function (a, i) { return { id: a[0], n: a[1], d: a[2], cost: a[3], t: a[4], chk: a[5], fn: a[6], fxt: a[7], tier: i >= 4 ? 2 : 1, idx: i, prev: i ? D[id][i - 1][0] : null }; });
+}
+function nodeChk(n) {
+  var m = S.C[S.me]; switch (n.chk) {
+    case 'corps8': return totalCorps(m) >= 8 ? '' : 'Нужно минимум 8 корпусов армии';
+    case 'corps10': return totalCorps(m) >= 10 ? '' : 'Нужно минимум 10 корпусов армии';
+    case 'intel1': return m.tech.intel >= 1 ? '' : 'Нужна наука «Разведка» 1 уровня';
+    case 'mem2': return members(S.pol.id) >= 2 ? '' : 'Нужно минимум 2 страны под контролем: вассалы, полностью занятые или союзники того же курса (сейчас ' + members(S.pol.id) + ')';
+    case 'mem4': return members(S.pol.id) >= 4 ? '' : 'Нужно минимум 4 страны под вашим руководством (сейчас ' + members(S.pol.id) + ')';
+    case 'comp': return comPartner() && members('com') >= 4 ? '' : (!comPartner() ? 'Нужен союз с крупной коммунистической державой (например, Китай)' : 'Нужно минимум 4 страны под вашим руководством (сейчас ' + members('com') + ')');
+    case 'trade3': return tradeTreaties() >= 3 ? '' : 'Нужно 3 торговых договора (сейчас ' + tradeTreaties() + ')';
+    case 'navy': return m.tech.navy >= 1 && homeU(m).navy >= 2 ? '' : 'Нужна наука «Флот» и минимум 2 флота';
+    case 'claim1': return Object.keys(S.claims).some(function (k) { return k.split('>')[0] === S.me; }) ? '' : 'Выдвиньте хотя бы одно притязание';
+    case 'cap2': return (S.capN || 0) >= 2 ? '' : 'Захватите 2 региона (сейчас ' + (S.capN || 0) + ')';
+    case 'cap4': return (S.capN || 0) >= 4 ? '' : 'Захватите 4 региона (сейчас ' + (S.capN || 0) + ')';
+    case 'ally2': return allyCount() >= 2 ? '' : 'Нужно минимум 2 союзника';
+    case 'trust': return m.trust >= 85 ? '' : 'Доверие мира должно быть выше 85% (сейчас ' + Math.round(m.trust) + '%)';
+  } return '';
+}
+function nodeDone(n) { return !!(S.pol && S.pol.done && S.pol.done[n.id]); }
+function nodeAvail(n) { var P = S.pol; return P && P.id && !nodeDone(n) && !(P.cur) && (!n.prev || P.done[n.prev]) && !nodeChk(n); }
+function polFrac() { var P = S.pol; if (!P || !P.id) return 0; var d = 0; Object.keys(P.done || {}).forEach(function () { d++; }); return Math.min(1, (d + (P.cur ? 1 - P.cur.left / P.cur.total : 0)) / 5); }
+function polF(key) { var P = S && S.pol; if (!P || !P.id) return 0; var v = (POLS[P.id].fx[key] || 0) * polFrac() * (P.done && P.done[nodes(P.id, S.me)[4].id] ? 1.25 : 1); var f = P.flags || {}; if (key === 'claim') v -= (f.claim20 ? .2 : 0) + (f.claim15 ? .15 : 0); if (key === 'cost' && P.id === 'com') v -= f.c1 ? .1 : 0; return v; }
+function applyNode(n) {
+  var P = S.pol, m = S.C[S.me], f = P.flags || (P.flags = {}); P.done[n.id] = true;
+  var map = { c1: function () { m.stab = Math.min(100, m.stab + 5); f.c1 = 1; }, c2: function () { f.claim20 = 1; m.stab = Math.min(100, m.stab + 3); }, c3: function () { f.agit2 = 1; },
+    k1: function () { m.gdp *= 1.03; }, k2: function () { m.gdp *= 1.03; f.trade = 1; }, k3: function () { m.stab = Math.min(100, m.stab + 3); },
+    n1: function () { m.stab = Math.min(100, m.stab + 4); }, n2: function () { f.claim15 = 1; }, n3: function () { m.stab = Math.min(100, m.stab + 3); },
+    d1: function () { m.stab = Math.min(100, m.stab + 6); }, d2: function () { m.trust = Math.min(100, m.trust + 10); }, d3: function () { m.stab = Math.min(100, m.stab + 3); },
+    f1: function () { m.stab = Math.min(100, m.stab + 3); }, f2: function () { m.stab = Math.min(100, m.stab + 4); }, f3: function () { f.claim15 = 1; } };
+  if (map[n.id]) map[n.id]();
+  if (n.fn === 'g3') m.gdp *= 1; if (n.fn === 'found1') { foundState(P.id, 1); m.stab = Math.min(100, m.stab + 8); if (P.id === 'cap') m.gdp *= 1.05; } if (n.fn === 'found2') { foundState(P.id, 2); P.tier2 = true; }
+  news('Цель выполнена: «' + n.n + '».', 'good');
+}
+function ideoShare() { var tot = 0, mine = 0, id = S.pol && S.pol.id; Object.keys(S.C).forEach(function (i) { var c = S.C[i]; if (!c.alive) return; tot += c.pop; if (i === S.me || c.lord === S.me || ideoOf(c) === id && (allied(S.me, i) || c.lord === S.me)) mine += c.pop; }); return mine / Math.max(1, tot); }
+function polStep() {
+  var P = S.pol; if (!S.pol || !P.id) return;
+  if (P.cur) { P.cur.left--; if (P.cur.left <= 0) { var n = nodes(P.id, S.me).filter(function (x) { return x.id === P.cur.id; })[0]; P.cur = null; applyNode(n); } }
+  var id = P.id; Object.keys(S.C).forEach(function (i) { var c = S.C[i]; if (!c.alive || i === S.me) return; var ci = ideoOf(c); if (ci === id) relAdd(S.me, i, .12); else if (OPPOSE[id].indexOf(ci) >= 0) relAdd(S.me, i, -.08); });
+  if (P.tier2 && !S.over && ideoShare() >= .35) endGame(true, 'Идеологическая победа: ' + POLS[id].goal.toLowerCase() + '. Под вашим курсом живёт более трети человечества.');
+}
+/* дрейф настроений в нестабильных странах и революции */
+function agitate(owner, tid, out) {
+  var P = S.pol, T = S.C[tid], id = P.id, ti = ideoOf(T);
+  if (ti === id) { out.text = 'Страна уже придерживается курса «' + POLS[id].n + '».'; return; }
+  T.lean = T.lean || {}; var boost = (P.flags && P.flags.agit2 ? 2 : 1), add = 22 * boost * clamp(1.35 - T.stab / 100, .35, 1.2);
+  T.lean[id] = (T.lean[id] || 0) + add; T.stab = Math.max(0, T.stab - 2);
+  out.text = 'Агитация идёт: симпатии граждан ' + T.name + ' к курсу «' + POLS[id].n + '» — ' + Math.min(100, Math.round(T.lean[id])) + '%.';
+  if (T.lean[id] >= 100) revolution(tid, id, owner, out);
+}
+function revolution(tid, id, owner, out) {
+  var T = S.C[tid]; T.ideo = id; T.lean = {}; T.stab = Math.max(10, T.stab - 15); T.gdp *= .97; relAdd(owner, tid, 45);
+  var t = treaty(owner, tid); t.ally = true; t.brk = false; if (S.pol && S.pol.id === id && S.pol.done && S.pol.done[nodes(id, S.me)[3].id]) T.bloc = POLS[id].bloc;
+  var txt = 'В ' + T.name + ' произошла революция: граждане сами выбрали курс «' + POLS[id].n + '» и стали вашими союзниками.'; news(txt, 'good'); if (out) out.text += ' ' + txt;
+}
+(function () { OPS.agit = { n: 'Агитация', cost: 5, diff: .95, d: 'Склонять граждан к вашему курсу, пока они сами не сменят режим' }; })();
+var _opAvail = opAvail; opAvail = function (o, t, op) { if (op === 'agit') { if (!(S.pol && S.pol.id)) return 'Сначала выберите курс на вкладке «Курс»'; if (ideoOf(t) === S.pol.id) return 'Страна уже идёт этим курсом'; } return _opAvail(o, t, op); };
+/* в мире без вмешательства недовольные страны сами дрейфуют к крайностям */
+var _endTurnOrig = endTurn;
+/* счётчик захваченных регионов */
+var _captureFront = captureFront; captureFront = function (X, A) { var before = regionsOf(A).length; _captureFront(X, A); if (A === S.me && regionsOf(A).length > before) S.capN = (S.capN || 0) + 1; };
+
+/* ---------- интерфейс: вкладка «Курс» ---------- */
+function tabFocus() {
+  var P = S.pol, m = S.C[S.me], h = '<div class="note">Курс — это направление, в котором вы ведёте страну. Цели выполняются по порядку и занимают время. С каждой целью растут бонусы курса.</div>';
+  if (!P || !P.id) {
+    h += '<h3>Куда вести страну?</h3><div class="ide">';
+    Object.keys(POLS).forEach(function (k) { var d = POLS[k]; h += '<div class="row2"><div class="l"><b>' + d.ico + ' ' + d.n + '</b><span>' + d.d + '<br>Цель: ' + d.goal + '.</span></div><div class="r">' + btn('pol', money(6 * sf(m)), 'p sm', 'data-k="' + k + '"') + '</div></div>'; });
+    return h + '</div>';
+  }
+  var d = POLS[P.id], ns = nodes(P.id, S.me);
+  h += '<h3>' + d.ico + ' ' + d.n + '</h3><div class="note">' + d.d + '</div><div class="bar"><i style="width:' + Math.round(polFrac() * 100) + '%"></i></div><div class="note">Прогресс курса ' + Math.round(polFrac() * 100) + '%. Конечная цель: ' + d.goal + '.</div>';
+  h += '<div class="ft">';
+  ns.forEach(function (n) {
+    var done = nodeDone(n), cur = P.cur && P.cur.id === n.id, locked = n.prev && !P.done[n.prev], why = (!done && !cur && !locked) ? nodeChk(n) : '', av = nodeAvail(n);
+    var cls = done ? 'done' : cur ? 'prog' : av ? 'av' : 'lock', cost = n.cost * sf(m);
+    h += '<div class="fn ' + cls + '"><b>' + (n.tier === 2 ? '★ ' : '') + n.n + '</b>' + (done ? ' <span class="tag ok">выполнено</span>' : '') + '<div class="note" style="margin:2px 0">' + n.d + '</div><div class="fx">Награда: ' + n.fxt + '</div>';
+    if (cur) h += '<div class="bar"><i style="width:' + Math.round((1 - P.cur.left / P.cur.total) * 100) + '%"></i></div><div class="note">Осталось ' + P.cur.left + ' кв.</div>';
+    else if (!done) { if (locked) h += '<div class="rq">Сначала выполните предыдущую цель</div>'; else if (why) h += '<div class="rq">' + why + '</div>'; if (av) h += btn('focus', 'Начать · ' + money(cost) + ' · ' + n.t + ' кв.', 'p sm', 'data-id="' + n.id + '"'); }
+    h += '</div>';
+  });
+  h += '</div>';
+  if (P.tier2) h += '<div class="kv"><small>Победа по курсу</small><b style="font-size:13px">Нужно, чтобы под вашим курсом жили 35% человечества. Сейчас ' + Math.round(ideoShare() * 100) + '%.</b></div>';
+  h += '<h3>Сменить курс</h3><div class="note">Прогресс обнулится.</div>';
+  Object.keys(POLS).forEach(function (k) { if (k !== P.id) h += btn('pol', POLS[k].ico + ' ' + POLS[k].n + ' · ' + money(6 * sf(m)), 'sm', 'data-k="' + k + '"'); });
+  return h;
+}
+ACT.pol = function (d) {
+  var m = S.C[S.me], c = 6 * sf(m), P = S.pol; if (m.money < c) return toast('Не хватает денег'); m.money -= c; if (P && P.id) m.stab = Math.max(0, m.stab - 4);
+  S.pol = { id: d.k, done: {}, cur: null, flags: {} }; m.ideo = d.k; news('Новый курс страны: ' + POLS[d.k].n + '.', 'me'); toast('Курс выбран: ' + POLS[d.k].n); refresh();
+};
+ACT.focus = function (d) {
+  var P = S.pol, m = S.C[S.me], n = nodes(P.id, S.me).filter(function (x) { return x.id === d.id; })[0]; if (!n || !nodeAvail(n)) return; var c = n.cost * sf(m); if (m.money < c) return toast('Не хватает денег');
+  m.money -= c; P.cur = { id: n.id, left: n.t, total: n.t }; toast('Цель начата: ' + n.n); refresh();
+};
+ACT.republic = function (d) {
+  var X = S.C[d.id], m = S.C[S.me], P = S.pol; if (!X || !X.alive || !P || !P.id) return; var okFound = !!P.done[nodes(P.id, S.me)[3].id]; if (!okFound) return;
+  if (S.repT != null && S.turn - S.repT < 3) return toast('Слишком часто: подождите ещё ' + (3 - (S.turn - S.repT)) + ' кв.');
+  if (rel(S.me, d.id) <= 35) return toast('Отношения должны быть выше 35'); if (atWar(S.me, d.id) || X.lord) return toast('Эта страна недоступна');
+  puppet(S.me, d.id, .12); X.bloc = POLS[P.id].bloc; X.ideo = P.id; S.repT = S.turn; news(X.name + ' входит в «' + m.name + '» как союзная республика.', 'good'); refresh();
+};
+var _tabAct2 = tabAct;
+tabAct = function () {
+  var h = _tabAct2(), key = UI.selR, o = key ? rOwner(key) : null, P = S.pol;
+  if (o && o !== S.me && P && P.id) {
+    var X = S.C[o]; h += '<div class="note" style="margin-top:8px">Курс страны: ' + POLS[ideoOf(X)].n + (ideoOf(X) !== P.id ? '. Симпатии к вашему курсу: ' + Math.min(100, Math.round((X.lean && X.lean[P.id]) || 0)) + '%. Их повышает агитация спецслужб.' : '. Совпадает с вашим.') + '</div>';
+    if (P.done && P.done[nodes(P.id, S.me)[3].id] && !atWar(S.me, o) && !X.lord) h += '<div style="margin-top:6px">' + btn('republic', POLS[P.id].ico + ' Принять в «' + esc(S.C[S.me].name) + '»', 'p', 'data-id="' + o + '"') + '</div>';
+  }
+  return h;
+};
+function guide() {
+  var m = S.C[S.me], en = enemiesOf(S.me), t;
+  if (en.length) { var e = en[0], fk = frontOf(S.me, e); t = 'Идёт война с ' + nm(e) + '. ' + (fk ? 'Цель: ' + rlabel(fk) + ', оккупация ' + Math.round(S.C[e].occ) + '%. Нажмите на этот регион и отправьте армию.' : ''); }
+  else if (totalCorps(m) < 8) t = 'Сначала усильте армию: вкладка «Страна» → «Нанять».';
+  else if (!(S.pol && S.pol.id)) t = 'Выберите политический курс на вкладке «Курс»: он даёт бонусы и открывает цели, например создание нового государства.';
+  else { var cl = Object.keys(S.claims).filter(function (k) { return k.split('>')[0] === S.me && rOwner(k.split('>')[1]) !== S.me; }); if (cl.length) t = 'У вас есть притязание на «' + rlabel(cl[0].split('>')[1]) + '». Выберите этот регион на карте и объявите войну.'; else t = 'Нажмите на чужой регион и выдвиньте притязание или отправьте агентов агитировать граждан к вашему курсу. Цели курса — на вкладке «Курс».'; }
+  return '<div class="kv" style="margin-bottom:8px;border-left:3px solid var(--gold)"><small>Что делать дальше</small><b style="font-size:13px;font-weight:500;font-family:var(--f-b)">' + esc(t) + '</b></div>';
+}
+window.__ww.POLS = POLS; window.__ww.nodes = nodes; window.__ww.ideoOf = ideoOf; window.__ww.agitate = agitate; window.__ww.members = members;
 
 })();
 </script>
