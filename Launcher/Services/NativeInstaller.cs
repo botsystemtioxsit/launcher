@@ -23,7 +23,39 @@ static class NativeInstaller
     static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
 
     static string FolderName(AppDef d) => d.NativeExe != null ? Path.GetFileNameWithoutExtension(d.NativeExe) : (d.NativeName ?? d.Name).Replace(" ", "");
-    public static string DirFor(AppDef d) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", FolderName(d));
+    // Куда ставить новые программы: по умолчанию %LOCALAPPDATA%\Programs, а если человек выбрал диск («Окружение») — <диск>:\GhostShell.
+    // Уже установленное остаётся там, где стоит (обновление идёт в ту же папку).
+    static string RootFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "install-root.txt");
+    public static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+    public static string InstallRoot
+    {
+        get
+        {
+            try
+            {
+                var t = File.Exists(RootFile) ? File.ReadAllText(RootFile).Trim() : "";
+                if (t.Length >= 3 && Path.IsPathRooted(t) && !t.Contains("..") && Directory.Exists(Path.GetPathRoot(t))) return t;
+            }
+            catch { }
+            return DefaultRoot;
+        }
+    }
+    public static void SetInstallRoot(string? root)
+    {
+        if (AccountStore.NoDisk) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(RootFile)!);
+        File.WriteAllText(RootFile, root ?? "");
+    }
+    public static string DirFor(AppDef d)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RegKey(d));
+            if (k?.GetValue("InstallLocation") is string loc && loc.Length > 3 && Path.IsPathRooted(loc)) return loc;
+        }
+        catch { }
+        return Path.Combine(InstallRoot, FolderName(d));
+    }
     static string RegKey(AppDef d) => RegBase + "TIOXSIT_" + d.Id;
     static string StartLink(AppDef d) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), (d.NativeName ?? d.Name) + ".lnk");
     static string DesktopLink(AppDef d) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), (d.NativeName ?? d.Name) + ".lnk");
@@ -123,6 +155,14 @@ static class NativeInstaller
         if (!Net.IsTrustedDownload(rel.Url, d.NativeRepo)) throw new InvalidOperationException("Недоверенный адрес загрузки");
         var dir = DirFor(d);
         var exe = Path.Combine(dir, d.NativeExe);
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(dir)!);
+            if (drive.AvailableFreeSpace < 600L * 1024 * 1024)
+                throw new InvalidOperationException($"На диске {drive.Name.TrimEnd('\\')} мало места (свободно {drive.AvailableFreeSpace / 1024 / 1024} МБ). Выберите другой диск: «Окружение» → «Куда устанавливать».");
+        }
+        catch (ArgumentException) { }
+        catch (IOException) { }
         var wasRunning = d.IsPlugin && IsRunning(exe);
         if (wasRunning) phase?.Invoke("Останавливаю плагин…");
         await Task.Run(() => AskPluginToQuit(d, exe));   // не в потоке окна: ожидание может занять секунды
@@ -187,16 +227,48 @@ static class NativeInstaller
         catch { return false; }   // не вышло запустить — обновление всё равно удалось; человек запустит из лаунчера
     }
 
+    // Ярлык через IShellLink (юникод): WScript.Shell на компьютерах с не-русской кодовой страницей превращал русское имя
+    // ярлыка в «???????» и падал («Не удаётся сохранить ярлык»).
     static void MakeShortcut(string path, string target, string description)
     {
-        var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("Нет WScript.Shell");
-        dynamic shell = Activator.CreateInstance(type)!;
-        dynamic lnk = shell.CreateShortcut(path);
-        lnk.TargetPath = target;
-        lnk.WorkingDirectory = Path.GetDirectoryName(target)!;
-        lnk.IconLocation = target + ",0";
-        lnk.Description = description;
-        lnk.Save();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var link = (IShellLinkW)new ShellLinkCoClass();
+        try
+        {
+            link.SetPath(target);
+            link.SetWorkingDirectory(Path.GetDirectoryName(target)!);
+            link.SetIconLocation(target, 0);
+            link.SetDescription(description);
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, true);
+        }
+        finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link); }
+    }
+
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLinkCoClass { }
+
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown),
+     System.Runtime.InteropServices.Guid("000214F9-0000-0000-C000-000000000046")]
+    interface IShellLinkW
+    {
+        void GetPath([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder f, int cch, IntPtr pfd, uint flags);
+        void GetIDList(out IntPtr pidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder f, int cch);
+        void SetDescription([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string d);
+        void GetWorkingDirectory([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder f, int cch);
+        void SetWorkingDirectory([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string d);
+        void GetArguments([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder f, int cch);
+        void SetArguments([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string a);
+        void GetHotkey(out short h);
+        void SetHotkey(short h);
+        void GetShowCmd(out int c);
+        void SetShowCmd(int c);
+        void GetIconLocation([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder f, int cch, out int i);
+        void SetIconLocation([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string f, int i);
+        void SetRelativePath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string f, uint r);
+        void Resolve(IntPtr hwnd, uint flags);
+        void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string f);
     }
 
     public static void Launch(NativeInfo n) =>
