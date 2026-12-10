@@ -65,15 +65,15 @@
                   <TextBlock Text="создано нейросетью" FontSize="11" Foreground="{DynamicResource Muted}"/>
                 </StackPanel>
               </StackPanel>
-              <Button x:Name="NavApps" Tag="&#xE71D;" Content="Приложения" Style="{StaticResource Nav}" Click="NavApps_Click"/>
-              <Button x:Name="NavStyle" Tag="&#xE790;" Content="Оформление" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavStyle_Click"/>
-              <Button x:Name="NavNet" Tag="&#xE72E;" Content="Сеть и защита" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavNet_Click"/>
-              <Button x:Name="NavGames" Tag="&#xE7FC;" Content="Игры" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavGames_Click"/>
-              <Button x:Name="NavExt" Tag="&#xEA86;" Content="Расширения" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavExt_Click"/>
-              <Button x:Name="NavEnv" Tag="&#xE7E8;" Content="Окружение" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavEnv_Click"/>
-              <Button x:Name="NavPhone" Tag="&#xE8EA;" Content="Телефон" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavPhone_Click"/>
-              <Button x:Name="NavFeedback" Tag="&#xE715;" Content="Написать нам" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavFeedback_Click"/>
-              <Button x:Name="NavAccount" Tag="&#xE77B;" Content="Аккаунт" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavAccount_Click"/>
+              <Button x:Name="NavApps" Content="Приложения" Style="{StaticResource Nav}" Click="NavApps_Click"/>
+              <Button x:Name="NavStyle" Content="Оформление" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavStyle_Click"/>
+              <Button x:Name="NavNet" Content="Сеть и защита" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavNet_Click"/>
+              <Button x:Name="NavGames" Content="Игры" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavGames_Click"/>
+              <Button x:Name="NavExt" Content="Расширения" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavExt_Click"/>
+              <Button x:Name="NavEnv" Content="Окружение" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavEnv_Click"/>
+              <Button x:Name="NavPhone" Content="Телефон" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavPhone_Click"/>
+              <Button x:Name="NavFeedback" Content="Написать нам" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavFeedback_Click"/>
+              <Button x:Name="NavAccount" Content="Аккаунт" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavAccount_Click"/>
             </StackPanel>
           </DockPanel>
         </Border>
