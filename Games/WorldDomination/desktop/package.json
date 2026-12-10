@@ -1,0 +1,26 @@
+{
+  "name": "world-domination",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Мировое господство — глобальная стратегия в реальном времени (настольное приложение).",
+  "author": { "name": "botsystemtioxsit", "email": "botsystemtioxsit@users.noreply.github.com" },
+  "homepage": "https://github.com/botsystemtioxsit/launcher",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win --publish never",
+    "build:linux": "electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.tioxsit.worlddomination",
+    "productName": "Мировое господство",
+    "files": ["main.js", "game.html", "icon.png", "package.json"],
+    "icon": "icon.png",
+    "win": { "target": ["portable"], "artifactName": "WorldDomination.${ext}" },
+    "linux": { "target": ["AppImage"], "category": "Game", "artifactName": "WorldDomination.${ext}" }
+  }
+}
