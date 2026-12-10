@@ -67,8 +67,53 @@ public partial class MainWindow
         };
         st.Children.Add(preview);
         EnvBody.Children.Add(FbCard(st));
+        EnvBody.Children.Add(FbCard(BuildInstallDrive()));
         EnvBody.Children.Add(FbCard(BuildWindowLook()));
         envLoading = false;
+    }
+
+    // «Куда устанавливать»: диск для новых программ и игр. Уже установленное остаётся на своём месте.
+    StackPanel BuildInstallDrive()
+    {
+        var p = new StackPanel();
+        p.Children.Add(new TextBlock { Text = "Куда устанавливать", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        p.Children.Add(new TextBlock
+        {
+            Text = "Диск для новых игр и плагинов. Уже установленное остаётся там, где стоит; обновления идут в ту же папку.",
+            Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+        });
+        var box = new ComboBox { Width = 380, HorizontalAlignment = HorizontalAlignment.Left };
+        var current = NativeInstaller.InstallRoot;
+        var def = NativeInstaller.DefaultRoot;
+        var items = new List<(string Label, string? Root)> { ("Системный диск (по умолчанию) — " + FreeText(def), null) };
+        try
+        {
+            foreach (var dr in System.IO.DriveInfo.GetDrives().Where(x => x.DriveType == System.IO.DriveType.Fixed && x.IsReady))
+            {
+                var root = System.IO.Path.Combine(dr.RootDirectory.FullName, "GhostShell");
+                items.Add(($"Диск {dr.Name.TrimEnd('\\')} — {dr.VolumeLabel} · свободно {dr.AvailableFreeSpace / 1024 / 1024 / 1024} ГБ", root));
+            }
+        }
+        catch { }
+        var sel = 0;
+        for (var i = 0; i < items.Count; i++)
+            if ((items[i].Root ?? def).Equals(current, StringComparison.OrdinalIgnoreCase)) sel = i;
+        foreach (var it in items) box.Items.Add(it.Label);
+        box.SelectedIndex = sel;
+        box.SelectionChanged += (_, _) =>
+        {
+            if (envLoading || box.SelectedIndex < 0) return;
+            try { NativeInstaller.SetInstallRoot(items[box.SelectedIndex].Root); Toast("Новые программы будут ставиться сюда"); }
+            catch (Exception ex) { Toast("Не получилось сохранить: " + ex.Message); }
+        };
+        p.Children.Add(box);
+        return p;
+    }
+
+    static string FreeText(string path)
+    {
+        try { var d = new System.IO.DriveInfo(System.IO.Path.GetPathRoot(path)!); return $"{d.Name.TrimEnd('\\')} · свободно {d.AvailableFreeSpace / 1024 / 1024 / 1024} ГБ"; }
+        catch { return ""; }
     }
 
     // «Вид окон»: прозрачная подложка (слюда / акрил Windows 11) — общая для лаунчера, плагинов и Ghost Style.
