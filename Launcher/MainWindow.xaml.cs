@@ -536,6 +536,7 @@ public partial class MainWindow : Window
 
     async Task<bool> InstallPlugin(AppInfo p, string okText)
     {
+        if (!AskInstallDrive(p.Def)) return false;
         var key = p.Def.Id + ":plugin";
         var ok = await RunOp(key, p.Def.Name, OpKind(okText), RenderPlugins, async (item, ct) =>
         {
@@ -1082,6 +1083,7 @@ public partial class MainWindow : Window
     // ---------- EXE-версия ----------
     async Task<bool> InstallNative(AppInfo a, string okText)
     {
+        if (!AskInstallDrive(a.Def)) return false;
         var key = a.Def.Id + ":exe";
         var ok = await RunOp(key, a.Def.NativeName ?? a.Def.Name, OpKind(okText), RenderApps, async (item, ct) =>
         {
