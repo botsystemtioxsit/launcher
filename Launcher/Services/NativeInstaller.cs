@@ -171,24 +171,38 @@ static class NativeInstaller
         var tmp = Path.Combine(Path.GetTempPath(), "battle-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
         try
         {
-            using (var res = await Net.Http.GetAsync(rel.Url, HttpCompletionOption.ResponseHeadersRead, ct))
+            // Обрыв связи посреди скачивания (бывает у больших файлов) — до 4 попыток с нуля, а не сразу ошибка
+            for (var attempt = 1; ; attempt++)
             {
-                res.EnsureSuccessStatusCode();
-                var total = res.Content.Headers.ContentLength ?? 0;
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                await using var src = await res.Content.ReadAsStreamAsync(ct);
-                await using var dst = File.Create(tmp);
-                var buf = new byte[81920];
-                long got = 0; int n;
-                while ((n = await src.ReadAsync(buf, ct)) > 0)
+                try
                 {
-                    await dst.WriteAsync(buf.AsMemory(0, n), ct);
-                    hash.AppendData(buf, 0, n);
-                    got += n;
-                    if (total > 0) progress.Report((int)Math.Min(99, got * 100 / total));
+                using (var res = await Net.Http.GetAsync(rel.Url, HttpCompletionOption.ResponseHeadersRead, ct))
+                {
+                    res.EnsureSuccessStatusCode();
+                    var total = res.Content.Headers.ContentLength ?? 0;
+                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    await using var src = await res.Content.ReadAsStreamAsync(ct);
+                    await using var dst = File.Create(tmp);
+                    var buf = new byte[81920];
+                    long got = 0; int n;
+                    while ((n = await src.ReadAsync(buf, ct)) > 0)
+                    {
+                        await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                        hash.AppendData(buf, 0, n);
+                        got += n;
+                        if (total > 0) progress.Report((int)Math.Min(99, got * 100 / total));
+                    }
+                    if (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant() != rel.Sha)
+                        throw new InvalidDataException("Контрольная сумма не совпала — файл повреждён");
                 }
-                if (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant() != rel.Sha)
-                    throw new InvalidDataException("Контрольная сумма не совпала — файл повреждён");
+                    break;
+                }
+                catch (Exception ex) when (attempt < 4 && !ct.IsCancellationRequested && ex is HttpRequestException or IOException or TaskCanceledException)
+                {
+                    progress.Report(null);
+                    phase?.Invoke($"Связь оборвалась, пробую ещё раз ({attempt + 1} из 4)…");
+                    await Task.Delay(1500 * attempt, ct);
+                }
             }
             progress.Report(null);
             phase?.Invoke("Заменяю файл…");
