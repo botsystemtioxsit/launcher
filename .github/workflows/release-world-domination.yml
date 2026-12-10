@@ -1,0 +1,42 @@
+name: Release World Domination (HTML game)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Games/WorldDomination/**'
+      - '.github/workflows/release-world-domination.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the page
+        run: |
+          f=Games/WorldDomination/world-domination.html
+          test -s "$f"
+          grep -q '<title>Мировое господство</title>' "$f"
+          cp "$f" world-domination.html
+          sha256sum world-domination.html | cut -d' ' -f1 > world-domination.html.sha256
+          cat world-domination.html.sha256
+
+      # prerelease и не «последний»: «последним» остаётся релиз Windows-лаунчера (от него зависит самообновление).
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: world-domination-latest
+          name: Мировое господство — последняя сборка
+          prerelease: true
+          make_latest: false
+          files: |
+            world-domination.html
+            world-domination.html.sha256
+          body: |
+            Игра одним файлом: скачайте и откройте в браузере. Сборка ${{ github.run_number }}, коммит ${{ github.sha }}.
+            Этот релиз всегда переиспользуется под фиксированным тегом `world-domination-latest`.
