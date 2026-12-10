@@ -69,7 +69,7 @@ static class Catalog
 
     // Раздел плагина в лаунчере: «style» — оформление Windows (вкладка «Оформление»), «net» — сеть и защита (вкладка «Сеть и защита»).
     // Берётся из поля "category" каталога; если его нет — по известному id, остальные считаются оформлением.
-    public static string CategoryOf(AppDef d) => d.Category is "style" or "net" ? d.Category : d.Id is "gateway-plus" or "dns-plus" ? "net" : "style";
+    public static string CategoryOf(AppDef d) => d.Category is "style" or "net" or "game" ? d.Category : d.Id is "gateway-plus" or "dns-plus" ? "net" : "style";
 
     // Расширение для браузера среди «дополнительных файлов» (kind = "extension" или платформа Chrome): живёт во вкладке «Расширения», а не в «Приложениях».
     public static bool IsExtension(DownloadDef d) => d.Kind == "extension" || d.Platform.Contains("Chrome", StringComparison.OrdinalIgnoreCase);
@@ -182,7 +182,7 @@ static class Catalog
                 name = name[..Math.Min(name.Length, 60)];
                 var desc = S(p, "desc") ?? "";
                 var cat = S(p, "category") is { } c && Safe.IsMatch(c) ? c : "";
-                list.Add(new AppDef(id, name, desc[..Math.Min(desc.Length, 240)], repo, name, null, asset, name, repo, tag, null, true, cat));
+                list.Add(new AppDef(id, name, desc[..Math.Min(desc.Length, 240)], repo, name, null, asset, name, repo, tag, null, cat != "game", cat));
             }
         }
         catch { /* битый раздел — остаются прежние плагины */ }

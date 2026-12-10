@@ -428,7 +428,7 @@ public partial class MainWindow : Window
     void ShowView(string name)
     {
         currentView = name;
-        var isPlug = name is "style" or "net" or "ext";
+        var isPlug = name is "style" or "net" or "game" or "ext";
         AppsView.Visibility = name == "apps" ? Visibility.Visible : Visibility.Collapsed;
         PluginsView.Visibility = isPlug ? Visibility.Visible : Visibility.Collapsed;
         FeedbackView.Visibility = name == "feedback" ? Visibility.Visible : Visibility.Collapsed;
@@ -444,11 +444,12 @@ public partial class MainWindow : Window
         NavApps.Background = name == "apps" ? Res("Panel2") : Brushes.Transparent;
         NavStyle.Background = name == "style" ? Res("Panel2") : Brushes.Transparent;
         NavNet.Background = name == "net" ? Res("Panel2") : Brushes.Transparent;
+        NavGames.Background = name == "game" ? Res("Panel2") : Brushes.Transparent;
         NavExt.Background = name == "ext" ? Res("Panel2") : Brushes.Transparent;
         NavAccount.Background = name == "account" ? Res("Panel2") : Brushes.Transparent;
         if (name == "apps") _ = LoadApps(false);
         if (isPlug) SetPluginsView(name);
-        if (name is "style" or "net") _ = LoadPlugins(false);
+        if (name is "style" or "net" or "game") _ = LoadPlugins(false);
         if (name == "ext") _ = LoadBrowserPlugins(false);
         if (name == "feedback") OpenFeedback();
         if (name == "env") OpenEnv();
@@ -485,7 +486,7 @@ public partial class MainWindow : Window
             return;
         }
         var mine = pluginInfos.Where(p => Catalog.CategoryOf(p.Def) == pluginsCategory).ToList();
-        if (mine.Count == 0) { PluginList.Children.Add(new TextBlock { Text = "В этом разделе пока нет плагинов.", Foreground = Res("Muted") }); return; }
+        if (mine.Count == 0) { PluginList.Children.Add(new TextBlock { Text = "В этом разделе пока пусто.", Foreground = Res("Muted") }); return; }
         foreach (var p in mine) PluginList.Children.Add(PluginCard(p));
     }
 
@@ -500,7 +501,7 @@ public partial class MainWindow : Window
         left.Children.Add(TitleRow(p.Def.Name, IconOfPlugin(p.Def)));
         left.Children.Add(new TextBlock { Text = p.Def.Desc, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 12, 8) });
         var badges = new StackPanel { Orientation = Orientation.Horizontal };
-        badges.Children.Add(Badge("Плагин", Res("Muted"), null));
+        badges.Children.Add(Badge(Catalog.CategoryOf(p.Def) == "game" ? "Игра" : "Плагин", Res("Muted"), null));
         if (p.Native != null)
         {
             badges.Children.Add(Badge("Установлен " + p.Native.Version, Res("Green"), null));
@@ -614,9 +615,10 @@ public partial class MainWindow : Window
         PluginList.Visibility = browser ? Visibility.Collapsed : Visibility.Visible;
         BrowserPluginList.Visibility = browser ? Visibility.Visible : Visibility.Collapsed;
         PluginsLaunchAllBtn.Visibility = browser ? Visibility.Collapsed : Visibility.Visible;
-        PluginsTitle.Text = view switch { "net" => "Сеть и защита", "ext" => "Расширения для браузера", _ => "Оформление" };
+        PluginsTitle.Text = view switch { "net" => "Сеть и защита", "game" => "Игры", "ext" => "Расширения для браузера", _ => "Оформление" };
         PluginsHint.Text = view switch
         {
+            "game" => "Игры ставятся из лаунчера: значок на рабочем столе, обновления и запуск отсюда. Удалить можно в любой момент.",
             "net" => "VPN, защищённый DNS и всё, что про сеть. Каждый плагин качается отдельно и удаляется в любой момент.",
             "ext" => "Расширения для Chrome, Edge и других браузеров. Лаунчер скачивает их в отдельную папку; подключить папку в браузере нужно один раз — как, написано в карточке.",
             _ => "Панель задач, цвета, значки, обои, курсор и скины Windows. Каждый плагин качается отдельно и удаляется в любой момент.",
@@ -800,6 +802,7 @@ public partial class MainWindow : Window
     void NavApps_Click(object sender, RoutedEventArgs e) => ShowView("apps");
     void NavStyle_Click(object sender, RoutedEventArgs e) => ShowView("style");
     void NavNet_Click(object sender, RoutedEventArgs e) => ShowView("net");
+    void NavGames_Click(object sender, RoutedEventArgs e) => ShowView("game");
     void NavExt_Click(object sender, RoutedEventArgs e) => ShowView("ext");
     void NavAccount_Click(object sender, RoutedEventArgs e) => ShowView("account");
     void NavEnv_Click(object sender, RoutedEventArgs e) => ShowView("env");
@@ -1373,6 +1376,6 @@ public partial class MainWindow : Window
         if (l.Contains("skin")) return "skins";
         if (l.Contains("dns") || l.Contains("gateway")) return "globe";
         if (l.Contains("chat") || l.Contains("ai")) return "ai";
-        return Catalog.CategoryOf(d) == "net" ? "net" : "style";
+        return Catalog.CategoryOf(d) switch { "net" => "net", "game" => "apps", _ => "style" };
     }
 }
