@@ -2,7 +2,7 @@ name: Build World Domination (desktop app)
 
 on:
   push:
-    branches: [main, claude/world-domination-app]
+    branches: [main]
     paths:
       - 'Games/WorldDomination/**'
       - '.github/workflows/build-world-domination.yml'
