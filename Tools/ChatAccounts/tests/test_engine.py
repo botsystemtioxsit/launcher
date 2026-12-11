@@ -99,8 +99,15 @@ def rscript(**kw):
     return rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
                            'record': {'enabled': True, 'target': '-100888', 'waitMin': 30, **kw}})
 
+class FakeTgc:
+    def __init__(self): self.played = []; self.left = []; self.fail = None
+    async def play(self, chat_id, stream, config=None):
+        if self.fail: raise self.fail
+        self.played.append((chat_id, stream, config))
+    async def leave_call(self, chat_id): self.left.append(chat_id)
+
 class Rec(T):
-    def setUp(self): E.RECORD_CHAT_GAP = (0, 0)
+    def setUp(self): E.RECORD_CHAT_GAP = (0, 0); E.Engine.SILENCE_SECONDS = 1
     def tick(self, e, s, ts): return self.run_(e, e._record_tick('a', s, ts))
     def test_full_cycle(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -161,6 +168,35 @@ class Rec(T):
         fc.saved = [msg(21, t0 + 3650), msg(22, t0 + 7350)]
         self.tick(e, s, t0 + 7400)
         self.assertEqual(len(fc.sent), 2); self.assertEqual(fc.created, 3)
+    def test_join_silently_and_leave(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True, restartMin=60); t0 = 1_800_000_000
+        self.tick(e, s, t0)                                       # видеочата нет — создан, аккаунт зашёл
+        self.assertEqual(len(tg.played), 1); self.assertEqual(tg.played[0][0], -100777)
+        self.assertFalse(tg.played[0][2].auto_start)              # сам видеочат при заходе не создаём — это делает управление
+        self.tick(e, s, t0 + 60); self.assertEqual(len(tg.played), 1)       # второй раз не заходит
+        self.tick(e, s, t0 + 3600)                                # час прошёл: вышли, видеочат завершён
+        self.assertEqual(tg.left, [-100777])
+        self.tick(e, s, t0 + 3660)                                # новый видеочат — снова зашли
+        self.assertEqual(len(tg.played), 2)
+    def test_join_off_by_default(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, rscript(), 1_800_000_000)
+        self.assertEqual(tg.played, [])
+    def test_join_failure_gives_up_after_three(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); tg.fail = RuntimeError('нет'); e.tgcs['a'] = tg
+        s = rscript(join=True); fc.call = InputGroupCall(id=5, access_hash=9)
+        for i in range(5): self.tick(e, s, 1_800_000_000 + i * 60)
+        self.assertEqual(e.join_fail[('r', '-100777')], 3)        # дальше не долбим
+        self.assertTrue(any('больше не пробую' in l for l in logs)); self.assertEqual(len(fc.toggled), 1)   # запись при этом идёт
+    def test_silence_stream_is_valid(self):
+        e, logs = mk(); import os
+        st = e._silence_stream(); p = st.microphone.path
+        self.assertTrue(os.path.isfile(p)); self.assertEqual(os.path.getsize(p), e.SILENCE_RATE * 2 * e.SILENCE_SECONDS)
+        self.assertEqual(open(p, 'rb').read(64), bytes(64))
     def test_no_manage_does_not_create(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(); self.tick(e, s, 1_800_000_000)

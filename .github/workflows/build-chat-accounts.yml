@@ -34,7 +34,16 @@ jobs:
           New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
           python -c "import app, rules; a = app.App(); a.update(); a.s_name.set('t'); a.update(); a._scr_collect(); a.destroy(); print('GUI ok')"
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --name GhostShellChatAccounts app.py
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --name GhostShellChatAccounts app.py
+      - name: Smoke test of the built exe (video-call library loads)
+        shell: pwsh
+        env:
+          GS_ALLOW_PLAIN: '1'
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-join.txt'
+          $p = Start-Process -FilePath dist\GhostShellChatAccounts.exe -ArgumentList '--selftest-join', $out -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out }
+          if ($p.ExitCode -ne 0 -or (Get-Content $out -Raw).Trim() -ne 'ok') { throw "selftest-join failed ($($p.ExitCode))" }
       - name: Checksum
         shell: pwsh
         run: |
