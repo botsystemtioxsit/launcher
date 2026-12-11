@@ -10,7 +10,7 @@
     <AssemblyName>TIOXSITTerminal</AssemblyName>
     <RootNamespace>TioxsitTerminal</RootNamespace>
     <!-- Версию поднимать при каждом изменении -->
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
     <Product>Ghost Shell Terminal</Product>
     <Company>TIOXSIT</Company>
     <Authors>TIOXSIT</Authors>
