@@ -67,13 +67,15 @@ class RecClient:
     async def __call__(self, req):
         n = type(req).__name__
         if n == 'GetFullChannelRequest':
+            if getattr(self, 'stale', 0) > 0 and self.call is None:        # Telegram ещё показывает завершённый видеочат
+                self.stale -= 1; return types.SimpleNamespace(full_chat=types.SimpleNamespace(call=self.stale_call))
             return types.SimpleNamespace(full_chat=types.SimpleNamespace(call=self.call))
         if n == 'GetGroupCallRequest':
             return types.SimpleNamespace(call=types.SimpleNamespace(record_start_date=1 if self.recording else None))
         if n == 'CreateGroupCallRequest':
             self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
         if n == 'DiscardGroupCallRequest':
-            self.discarded = getattr(self, 'discarded', 0) + 1; self.call = None; self.recording = False; return None
+            self.discarded = getattr(self, 'discarded', 0) + 1; self.stale = getattr(self, 'stale_reads', 0); self.stale_call = self.call; self.call = None; self.recording = False; return None
         if n == 'CheckChatInviteRequest':
             return self.invite
         if n == 'ToggleGroupCallRecordRequest':
@@ -107,7 +109,7 @@ class FakeTgc:
     async def leave_call(self, chat_id): self.left.append(chat_id)
 
 class Rec(T):
-    def setUp(self): E.RECORD_CHAT_GAP = (0, 0); E.Engine.SILENCE_SECONDS = 1
+    def setUp(self): E.RECORD_CHAT_GAP = (0, 0); E.RESTART_PAUSE_S = 0; E.Engine.SILENCE_SECONDS = 1
     def tick(self, e, s, ts): return self.run_(e, e._record_tick('a', s, ts))
     def test_full_cycle(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -168,6 +170,26 @@ class Rec(T):
         fc.saved = [msg(21, t0 + 3650), msg(22, t0 + 7350)]
         self.tick(e, s, t0 + 7400)
         self.assertEqual(len(fc.sent), 2); self.assertEqual(fc.created, 3)
+    def test_restart_starts_new_call_in_same_tick(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True, restartMin=60); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        self.assertEqual((fc.created, len(fc.toggled), len(tg.played)), (1, 1, 1))
+        self.tick(e, s, t0 + 3600)                                # час прошёл: старый завершён, новый создан сразу
+        self.assertEqual((fc.discarded, fc.created), (1, 2))
+        self.assertEqual(len(fc.toggled), 2)                      # запись нового включена в этот же проход
+        self.assertEqual(len(tg.played), 2)                       # аккаунт зашёл в новый
+    def test_restart_with_stale_old_call(self):
+        # Telegram после завершения какое-то время всё ещё показывает старый видеочат: к нему не лезем и новый всё равно появляется
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); fc.stale_reads = 6; self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True, restartMin=60); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        self.tick(e, s, t0 + 3600)
+        self.assertEqual(fc.created, 2); self.assertEqual(len(fc.toggled), 2)
+        self.assertFalse(any('управлять видеочатом нельзя' in l for l in logs))
+        self.assertEqual(len(e.state['rec|r|-100777']['pend']), 1)
     def test_join_silently_and_leave(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
