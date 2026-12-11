@@ -326,8 +326,11 @@ class Engine:
             self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
             st['cur'] = {'call': call.id, 'started': now_ts, 'foreign': True}
         else:
+            # video и video_portrait Telegram принимает только парой: оба заданы или оба пусты
+            vid = bool(cfg['video'])
             await c(functions.phone.ToggleGroupCallRecordRequest(
-                call, start=True, video=bool(cfg['video']) or None, title=cfg['title'] or None))
+                call, start=True, video=True if vid else None, video_portrait=False if vid else None,
+                title=cfg['title'] or None))
             st['cur'] = {'call': call.id, 'started': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
 
