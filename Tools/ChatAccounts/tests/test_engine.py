@@ -221,3 +221,22 @@ class Rec(T):
         self.assertEqual(fc.sent, [])                              # целью не может быть человек
 
 if __name__ == '__main__': unittest.main()
+
+
+class PictureTests(unittest.TestCase):
+    def test_picture_roundtrip_and_stream(self):
+        import base64, io, tempfile, asyncio
+        from PIL import Image
+        import picture, store, engine
+        src = tempfile.mktemp(suffix='.png'); Image.new('RGB', (900, 300), (200, 40, 40)).save(src)
+        b64 = picture.prepare(src)
+        self.assertLessEqual(len(base64.b64decode(b64)), picture.MAX_BYTES)
+        self.assertEqual(len(picture.frame_i420(b64)), picture.W * picture.H * 3 // 2)
+        store.DIR = tempfile.mkdtemp()
+        e = engine.Engine(lambda _t: None)
+        path = e._picture_path(b64)
+        self.assertEqual(os.path.getsize(path), picture.W * picture.H * 3 // 2 * picture.FRAMES)
+        self.assertEqual(e._picture_path(b64), path)                 # второй раз файл не пересоздаётся
+        st = e._silence_stream(b64, 'screen'); self.assertIsNotNone(st.screen); self.assertIsNone(st.camera)
+        st = e._silence_stream(b64, 'camera'); self.assertIsNotNone(st.camera); self.assertIsNone(st.screen)
+        st = e._silence_stream(); self.assertIsNone(st.camera); self.assertIsNone(st.screen)

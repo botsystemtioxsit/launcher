@@ -10,7 +10,7 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
             '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
@@ -328,6 +328,14 @@ class App(tk.Tk):
         ttk.Button(lk2, text='Выбрать', command=lambda: self._scr_add_link(self.s_link2, 'target')).pack(side='left', padx=4); r += 1
         self.v_rec_join = tk.BooleanVar(value=True)
         ttk.Checkbutton(right, text='Сидеть в видеочате молча (аккаунт заходит как участник)', variable=self.v_rec_join).grid(row=r, column=1, sticky='w', padx=6); r += 1
+        self.rec_picture = ''                                  # картинка base64 (JPEG 640×360) или пусто
+        self.v_pic_mode = tk.StringVar(value='camera'); self.v_pic_info = tk.StringVar(value='картинка не выбрана')
+        prow = ttk.Frame(right); prow.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        ttk.Button(prow, text='Картинка для видеочата…', command=self._pick_picture).pack(side='left')
+        ttk.Button(prow, text='Убрать', command=self._clear_picture).pack(side='left', padx=4)
+        ttk.Radiobutton(prow, text='как камера', variable=self.v_pic_mode, value='camera').pack(side='left', padx=(8, 0))
+        ttk.Radiobutton(prow, text='как экран', variable=self.v_pic_mode, value='screen').pack(side='left', padx=4)
+        ttk.Label(prow, textvariable=self.v_pic_info).pack(side='left', padx=6); r += 1
         self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
         mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
         ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
@@ -367,6 +375,7 @@ class App(tk.Tk):
         self.s_replies.delete('1.0', 'end')
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
+        self.rec_picture = rc.get('picture', ''); self.v_pic_mode.set(rc.get('picMode', 'camera')); self._pic_info()
         self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
@@ -426,7 +435,26 @@ class App(tk.Tk):
                 'replies': replies,
                 'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
                            'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
-                           'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get()}}
+                           'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get(),
+                           'picture': self.rec_picture, 'picMode': self.v_pic_mode.get()}}
+
+    def _pic_info(self):
+        self.v_pic_info.set('картинка выбрана ✓ (нужна галочка «Сидеть в видеочате»)' if self.rec_picture else 'картинка не выбрана')
+
+    def _pick_picture(self):
+        path = filedialog.askopenfilename(title='Картинка для видеочата', filetypes=[('Картинки', '*.jpg *.jpeg *.png *.gif *.webp')])
+        if not path:
+            return
+        try:
+            import picture
+            self.rec_picture = picture.prepare(path)
+        except Exception as ex:
+            messagebox.showerror('Картинка', str(ex))
+            return
+        self._pic_info()
+
+    def _clear_picture(self):
+        self.rec_picture = ''; self._pic_info()
 
     def _scr_save(self):
         try:
