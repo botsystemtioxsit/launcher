@@ -177,7 +177,7 @@ class WorkerLoop(unittest.TestCase):
     def test_idle_without_scripts_answers_chat_requests(self):
         e = FakeEngine(chats=[{'id': '-1001234567', 'title': 'Чат', 'kind': 'group', 'admin': True, 'call': True}])
         reqs = [['main'], [], []]
-        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        cloud.chat_requests = lambda **kw: {'names': reqs.pop(0) if reqs else [], 'restartAt': 0}
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
         cloud.fetch_worker = lambda **kw: (acc, [])
         rc = self.run_loop(e, acc, [])
@@ -188,14 +188,14 @@ class WorkerLoop(unittest.TestCase):
     def test_list_error_is_reported_plainly(self):
         e = FakeEngine(fail=RuntimeError('аккаунт разлогинен'))
         reqs = [['main']]
-        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        cloud.chat_requests = lambda **kw: {'names': reqs.pop(0) if reqs else [], 'restartAt': 0}
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
         cloud.fetch_worker = lambda **kw: (acc, [])
         self.run_loop(e, acc, [], 0.3)
         self.assertTrue(self.posts and self.posts[0][2])                         # ошибка ушла в панель
     def test_scripts_appear_later_start_engine(self):
         e = FakeEngine()
-        cloud.chat_requests = lambda **kw: []
+        cloud.chat_requests = lambda **kw: {'names': [], 'restartAt': 0}
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
         n = {'i': 0}
         def fw(**kw):
@@ -209,7 +209,7 @@ class WorkerLoop(unittest.TestCase):
         posted = []
         saved = cloud.post_status; cloud.post_status = lambda info, **kw: posted.append(info)
         try:
-            cloud.chat_requests = lambda **kw: []
+            cloud.chat_requests = lambda **kw: {'names': [], 'restartAt': 0}
             acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
             cloud.fetch_worker = lambda **kw: (acc, [])
             rep = cloud.Reporter(e, ['10:00 запущено'], 'worker')
@@ -230,10 +230,25 @@ class WorkerLoop(unittest.TestCase):
         cloud.post_status = boom
         try: rep.send({}, [], True)                       # не должно бросать
         finally: cloud.post_status = saved
+    def test_soft_restart_when_panel_asks(self):
+        e = FakeEngine()
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        marks = [100, 100, 200, 200]                                           # первая метка была ещё до запуска, потом нажали «Перезапустить»
+        cloud.chat_requests = lambda **kw: {'names': [], 'restartAt': marks.pop(0) if marks else 200}
+        cloud.fetch_worker = lambda **kw: (acc, [script()])
+        self.run_loop(e, acc, [script()], 0.8)
+        self.assertEqual([c for c in e.calls if c[0] in ('start', 'stop')], [('start', 1), ('stop',), ('start', 1), ('stop',)])   # старт, мягкий перезапуск, финальная остановка
+    def test_old_restart_mark_does_not_restart(self):
+        e = FakeEngine()
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        cloud.chat_requests = lambda **kw: {'names': [], 'restartAt': 100}
+        cloud.fetch_worker = lambda **kw: (acc, [script()])
+        self.run_loop(e, acc, [script()], 0.5)
+        self.assertEqual([c for c in e.calls if c[0] in ('start', 'stop')], [('start', 1), ('stop',)])
     def test_request_for_unknown_account_ignored(self):
         e = FakeEngine()
         reqs = [['чужой']]
-        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        cloud.chat_requests = lambda **kw: {'names': reqs.pop(0) if reqs else [], 'restartAt': 0}
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
         cloud.fetch_worker = lambda **kw: (acc, [])
         self.run_loop(e, acc, [], 0.3)

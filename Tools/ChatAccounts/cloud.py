@@ -226,7 +226,12 @@ def fetch_worker(token_fn=None, opener=None):
 def chat_requests(token_fn=None, opener=None):
     """Какие аккаунты просят обновить список чатов (панель, окно выбора)."""
     r = worker_call('chat-requests', token_fn, opener)
-    return [n for n in (r.get('names') or []) if isinstance(n, str) and store.ACC_RE.match(n)][:5]
+    names = [n for n in (r.get('names') or []) if isinstance(n, str) and store.ACC_RE.match(n)][:5]
+    try:
+        restart = int(r.get('restartAt') or 0)
+    except (TypeError, ValueError):
+        restart = 0
+    return {'names': names, 'restartAt': restart}
 
 
 def post_chats(name, chats, err='', token_fn=None, opener=None):
@@ -318,6 +323,8 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
         return asyncio.wrap_future(f)
 
     cur = state_key(accounts, scripts)
+    cur_scripts = scripts
+    handled = None
     if scripts:
         await wrap(e.submit(e.start(scripts)))
         if not e.running or not e.clients:
@@ -336,9 +343,19 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
         if stop.is_set():
             break
         try:
-            names = await loop.run_in_executor(None, chat_requests)
+            r = await loop.run_in_executor(None, chat_requests)
         except Exception:
-            names = []
+            r = {'names': [], 'restartAt': handled}
+        names = r['names'] if isinstance(r, dict) else r
+        restart = int(r.get('restartAt') or 0) if isinstance(r, dict) else 0
+        if handled is None:
+            handled = restart                                    # метка, которая была до запуска, перезапуска не вызывает
+        elif restart > handled:
+            handled = restart
+            print('просили перезапустить облако — перезапускаю видеочаты', flush=True)
+            await wrap(e.submit(e.stop()))
+            if cur_scripts:
+                await wrap(e.submit(e.start(cur_scripts)))
         for n in names:
             if n not in accounts:
                 continue
@@ -369,6 +386,7 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
             accounts = acc2
             await wrap(e.submit(e.stop()))
             cur = key
+            cur_scripts = new
             if new:
                 await wrap(e.submit(e.start(new)))
                 if not e.running or not e.clients:
@@ -404,8 +422,8 @@ async def _main(bundle_text, seconds):
 
     def _log(t):
         line = safe_line(t)
-        recent.append(time.strftime('%H:%M') + ' ' + line)
-        print(time.strftime('%H:%M:%S'), line, flush=True)
+        recent.append(time.strftime('%H:%M') + ' ' + ' '.join(str(t).split())[:200])   # в панель — как есть (видит только владелец)
+        print(time.strftime('%H:%M:%S'), line, flush=True)                              # в публичный журнал GitHub — без номеров и названий
 
     e = Engine(_log)
     rep = Reporter(e, recent, mode)
