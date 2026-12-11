@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
-from telethon.tl.types import User
+from telethon.tl import functions
+from telethon.tl.types import User, Channel
 
 import rules
 import store
@@ -44,6 +45,7 @@ def explain(exc):
     return table.get(n) or (f'{n}: {exc}' if str(exc) else n)
 
 
+RECORD_CHAT_GAP = (1.0, 3.0)   # пауза между проверками разных чатов
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
 
 
@@ -60,6 +62,8 @@ class Engine:
         self.running = False
         self.state = store.load_json('state.json', {})
         self.dead = set()                   # (скрипт, чат), где писать нельзя
+        self.chat_titles = {}               # номер чата -> название (для подписи к записи)
+        self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
 
     # ---------- обвязка ----------
     def submit(self, coro):
@@ -144,6 +148,7 @@ class Engine:
             return
         self.running = True
         self.dead.clear()
+        self.rec_dead.clear()
         by_acc = {}
         for s in scripts:
             if s.get('enabled', True):
@@ -224,6 +229,8 @@ class Engine:
         chats = [int(x) for x in s['chats']]
         if s['post']['enabled']:
             self.tasks.append(self.loop.create_task(self._post_loop(name, s)))
+        if (s.get('record') or {}).get('enabled'):
+            self.tasks.append(self.loop.create_task(self._record_loop(name, s)))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 
@@ -252,6 +259,106 @@ class Engine:
                 raise
             except Exception as e:
                 self.log(f'«{s["name"]}»: сбой цикла — {e}')
+                await asyncio.sleep(60)
+
+    # ---------- запись видеочата Telegram ----------
+    # Только чаты из скрипта, где аккаунт уже состоит. Запись включает сам Telegram (нужно право
+    # «Управление видеочатами»), готовая запись приходит в «Избранное» аккаунта — оттуда она
+    # пересылается в выбранный чат. Программа в видеочат не заходит, звук не слушает и не передаёт.
+    async def _chat_call(self, c, chat_id):
+        """Идущий в чате видеочат (InputGroupCall) или None."""
+        ent = await c.get_entity(int(chat_id))
+        if isinstance(ent, User):
+            return None
+        self.chat_titles[str(chat_id)] = rules.clean_text(getattr(ent, 'title', '') or '', 80)
+        if isinstance(ent, Channel):
+            full = await c(functions.channels.GetFullChannelRequest(ent))
+        else:
+            full = await c(functions.messages.GetFullChatRequest(ent.id))
+        return getattr(full.full_chat, 'call', None)
+
+    async def _deliver_recording(self, name, s, chat, st):
+        """Ищет запись в «Избранном» и выкладывает в целевой чат. True — выложена."""
+        c = self.clients[name]
+        cfg = s['record']
+        since = float(st.get('started', 0)) - 120
+        async for m in c.iter_messages('me', limit=15):
+            if m.date.timestamp() < since:
+                break
+            if not m.media or not (m.audio or m.video or m.voice or m.document):
+                continue
+            if m.id in (st.get('sent') or []):
+                continue
+            title = self.chat_titles.get(chat) or chat
+            cap = rules.clean_text(f'🎙 Запись видеочата — {title}', 200)
+            if await self._send(name, s, cfg['target'], cap, None, m.media):
+                st['sent'] = (st.get('sent') or [])[-9:] + [m.id]
+                self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
+                return True
+            return False
+        return False
+
+    async def _record_tick(self, name, s, now_ts):
+        c = self.clients[name]
+        cfg = s['record']
+        for chat in s['chats']:
+            if (s['name'], chat) in self.rec_dead:
+                continue
+            k = f'rec|{s["name"]}|{chat}'
+            st = self.state.get(k, {})
+            try:
+                call = await self._chat_call(c, chat)
+                action, new = rules.rec_step(st, call.id if call else None, now_ts, cfg['waitMin'])
+                if action == 'start':
+                    if st.get('ended'):                         # прошлая запись ещё не выложена — пробуем в последний раз
+                        await self._deliver_recording(name, s, chat, st)
+                    info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+                    if getattr(info.call, 'record_start_date', None):
+                        self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
+                        self.state[k] = {'call': call.id, 'started': now_ts, 'foreign': True}
+                    else:
+                        await c(functions.phone.ToggleGroupCallRecordRequest(
+                            call, start=True, video=bool(cfg['video']) or None, title=cfg['title'] or None))
+                        self.state[k] = new
+                        self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
+                    self._save_state()
+                elif action == 'wait':
+                    if st.get('foreign'):
+                        self.state[k] = {}
+                    elif await self._deliver_recording(name, s, chat, new):
+                        self.state[k] = {'sent': new.get('sent', [])}
+                    else:
+                        self.state[k] = new
+                    self._save_state()
+                elif action == 'give_up':
+                    self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {cfg["waitMin"]} мин.')
+                    self.state[k] = {'sent': st.get('sent', [])}
+                    self._save_state()
+                elif new != st:
+                    self.state[k] = new
+                    self._save_state()
+            except asyncio.CancelledError:
+                raise
+            except (errors.ChatAdminRequiredError, errors.GroupcallForbiddenError, errors.ChannelPrivateError) as e:
+                self.rec_dead.add((s['name'], chat))
+                self.log(f'«{s["name"]}»: в чате {chat} записывать видеочат нельзя ({type(e).__name__}) — нужны права '
+                         f'«Управление видеочатами» у аккаунта. Чат отключён до перезапуска.')
+            except errors.FloodWaitError as e:
+                self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
+                await asyncio.sleep(min(e.seconds, 600) + 5)
+            except Exception as e:
+                self.log(f'«{s["name"]}»: запись видеочата в {chat} — {type(e).__name__}: {e}')
+            await asyncio.sleep(random.uniform(*RECORD_CHAT_GAP))
+
+    async def _record_loop(self, name, s):
+        while self.running:
+            try:
+                await self._record_tick(name, s, datetime.now(timezone.utc).timestamp())
+                await asyncio.sleep(rules.jitter(rules.REC_POLL_S))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: сбой записи видеочата — {e}')
                 await asyncio.sleep(60)
 
     def _reply_handler(self, name, s):
