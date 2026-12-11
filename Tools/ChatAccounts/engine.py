@@ -424,19 +424,29 @@ class Engine:
         except Exception:
             pass
 
+    async def _who(self, c):
+        """Под каким аккаунтом Telegram работает вход (имя, @ник, номер) — чтобы сверить с тем, кому выдали права."""
+        try:
+            me = await c.get_me()
+            name = ' '.join(x for x in [getattr(me, 'first_name', None), getattr(me, 'last_name', None)] if x) or '—'
+            return f'«{name}» @{getattr(me, "username", None) or "—"} id {me.id}'
+        except Exception as e:
+            return f'узнать не удалось ({type(e).__name__})'
+
     async def _my_rights(self, c, chat):
         """Что на самом деле разрешено аккаунту в чате — для понятного сообщения об отказе."""
         try:
             p = await c.get_permissions(int(chat), 'me')
         except Exception as e:
             return f'узнать не удалось ({type(e).__name__})'
+        kind = type(getattr(p, 'participant', None)).__name__
         if getattr(p, 'is_creator', False):
-            return 'создатель чата'
+            return f'создатель чата ({kind})'
         if not getattr(p, 'is_admin', False):
-            return 'НЕ администратор (сделайте аккаунт администратором)'
+            return f'НЕ администратор ({kind}; сделайте этот аккаунт администратором)'
         if getattr(p, 'manage_call', False):
-            return 'администратор, право «Управление видеочатами» ЕСТЬ (значит, отказ из-за чата, а не прав: проверьте, что это тот аккаунт и тот чат)'
-        return 'администратор, но права «Управление видеочатами» НЕТ (включите «Управление трансляциями»)'
+            return f'администратор, право на видеочаты ЕСТЬ ({kind}); значит, отказ из-за чата или аккаунта, а не прав'
+        return f'администратор, но права на видеочаты НЕТ ({kind}; включите "Управление трансляциями")'
 
     async def _chat_call(self, c, chat_id):
         """Идущий в чате видеочат (InputGroupCall) или None."""
@@ -581,9 +591,11 @@ class Engine:
                 self.rec_dead.add((s['name'], chat))
                 step = STEP_NAMES.get(type(getattr(e, 'request', None)).__name__, 'неизвестный шаг')
                 rights = await self._my_rights(c, chat)
-                self.log(f'«{s["name"]}»: в чате {chat} управлять видеочатом нельзя ({type(e).__name__}, отказ на шаге «{step}»). '
-                         f'Нужно право «Управление видеочатами» (в новом Telegram — «Управление трансляциями»). '
-                         f'Права аккаунта в этом чате: {rights}. Чат отключён до перезапуска.')
+                who = await self._who(c)
+                title = self.chat_titles.get(str(chat), '') or str(chat)
+                self.log(f'«{s["name"]}»: в чате «{title}» ({chat}) управлять видеочатом нельзя ({type(e).__name__}), отказ на шаге: {step}. '
+                         f'Нужно право "Управление видеочатами" (в новом Telegram — "Управление трансляциями"). '
+                         f'Облако работает под аккаунтом {who}. Права этого аккаунта в чате: {rights}. Чат отключён до перезапуска.')
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)
