@@ -147,7 +147,7 @@ def validate(raw):
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 60), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
-            raise ScriptError(f'«перезапуск видеочата»: 0 (выключен) или от {RESTART_MIN} до 720 минут')
+            raise ScriptError(f'«перезапуск видеочата»: впишите 0 (не перезапускать) или число от {RESTART_MIN} до 720 минут')
         if s['record']['manage']:
             s['record']['restartMin'] = rm
     if not (s['post']['enabled'] or s['replies'] or s['record']['enabled']):
@@ -222,7 +222,7 @@ def gate(state, now, gap_s, max_day, tz=0):
 
 
 # ---------- запись видеочата ----------
-RESTART_MIN = 15           # не перезапускать видеочат чаще, чем раз в 15 минут
+RESTART_MIN = 5            # не перезапускать видеочат чаще, чем раз в 5 минут (Telegram ограничивает частые создания)
 REC_POLL_S = 60            # как часто смотрим, идёт ли в чате видеочат
 
 

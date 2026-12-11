@@ -129,9 +129,10 @@ class Rec(unittest.TestCase):
     def test_manage_fields(self):
         s = rules.validate(self.rec(manage=True, restartMin=60)); self.assertTrue(s['record']['manage']); self.assertEqual(s['record']['restartMin'], 60)
         self.assertEqual(rules.validate(self.rec(restartMin=60))['record']['restartMin'], 0)     # без управления перезапуска нет
-        for bad in (5, 14, 999, 'x'):
+        for bad in (1, 4, 999, 'x'):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(manage=True, restartMin=bad))
         self.assertEqual(rules.validate(self.rec(manage=True, restartMin=0))['record']['restartMin'], 0)
+        self.assertEqual(rules.validate(self.rec(manage=True, restartMin=5))['record']['restartMin'], 5)      # 5 минут разрешено
     def test_parse_links(self):
         P = rules.parse_chat_link
         self.assertEqual(P('https://t.me/my_chat'), ('user', 'my_chat'))
