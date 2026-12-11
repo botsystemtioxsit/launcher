@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '*/20 * * * *'     # страховка: если цепочка прервалась, через ≤20 минут стартует новая
   workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Сколько секунд работать (пусто — до конца запуска, ≈5 ч 40 мин). Для проверки: 150'
+        required: false
+        default: ''
   push:                          # вышел новый код Chat Accounts — запуск с ним начинается сам, старый останавливается
     branches: [main]
     paths:
@@ -55,6 +60,7 @@ jobs:
         env:
           CA_BUNDLE: ${{ secrets.CA_BUNDLE }}
           CA_DATA_DIR: ${{ runner.temp }}/ca-data
+          RUN_SECONDS: ${{ inputs.seconds || '20400' }}
         run: python cloud.py
       - name: Save state
         if: always() && steps.gate.outputs.go == '1'
