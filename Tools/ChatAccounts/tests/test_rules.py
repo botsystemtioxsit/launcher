@@ -110,7 +110,7 @@ class Rec(unittest.TestCase):
         for bad in ('', '@user', 'abc', '12'):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(target=bad))
     def test_record_wait_limits(self):
-        for bad in (1, 500, 'x'):
+        for bad in (0, 500, 'x'):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(waitMin=bad))
     def test_record_off_is_not_an_action(self):
         with self.assertRaises(rules.ScriptError): rules.validate(base(post={'enabled': False}, record={'enabled': False}))
@@ -129,10 +129,11 @@ class Rec(unittest.TestCase):
     def test_manage_fields(self):
         s = rules.validate(self.rec(manage=True, restartMin=60)); self.assertTrue(s['record']['manage']); self.assertEqual(s['record']['restartMin'], 60)
         self.assertEqual(rules.validate(self.rec(restartMin=60))['record']['restartMin'], 0)     # без управления перезапуска нет
-        for bad in (1, 4, 999, 'x'):
+        for bad in (-1, 999, 'x'):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(manage=True, restartMin=bad))
         self.assertEqual(rules.validate(self.rec(manage=True, restartMin=0))['record']['restartMin'], 0)
-        self.assertEqual(rules.validate(self.rec(manage=True, restartMin=5))['record']['restartMin'], 5)      # 5 минут разрешено
+        self.assertEqual(rules.validate(self.rec(manage=True, restartMin=1))['record']['restartMin'], 1)      # 1 минута разрешена
+        self.assertEqual(rules.validate(self.rec(waitMin=1))['record']['waitMin'], 1)
     def test_parse_links(self):
         P = rules.parse_chat_link
         self.assertEqual(P('https://t.me/my_chat'), ('user', 'my_chat'))

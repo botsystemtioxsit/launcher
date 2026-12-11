@@ -139,7 +139,7 @@ def validate(raw):
             raise ScriptError('«Запись видеочата»: выберите чат, куда выкладывать запись')
         s['record'] = {'enabled': True, 'target': target, 'video': bool(rec.get('video')),
                        'title': clean_text(rec.get('title'), 64).replace('\n', ' '),
-                       'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут'),
+                       'waitMin': _int(rec.get('waitMin', 30), 1, 180, 'ждать запись, минут'),
                        'manage': bool(rec.get('manage')),
                        'join': bool(rec.get('join', False)),
                        'picture': _picture(rec.get('picture')),
@@ -222,7 +222,7 @@ def gate(state, now, gap_s, max_day, tz=0):
 
 
 # ---------- запись видеочата ----------
-RESTART_MIN = 5            # не перезапускать видеочат чаще, чем раз в 5 минут (Telegram ограничивает частые создания)
+RESTART_MIN = 1            # минимум для перезапуска видеочата (решение владельца; проверка идёт раз в минуту, Telegram может просить подождать)
 REC_POLL_S = 60            # как часто смотрим, идёт ли в чате видеочат
 
 
