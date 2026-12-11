@@ -39,6 +39,12 @@ def explain(exc):
         'TimeoutError': 'Нет ответа от Telegram за ' + str(LOGIN_TIMEOUT_S) + ' секунд. Проверьте интернет; если Telegram у вас блокируется, включите VPN.',
         'ConnectionError': 'Нет соединения с Telegram. Проверьте интернет или VPN.',
         'OSError': 'Нет соединения с Telegram. Проверьте интернет или VPN.',
+        'AuthKeyDuplicatedError': 'Этот вход использовали с двух адресов сразу (например, на компьютере и в облаке), и Telegram его закрыл навсегда. '
+                                  'Удалите аккаунт во вкладке «Аккаунты» и добавьте заново по коду. Один и тот же вход нельзя держать в двух местах — для облака заведите отдельный.',
+        'AuthKeyUnregisteredError': 'Telegram больше не принимает этот вход. Удалите аккаунт во вкладке «Аккаунты» и добавьте заново по коду.',
+        'SessionRevokedError': 'Этот вход закрыт в Telegram (Настройки → Устройства). Удалите аккаунт во вкладке «Аккаунты» и добавьте заново по коду.',
+        'UserDeactivatedError': 'Аккаунт Telegram удалён или заблокирован.',
+        'UserDeactivatedBanError': 'Аккаунт Telegram заблокирован.',
     }
     if n == 'FloodWaitError':
         return f'Telegram просит подождать {getattr(exc, "seconds", "?")} с. Попробуйте позже.'
@@ -186,7 +192,7 @@ class Engine:
             try:
                 c = await self._client(name)
             except Exception as e:
-                self.log(f'Аккаунт «{name}»: не подключился — {e}')
+                self.log(f'Аккаунт «{name}»: не подключился — {explain(e)}')
                 continue
             for s in lst:
                 self._attach(c, name, s)
@@ -527,7 +533,7 @@ class Engine:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)
             except Exception as e:
-                self.log(f'«{s["name"]}»: запись видеочата в {chat} — {type(e).__name__}: {e}')
+                self.log(f'«{s["name"]}»: запись видеочата в {chat} — {explain(e)}')
             await asyncio.sleep(random.uniform(*RECORD_CHAT_GAP))
 
     async def _record_loop(self, name, s):

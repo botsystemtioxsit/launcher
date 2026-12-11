@@ -262,3 +262,11 @@ class PictureTests(unittest.TestCase):
         st = e._silence_stream(b64, 'screen'); self.assertIsNotNone(st.screen); self.assertIsNone(st.camera)
         st = e._silence_stream(b64, 'camera'); self.assertIsNotNone(st.camera); self.assertIsNone(st.screen)
         st = e._silence_stream(); self.assertIsNone(st.camera); self.assertIsNone(st.screen)
+
+
+class ExplainTests(unittest.TestCase):
+    def test_dead_session_is_explained(self):
+        from telethon import errors
+        e = errors.AuthKeyDuplicatedError(request=None)
+        txt = E.explain(e)
+        self.assertIn('Удалите аккаунт', txt); self.assertIn('двух адресов', txt)

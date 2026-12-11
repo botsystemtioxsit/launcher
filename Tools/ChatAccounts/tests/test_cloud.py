@@ -37,7 +37,7 @@ class T(unittest.TestCase):
             with self.assertRaises(cloud.BundleError): cloud.parse_bundle(bad)
     def test_script_is_revalidated_and_limits_apply(self):
         mkstore(); b = cloud.build_bundle(['main'], [script()])
-        d = json.loads(base64.b64decode(b)); d['scripts'][0]['record']['restartMin'] = 3            # ниже предела
+        d = json.loads(base64.b64decode(b)); d['scripts'][0]['record']['restartMin'] = 999          # выше предела
         with self.assertRaises(rules.ScriptError): cloud.parse_bundle(base64.b64encode(json.dumps(d).encode()).decode())
         d = json.loads(base64.b64decode(b)); d['scripts'][0]['account'] = 'ghost'
         with self.assertRaises(cloud.BundleError): cloud.parse_bundle(base64.b64encode(json.dumps(d).encode()).decode())
