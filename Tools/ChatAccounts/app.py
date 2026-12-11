@@ -2,6 +2,7 @@
 import logging
 import os
 import queue
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
@@ -9,12 +10,13 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.2.1'
+VERSION = '1.3.0'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
             '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
             'выкладывается отдельно. Чат можно добавить по ссылке (аккаунт должен уже в нём состоять — сама программа никуда не вступает). '
-            'В видеочат участником программа не заходит и звук не передаёт. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
+            '«Сидеть в видеочате молча» — аккаунт заходит в видеочат участником и ничего не говорит (звук не слушается и не записывается у вас), '
+            'видеочат не пустует, запись идёт. Экран не показывается. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -315,6 +317,8 @@ class App(tk.Tk):
         lk2 = ttk.Frame(right); lk2.grid(row=r, column=1, sticky='w', padx=6, pady=2)
         self.s_link2 = tk.StringVar(); ttk.Entry(lk2, textvariable=self.s_link2, width=44).pack(side='left')
         ttk.Button(lk2, text='Выбрать', command=lambda: self._scr_add_link(self.s_link2, 'target')).pack(side='left', padx=4); r += 1
+        self.v_rec_join = tk.BooleanVar(value=True)
+        ttk.Checkbutton(right, text='Сидеть в видеочате молча (аккаунт заходит как участник)', variable=self.v_rec_join).grid(row=r, column=1, sticky='w', padx=6); r += 1
         self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
         mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
         ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
@@ -354,7 +358,7 @@ class App(tk.Tk):
         self.s_replies.delete('1.0', 'end')
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
-        self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
+        self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
 
@@ -413,7 +417,7 @@ class App(tk.Tk):
                 'replies': replies,
                 'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
                            'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
-                           'manage': self.v_rec_manage.get(), 'restartMin': self.s_rec_restart.get()}}
+                           'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get()}}
 
     def _scr_save(self):
         try:
@@ -496,4 +500,8 @@ class App(tk.Tk):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 2 and sys.argv[1] == '--selftest-join':
+        os.environ.setdefault('GS_ALLOW_PLAIN', '1')
+        import selftest
+        sys.exit(selftest.selftest_join(sys.argv[2]))
     App().mainloop()

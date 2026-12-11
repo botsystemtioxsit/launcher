@@ -57,7 +57,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 60}}
+                       'manage': False, 'restartMin': 60, 'join': True}}
 
 
 def validate(raw):
@@ -126,6 +126,7 @@ def validate(raw):
                        'title': clean_text(rec.get('title'), 64).replace('\n', ' '),
                        'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут'),
                        'manage': bool(rec.get('manage')),
+                       'join': bool(rec.get('join', False)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 60), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:

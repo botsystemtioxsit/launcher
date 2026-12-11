@@ -63,6 +63,9 @@ class Engine:
         self.state = store.load_json('state.json', {})
         self.dead = set()                   # (скрипт, чат), где писать нельзя
         self.chat_titles = {}               # номер чата -> название (для подписи к записи)
+        self.tgcs = {}                      # имя аккаунта -> PyTgCalls (заход в видеочат)
+        self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате
+        self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
 
     # ---------- обвязка ----------
@@ -192,6 +195,8 @@ class Engine:
         for t in self.tasks:
             t.cancel()
         self.tasks = []
+        for (n, ch) in list(self.joined):               # выходим из видеочатов, пока соединение ещё живо
+            await self._leave_call(n, ch)
         for c in self.clients.values():
             try:
                 for cb, ev in list(c.list_event_handlers()):
@@ -202,6 +207,7 @@ class Engine:
                 await c.disconnect()
             except Exception:
                 pass
+        self.tgcs.clear(); self.joined.clear(); self.join_fail.clear()
         self.clients.clear()
         self.locks.clear()
         self.log('Остановлено.')
@@ -285,6 +291,73 @@ class Engine:
     # Только чаты из скрипта, где аккаунт уже состоит. Запись включает сам Telegram (нужно право
     # «Управление видеочатами»), готовая запись приходит в «Избранное» аккаунта — оттуда она
     # пересылается в выбранный чат. Программа в видеочат не заходит, звук не слушает и не передаёт.
+    # ---------- заход в видеочат (тишина) ----------
+    # Аккаунт заходит в видеочат участником и «молчит», чтобы Telegram вёл запись и видеочат не пустовал.
+    # Звук не принимается и не передаётся; экран не показывается. Только чаты из скрипта.
+    SILENCE_RATE = 16000
+    SILENCE_SECONDS = 600
+
+    def _silence_path(self):
+        path = os.path.join(store.DIR, 'silence-16k.pcm')
+        need = self.SILENCE_RATE * 2 * self.SILENCE_SECONDS
+        if not (os.path.isfile(path) and os.path.getsize(path) == need):
+            os.makedirs(store.DIR, exist_ok=True)
+            with open(path, 'wb') as f:
+                chunk = bytes(1024 * 1024)
+                left = need
+                while left > 0:
+                    f.write(chunk[:left]); left -= len(chunk)
+        return path
+
+    def _silence_stream(self):
+        from ntgcalls import MediaSource
+        from pytgcalls.types.raw import AudioParameters, AudioStream, Stream
+        return Stream(microphone=AudioStream(MediaSource.FILE, self._silence_path(), AudioParameters(self.SILENCE_RATE, 1)))
+
+    async def _tgc(self, name):
+        t = self.tgcs.get(name)
+        if t is None:
+            from pytgcalls import PyTgCalls, filters
+            t = PyTgCalls(self.clients[name])
+            self.tgcs[name] = t
+
+            @t.on_update(filters.stream_end)
+            async def _again(_c, update):            # тишина закончилась (10 минут) — запускаем снова
+                try:
+                    if (name, str(update.chat_id)) in self.joined and self.running:
+                        await t.play(update.chat_id, self._silence_stream())
+                except Exception as ex:
+                    self.log(f'тишина в видеочате не продолжилась — {type(ex).__name__}: {ex}')
+            await t.start()
+        return t
+
+    async def _join_call(self, name, s, chat):
+        key = (name, chat)
+        if key in self.joined or self.join_fail.get((s['name'], chat), 0) >= 3:
+            return
+        try:
+            from pytgcalls.types import GroupCallConfig
+            t = await self._tgc(name)
+            await t.play(int(chat), self._silence_stream(), GroupCallConfig(auto_start=False))
+            self.joined.add(key)
+            self.join_fail.pop((s['name'], chat), None)
+            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча).')
+        except Exception as ex:
+            n = self.join_fail.get((s['name'], chat), 0) + 1
+            self.join_fail[(s['name'], chat)] = n
+            self.log(f'«{s["name"]}»: не удалось зайти в видеочат {chat} ({n} из 3) — {type(ex).__name__}: {ex}')
+            if n >= 3:
+                self.log(f'«{s["name"]}»: больше не пробую заходить в {chat} до перезапуска. Запись всё равно идёт, но аккаунт в видеочате не сидит.')
+
+    async def _leave_call(self, name, chat):
+        if (name, chat) not in self.joined:
+            return
+        self.joined.discard((name, chat))
+        try:
+            await self.tgcs[name].leave_call(int(chat))
+        except Exception:
+            pass
+
     async def _chat_call(self, c, chat_id):
         """Идущий в чате видеочат (InputGroupCall) или None."""
         ent = await c.get_entity(int(chat_id))
@@ -353,6 +426,11 @@ class Engine:
                     await c(functions.phone.CreateGroupCallRequest(peer=ent, random_id=random.randint(1, 2 ** 31 - 1), title=cfg['title'] or None))
                     self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — создан.')
                     call = await self._chat_call(c, chat)
+                # 1б) заходим в видеочат (молча), если включено
+                if call is not None and cfg.get('join'):
+                    await self._join_call(name, s, chat)
+                elif call is None:
+                    await self._leave_call(name, chat)
                 # 2) шаг записи
                 action, cur = rules.rec_step(st['cur'], call.id if call else None, now_ts, cfg['waitMin'])
                 if action == 'start':
@@ -372,6 +450,7 @@ class Engine:
                 rs = cfg.get('restartMin') or 0
                 if (cfg.get('manage') and rs and call and st['cur'].get('started') and not st['cur'].get('foreign')
                         and now_ts - st['cur']['started'] >= rs * 60):
+                    await self._leave_call(name, chat)
                     await c(functions.phone.DiscardGroupCallRequest(call))
                     self.log(f'«{s["name"]}»: видеочат в {chat} перезапущен (прошло {rs} мин.), запись будет выложена.')
                     st['pend'].append({'started': st['cur']['started'], 'ended': now_ts}); st['cur'] = {}

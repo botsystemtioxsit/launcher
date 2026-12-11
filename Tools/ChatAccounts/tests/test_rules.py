@@ -114,6 +114,9 @@ class Rec(unittest.TestCase):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(waitMin=bad))
     def test_record_off_is_not_an_action(self):
         with self.assertRaises(rules.ScriptError): rules.validate(base(post={'enabled': False}, record={'enabled': False}))
+    def test_join_flag(self):
+        self.assertTrue(rules.validate(self.rec(join=True))['record']['join'])
+        self.assertFalse(rules.validate(self.rec())['record']['join'])
     def test_manage_fields(self):
         s = rules.validate(self.rec(manage=True, restartMin=60)); self.assertTrue(s['record']['manage']); self.assertEqual(s['record']['restartMin'], 60)
         self.assertEqual(rules.validate(self.rec(restartMin=60))['record']['restartMin'], 0)     # без управления перезапуска нет
