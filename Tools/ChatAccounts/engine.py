@@ -151,6 +151,22 @@ class Engine:
                 res.append((str(d.id), (d.title or str(d.id))[:80]))
         return res
 
+    async def list_chats_info(self, name):
+        """Чаты и каналы аккаунта с пометками «админ» и «может вести видеочат» — для окна выбора в панели."""
+        c = await self._client(name)
+        res = []
+        async for d in c.iter_dialogs(limit=300):
+            if not (d.is_group or d.is_channel):
+                continue
+            ent = d.entity
+            creator = bool(getattr(ent, 'creator', False))
+            rights = getattr(ent, 'admin_rights', None)
+            res.append({'id': str(d.id), 'title': ' '.join(rules.clean_text(d.title or '', 80).split()) or str(d.id),
+                        'kind': 'channel' if (d.is_channel and not getattr(ent, 'megagroup', False)) else 'group',
+                        'admin': bool(creator or rights is not None),
+                        'call': bool(creator or (rights is not None and getattr(rights, 'manage_call', False)))})
+        return res
+
     async def resolve_link(self, name, text):
         """Ссылка на чат/канал → (номер, название). Только чаты, где аккаунт уже состоит: сама программа никуда не вступает."""
         kind = rules.parse_chat_link(text)

@@ -213,9 +213,25 @@ def fetch_worker(token_fn=None, opener=None):
                 continue
             if v['account'] in accounts:
                 scripts.append(v)
-    if not scripts:
-        raise BundleError('в панели нет скриптов для подключённых аккаунтов')
-    return accounts, scripts
+    return accounts, scripts          # скриптов может ещё не быть: облако тогда ждёт и отвечает на запросы списка чатов
+
+
+def chat_requests(token_fn=None, opener=None):
+    """Какие аккаунты просят обновить список чатов (панель, окно выбора)."""
+    r = worker_call('chat-requests', token_fn, opener)
+    return [n for n in (r.get('names') or []) if isinstance(n, str) and store.ACC_RE.match(n)][:5]
+
+
+def post_chats(name, chats, err='', token_fn=None, opener=None):
+    body = {'kind': 'cloud', 'op': 'chats-result', 'name': name}
+    if err:
+        body['err'] = err
+    else:
+        body['list'] = chats
+    req = urllib.request.Request(RUN_API, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token_fn or oidc_token)(), 'User-Agent': 'chat-accounts-cloud'})
+    with (opener or urllib.request.urlopen)(req, timeout=30) as f:
+        return json.loads(f.read().decode('utf-8'))
 
 
 def state_key(accounts, scripts):
@@ -254,6 +270,77 @@ async def _wait(e, seconds, stop):
             pass
 
 
+POLL_S = 20
+
+
+async def _worker_loop(e, accounts, scripts, end, stop, loop):
+    """Режим «панель»: каждые 20 секунд — запросы списка чатов (окно выбора в панели) и проверка изменений.
+    Скриптов может ещё не быть: тогда облако просто ждёт и отвечает на запросы. Один вход = один процесс,
+    поэтому список чатов отдаёт тот же клиент, что держит видеочаты."""
+    from engine import explain
+
+    def wrap(f):
+        return asyncio.wrap_future(f)
+
+    cur = state_key(accounts, scripts)
+    if scripts:
+        await wrap(e.submit(e.start(scripts)))
+        if not e.running or not e.clients:
+            print('ничего не запущено — проверьте скрипты и входы (аккаунт разлогинен или нет включённых скриптов)', flush=True)
+            return 3
+    else:
+        print('скриптов в панели пока нет — жду; список чатов отдаю по запросу', flush=True)
+    bad = 0
+    while time.time() < end and not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), min(POLL_S, max(1, end - time.time())))
+        except asyncio.TimeoutError:
+            pass
+        if stop.is_set():
+            break
+        try:
+            names = await loop.run_in_executor(None, chat_requests)
+        except Exception:
+            names = []
+        for n in names:
+            if n not in accounts:
+                continue
+            try:
+                chats = await wrap(e.submit(e.list_chats_info(n)))
+                await loop.run_in_executor(None, post_chats, n, chats)
+                print('список чатов отдан: ' + str(len(chats)), flush=True)
+            except Exception as ex:
+                print('список чатов не получен: ' + type(ex).__name__, flush=True)
+                try:
+                    await loop.run_in_executor(None, post_chats, n, None, explain(ex)[:200])
+                except Exception:
+                    pass
+        try:
+            acc2, new = await loop.run_in_executor(None, fetch_worker)
+            key = state_key(acc2, new)
+        except Exception:
+            bad += 1
+            if bad == 3:
+                print('панель не отвечает — работаю по последним настройкам', flush=True)
+            continue
+        bad = 0
+        if key != cur:
+            print('настройки или входы изменились — перезапускаю', flush=True)
+            install(acc2)
+            accounts = acc2
+            await wrap(e.submit(e.stop()))
+            cur = key
+            if new:
+                await wrap(e.submit(e.start(new)))
+                if not e.running or not e.clients:
+                    print('после обновления ничего не запустилось — проверьте скрипты и входы', flush=True)
+                    return 3
+    if stop.is_set():
+        print('получен сигнал остановки (новый запуск или отмена) — выхожу из видеочатов', flush=True)
+    await wrap(e.submit(e.stop()))
+    return 0
+
+
 async def _main(bundle_text, seconds):
     from engine import Engine
     loop0 = asyncio.get_running_loop()
@@ -283,46 +370,30 @@ async def _main(bundle_text, seconds):
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError, ValueError):
             pass
+    if mode == 'worker':
+        return await _worker_loop(e, accounts, scripts, time.time() + seconds, stop, loop)
     await asyncio.wrap_future(e.submit(e.start(scripts)))
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
         return 3
-    cid = parse_cloud_id(bundle_text) if mode == 'bundle' else None
-    cur = state_key(accounts, scripts) if mode == 'worker' else scripts_key(scripts)
+    cid = parse_cloud_id(bundle_text)
+    cur = scripts_key(scripts)
     if cid:
         print('настройки скриптов берутся из облака (секрет менять при их правке не нужно)', flush=True)
     end = time.time() + seconds
     bad = 0
     while time.time() < end and e.running and not stop.is_set():
         await _wait(e, min(SYNC_EVERY_S, max(1, end - time.time())), stop)
-        if stop.is_set() or not e.running or not (cid or mode == 'worker'):
+        if stop.is_set() or not e.running or not cid:
             continue
-        if mode == 'worker':
-            try:
-                accounts, new = await loop.run_in_executor(None, fetch_worker)
-                key = state_key(accounts, new)
-            except Exception:
-                new, key = None, None
-            if new is not None and key != cur:
-                print('настройки или входы изменились — перезапускаю', flush=True)
-                install(accounts)
-                await asyncio.wrap_future(e.submit(e.stop()))
-                await asyncio.wrap_future(e.submit(e.start(new)))
-                cur = key
-                if not e.running or not e.clients:
-                    print('после обновления ничего не запустилось — проверьте скрипты и входы', flush=True)
-                    return 3
-                bad = 0
-                continue
-        else:
-            new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
+        new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
         if new is None:
             bad += 1
             if bad == 3:
                 print('облако настроек не отвечает — работаю по последним', flush=True)
             continue
         bad = 0
-        if mode == 'bundle' and scripts_key(new) != cur:
+        if scripts_key(new) != cur:
             print('настройки скриптов изменились — перезапускаю', flush=True)
             await asyncio.wrap_future(e.submit(e.stop()))
             await asyncio.wrap_future(e.submit(e.start(new)))

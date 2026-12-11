@@ -242,6 +242,35 @@ class Rec(T):
         fc.call = None; fc.saved = [msg(2, t0 + 10)]; self.tick(e, s, t0 + 100)
         self.assertEqual(fc.sent, [])                              # целью не может быть человек
 
+
+class ChatInfoTests(unittest.TestCase):
+    def test_list_chats_info_marks_admin_and_call_rights(self):
+        class Rights:
+            def __init__(self, call): self.manage_call = call
+        class Ent:
+            def __init__(self, creator=False, rights=None, megagroup=False): self.creator = creator; self.admin_rights = rights; self.megagroup = megagroup
+        class D:
+            def __init__(self, id, title, group, channel, ent): self.id = id; self.title = title; self.is_group = group; self.is_channel = channel; self.entity = ent
+        dialogs = [D(-1001, 'Админ с видеочатом\n<b>', True, True, Ent(rights=Rights(True), megagroup=True)),
+                   D(-1002, 'Админ без видеочата', True, True, Ent(rights=Rights(False), megagroup=True)),
+                   D(-1003, 'Создатель канала', False, True, Ent(creator=True)),
+                   D(-1004, 'Обычный участник', True, False, Ent()),
+                   D(777, 'Личка', False, False, Ent())]
+        class C:
+            async def iter_dialogs(self, limit=0):
+                for d in dialogs: yield d
+        e, _ = mk()
+        async def cl(name): return C()
+        e._client = cl
+        res = asyncio.run(e.list_chats_info('a'))
+        by = {r['id']: r for r in res}
+        self.assertEqual(sorted(by), ['-1001', '-1002', '-1003', '-1004'])       # личка не попала
+        self.assertTrue(by['-1001']['admin'] and by['-1001']['call'] and by['-1001']['kind'] == 'group')
+        self.assertTrue(by['-1002']['admin'] and not by['-1002']['call'])
+        self.assertTrue(by['-1003']['admin'] and by['-1003']['call'] and by['-1003']['kind'] == 'channel')
+        self.assertFalse(by['-1004']['admin'] or by['-1004']['call'])
+        self.assertNotIn('\n', by['-1001']['title'])
+
 if __name__ == '__main__': unittest.main()
 
 
