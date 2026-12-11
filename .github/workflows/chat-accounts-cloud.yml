@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '*/20 * * * *'     # страховка: если цепочка прервалась, через ≤20 минут стартует новая
   workflow_dispatch:
+  push:                          # вышел новый код Chat Accounts — запуск с ним начинается сам, старый останавливается
+    branches: [main]
+    paths:
+      - 'Tools/ChatAccounts/**'
+      - '.github/workflows/chat-accounts-cloud.yml'
 
 permissions:
   actions: write
@@ -13,7 +18,9 @@ permissions:
 
 concurrency:
   group: chat-accounts-cloud
-  cancel-in-progress: false
+  # Ручной запуск, новый код и цепочка заменяют идущий запуск (иначе он сидел бы на старом коде до 5 ч 40 мин);
+  # проверка по расписанию идущий не трогает, а ждёт своей очереди.
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   run:
@@ -56,7 +63,7 @@ jobs:
           path: ${{ runner.temp }}/ca-data/state.json
           key: ca-state-${{ github.run_id }}
       - name: Start the next run
-        if: always() && steps.gate.outputs.go == '1'
+        if: always() && !cancelled() && steps.gate.outputs.go == '1'   # отменили (заменил новый запуск) — нового не плодим
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

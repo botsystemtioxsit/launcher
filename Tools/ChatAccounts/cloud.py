@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import os
+import signal
 import re
 import sys
 import time
@@ -92,18 +93,37 @@ def safe_line(line):
     return s[:200]
 
 
+async def _wait(e, seconds, stop):
+    """Ждём окончания времени, остановки движка или сигнала «заканчивай» (отмена запуска на GitHub)."""
+    end = time.time() + seconds
+    while time.time() < end and e.running and not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), 30)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def _main(bundle_text, seconds):
     from engine import Engine
     accounts, scripts = parse_bundle(bundle_text)
     install(accounts)
+    sha = (os.environ.get('GITHUB_SHA') or '')[:7]
     e = Engine(lambda t: print(time.strftime('%H:%M:%S'), safe_line(t), flush=True))
+    print('Chat Accounts в облаке: версия кода ' + (sha or 'локальная'), flush=True)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):          # GitHub при отмене запуска шлёт сигнал: успеваем выйти из видеочата
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass
     await asyncio.wrap_future(e.submit(e.start(scripts)))
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
         return 3
-    end = time.time() + seconds
-    while time.time() < end and e.running:
-        await asyncio.sleep(30)
+    await _wait(e, seconds, stop)
+    if stop.is_set():
+        print('получен сигнал остановки (новый запуск или отмена) — выхожу из видеочатов', flush=True)
     await asyncio.wrap_future(e.submit(e.stop()))
     return 0
 
