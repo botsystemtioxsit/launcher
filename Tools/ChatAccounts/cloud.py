@@ -159,6 +159,71 @@ def fetch_scripts(cloud_id, accounts, api=None):
     return out or None
 
 
+RUN_API = 'https://battle-role-gateway.tioxsit.workers.dev/ca-run'
+OIDC_AUDIENCE = 'ghost-shell-worker'
+
+
+def oidc_token():
+    """Токен GitHub, которым задача подтверждает себя Worker'у (никаких секретов). Вне GitHub его нет."""
+    url = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL')
+    tok = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+    if not url or not tok:
+        raise RuntimeError('нет токена GitHub')
+    r = urllib.request.Request(url + '&audience=' + OIDC_AUDIENCE, headers={'Authorization': 'Bearer ' + tok, 'User-Agent': 'chat-accounts-cloud'})
+    with urllib.request.urlopen(r, timeout=20) as f:
+        return json.loads(f.read().decode('utf-8'))['value']
+
+
+def worker_call(op, token_fn=None, opener=None):
+    body = json.dumps({'kind': 'cloud', 'op': op}).encode('utf-8')
+    r = urllib.request.Request(RUN_API, data=body, method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token_fn or oidc_token)(), 'User-Agent': 'chat-accounts-cloud'})
+    with (opener or urllib.request.urlopen)(r, timeout=20) as f:
+        return json.loads(f.read().decode('utf-8'))
+
+
+def fetch_worker(token_fn=None, opener=None):
+    """Облако → задача: входы аккаунтов и скрипты, которые человек подготовил в панели (Worker, токен GitHub).
+    Всё проходит ту же проверку, что и пакет. Бросает BundleError, если пока нечего запускать."""
+    a = worker_call('accounts', token_fn, opener)
+    accounts = {}
+    for it in a.get('accounts') or []:
+        n = str(it.get('name', ''))
+        if not store.ACC_RE.match(n):
+            continue
+        try:
+            acc = {'apiId': int(it['apiId']), 'phone': str(it.get('phone', ''))[:20], 'apiHash': str(it['apiHash']), 'session': str(it['session'])}
+        except (KeyError, ValueError, TypeError):
+            continue
+        if re.fullmatch(r'[0-9a-fA-F]{32}', acc['apiHash']) and len(acc['session']) >= 20:
+            accounts[n] = acc
+    if not accounts:
+        raise BundleError('в панели нет подключённых аккаунтов')
+    sc = worker_call('scripts', token_fn, opener)
+    scripts = []
+    try:
+        data = json.loads(sc['data']) if isinstance(sc.get('data'), str) else None
+    except Exception:
+        data = None
+    if isinstance(data, dict) and data.get('v') == 1 and isinstance(data.get('scripts'), list):
+        for s in data['scripts']:
+            try:
+                v = rules.validate(s)
+            except Exception:
+                continue
+            if v['account'] in accounts:
+                scripts.append(v)
+    if not scripts:
+        raise BundleError('в панели нет скриптов для подключённых аккаунтов')
+    return accounts, scripts
+
+
+def state_key(accounts, scripts):
+    """Что должно заставить облако перезапуститься: скрипты или входы аккаунтов изменились."""
+    h = {n: a['session'][-16:] + str(a['apiId']) for n, a in accounts.items()}
+    return scripts_key(scripts) + json.dumps(h, sort_keys=True)
+
+
 def scripts_key(scripts):
     return json.dumps(scripts, sort_keys=True, ensure_ascii=False)
 
@@ -191,7 +256,22 @@ async def _wait(e, seconds, stop):
 
 async def _main(bundle_text, seconds):
     from engine import Engine
-    accounts, scripts = parse_bundle(bundle_text)
+    loop0 = asyncio.get_running_loop()
+    mode = 'bundle'
+    accounts = scripts = None
+    try:                                              # сначала — то, что человек подготовил в панели (без секретов)
+        accounts, scripts = await loop0.run_in_executor(None, fetch_worker)
+        mode = 'worker'
+        print('входы и скрипты взяты из панели (секрет GitHub не нужен)', flush=True)
+    except BundleError as ex:
+        print('панель: ' + str(ex), flush=True)
+    except Exception as ex:
+        print('панель недоступна (' + type(ex).__name__ + ')', flush=True)
+    if mode == 'bundle':
+        if not str(bundle_text or '').strip():
+            print('Нет ни подключённых в панели аккаунтов, ни секрета CA_BUNDLE — нечего запускать.', flush=True)
+            return 0
+        accounts, scripts = parse_bundle(bundle_text)
     install(accounts)
     sha = (os.environ.get('GITHUB_SHA') or '')[:7]
     e = Engine(lambda t: print(time.strftime('%H:%M:%S'), safe_line(t), flush=True))
@@ -207,24 +287,42 @@ async def _main(bundle_text, seconds):
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
         return 3
-    cid = parse_cloud_id(bundle_text)
-    cur = scripts_key(scripts)
+    cid = parse_cloud_id(bundle_text) if mode == 'bundle' else None
+    cur = state_key(accounts, scripts) if mode == 'worker' else scripts_key(scripts)
     if cid:
         print('настройки скриптов берутся из облака (секрет менять при их правке не нужно)', flush=True)
     end = time.time() + seconds
     bad = 0
     while time.time() < end and e.running and not stop.is_set():
         await _wait(e, min(SYNC_EVERY_S, max(1, end - time.time())), stop)
-        if stop.is_set() or not e.running or not cid:
+        if stop.is_set() or not e.running or not (cid or mode == 'worker'):
             continue
-        new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
+        if mode == 'worker':
+            try:
+                accounts, new = await loop.run_in_executor(None, fetch_worker)
+                key = state_key(accounts, new)
+            except Exception:
+                new, key = None, None
+            if new is not None and key != cur:
+                print('настройки или входы изменились — перезапускаю', flush=True)
+                install(accounts)
+                await asyncio.wrap_future(e.submit(e.stop()))
+                await asyncio.wrap_future(e.submit(e.start(new)))
+                cur = key
+                if not e.running or not e.clients:
+                    print('после обновления ничего не запустилось — проверьте скрипты и входы', flush=True)
+                    return 3
+                bad = 0
+                continue
+        else:
+            new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
         if new is None:
             bad += 1
             if bad == 3:
                 print('облако настроек не отвечает — работаю по последним', flush=True)
             continue
         bad = 0
-        if scripts_key(new) != cur:
+        if mode == 'bundle' and scripts_key(new) != cur:
             print('настройки скриптов изменились — перезапускаю', flush=True)
             await asyncio.wrap_future(e.submit(e.stop()))
             await asyncio.wrap_future(e.submit(e.start(new)))

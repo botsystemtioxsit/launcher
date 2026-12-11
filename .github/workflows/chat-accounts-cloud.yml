@@ -1,7 +1,8 @@
 name: Chat Accounts в облаке
 
 # Те же скрипты Chat Accounts, но на сервере GitHub — компьютер можно выключить.
-# Нужен секрет CA_BUNDLE (его копирует кнопка «Работать без компьютера» в программе). Без секрета задача ничего не делает.
+# Входы аккаунтов и скрипты берутся из админ-панели («Чаты → Видеочат Telegram → Облако»): задача подтверждает себя Worker'у
+# токеном GitHub (id-token), секреты не нужны. Старый секрет CA_BUNDLE остаётся запасным путём, если в панели ничего нет.
 on:
   schedule:
     - cron: '*/20 * * * *'     # страховка: если цепочка прервалась, через ≤20 минут стартует новая
@@ -20,6 +21,7 @@ on:
 permissions:
   actions: write
   contents: read
+  id-token: write            # токен GitHub для Worker'а (вместо секрета)
 
 concurrency:
   group: chat-accounts-cloud
@@ -38,10 +40,7 @@ jobs:
           python-version: '3.12'
       - name: Check secret
         id: gate
-        env:
-          B: ${{ secrets.CA_BUNDLE }}
-        run: |
-          if [ -z "$B" ]; then echo "CA_BUNDLE не задан — пропускаю (кнопка «Работать без компьютера» в Chat Accounts)"; echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+        run: echo "go=1" >> "$GITHUB_OUTPUT"   # что запускать, решает cloud.py: сначала панель, потом секрет CA_BUNDLE (если задан)
       - name: Remember start
         run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - name: Install
