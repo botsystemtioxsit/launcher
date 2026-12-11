@@ -20,6 +20,12 @@ import urllib.request
 import rules
 import store
 
+for _st in (sys.stdout, sys.stderr):                  # журнал по-русски и на консолях с узкой кодировкой (Windows)
+    try:
+        _st.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 MAX_BUNDLE = 600_000
 VERSION = 1
 # Настройки скриптов облако берёт не из секрета, а отсюда (Worker role-gateway, закрытый узел): по длинному случайному
