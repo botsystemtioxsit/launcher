@@ -99,4 +99,27 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError): store.load_secret('../x')
         store.forget_account('main'); self.assertNotIn('main', store.list_accounts())
 
+class Rec(unittest.TestCase):
+    def rec(self, **kw):
+        return base(post={'enabled': False}, record={'enabled': True, 'target': '-1009999999', **kw})
+    def test_record_only_script_ok(self):
+        s = rules.validate(self.rec(video=True, title='Эфир\nтест'))
+        self.assertTrue(s['record']['enabled']); self.assertTrue(s['record']['video']); self.assertNotIn('\n', s['record']['title'])
+        self.assertEqual(s['record']['waitMin'], 30)
+    def test_record_needs_target(self):
+        for bad in ('', '@user', 'abc', '12'):
+            with self.assertRaises(rules.ScriptError): rules.validate(self.rec(target=bad))
+    def test_record_wait_limits(self):
+        for bad in (1, 500, 'x'):
+            with self.assertRaises(rules.ScriptError): rules.validate(self.rec(waitMin=bad))
+    def test_record_off_is_not_an_action(self):
+        with self.assertRaises(rules.ScriptError): rules.validate(base(post={'enabled': False}, record={'enabled': False}))
+    def test_steps(self):
+        a, st = rules.rec_step({}, 7, 100, 30); self.assertEqual(a, 'start'); self.assertEqual(st, {'call': 7, 'started': 100})
+        a, st2 = rules.rec_step(st, 7, 160, 30); self.assertEqual(a, 'idle')          # тот же видеочат — второй раз не включаем
+        a, st3 = rules.rec_step(st2, None, 400, 30); self.assertEqual(a, 'wait'); self.assertEqual(st3['ended'], 400)
+        a, st4 = rules.rec_step(st3, None, 400 + 31 * 60, 30); self.assertEqual(a, 'give_up'); self.assertEqual(st4, {})
+        a, st5 = rules.rec_step(st2, 8, 500, 30); self.assertEqual(a, 'start')         # новый видеочат — новая запись
+        a, _ = rules.rec_step({}, None, 10, 30); self.assertEqual(a, 'idle')
+
 if __name__ == '__main__': unittest.main()

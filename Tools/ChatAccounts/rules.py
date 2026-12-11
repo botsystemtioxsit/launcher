@@ -55,7 +55,8 @@ def default_script():
     return {'name': '', 'account': '', 'chats': [], 'enabled': True,
             'post': {'enabled': False, 'variants': [], 'order': 'random', 'everyMin': 60, 'perDay': 12,
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
-            'replies': []}
+            'replies': [],
+            'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30}}
 
 
 def validate(raw):
@@ -115,8 +116,16 @@ def validate(raw):
         if not kws or not txt:
             raise ScriptError('в правиле ответа нужны ключевые слова (от 2 знаков) и текст')
         s['replies'].append({'keywords': kws[:10], 'text': txt})
-    if not (s['post']['enabled'] or s['replies']):
-        raise ScriptError('включите хотя бы одно действие: сообщения по расписанию или ответы по словам')
+    rec = raw.get('record') if isinstance(raw.get('record'), dict) else {}
+    if rec.get('enabled'):
+        target = str(rec.get('target') or '').strip()
+        if not CHAT_ID_RE.match(target):
+            raise ScriptError('«Запись видеочата»: выберите чат, куда выкладывать запись')
+        s['record'] = {'enabled': True, 'target': target, 'video': bool(rec.get('video')),
+                       'title': clean_text(rec.get('title'), 64).replace('\n', ' '),
+                       'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут')}
+    if not (s['post']['enabled'] or s['replies'] or s['record']['enabled']):
+        raise ScriptError('включите хотя бы одно действие: сообщения по расписанию, ответы по словам или запись видеочата')
     return s
 
 
@@ -184,6 +193,28 @@ def gate(state, now, gap_s, max_day, tz=0):
     if n >= max_day or now.timestamp() - float(state.get('at', 0)) < gap_s:
         return False, state
     return True, {**state, 'at': now.timestamp(), 'day': day, 'n': n + 1}
+
+
+# ---------- запись видеочата ----------
+REC_POLL_S = 60            # как часто смотрим, идёт ли в чате видеочат
+
+
+def rec_step(state, call_id, now_ts, wait_min):
+    """Один шаг записи для одного чата. call_id — номер идущего видеочата или None.
+    state: {'call': id, 'started': ts, 'ended': ts}. Возвращает (действие, новое_state):
+    'start' — включить запись; 'wait' — ждать запись в «Избранном»; 'give_up' — не дождались; 'idle' — ничего."""
+    st = dict(state or {})
+    if call_id is not None:
+        if st.get('call') == call_id and st.get('started'):
+            return 'idle', st                       # запись уже включали в этом видеочате
+        return 'start', {'call': call_id, 'started': now_ts}
+    if st.get('started') and not st.get('ended'):
+        st['ended'] = now_ts
+    if st.get('ended'):
+        if now_ts - st['ended'] > wait_min * 60:
+            return 'give_up', {}
+        return 'wait', st
+    return 'idle', st
 
 
 def jitter(seconds):

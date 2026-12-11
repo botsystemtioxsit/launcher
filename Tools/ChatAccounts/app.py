@@ -9,7 +9,10 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
+REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
+            '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
+            'В видеочат программа не заходит и звук не передаёт. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -298,6 +301,16 @@ class App(tk.Tk):
         ttk.Button(right, text='Выбрать…', command=lambda: self.s_image.set(filedialog.askopenfilename(filetypes=[('Картинки и видео', '*.jpg *.jpeg *.png *.gif *.webp *.mp4')]) or self.s_image.get())).grid(row=r, column=2, padx=4); r += 1
         ttk.Label(right, text='Ответы по словам\n(слово1, слово2 => ответ)').grid(row=r, column=0, sticky='nw', padx=6, pady=(8, 0))
         self.s_replies = self._text(right, 4); self.s_replies.grid(row=r, column=1, padx=6, pady=(8, 0)); r += 1
+        self.v_rec = tk.BooleanVar()
+        ttk.Checkbutton(right, text='Запись видеочата Telegram', variable=self.v_rec).grid(row=r, column=0, columnspan=2, sticky='w', padx=6, pady=(10, 0)); r += 1
+        ttk.Label(right, text='Выкладывать запись в чат').grid(row=r, column=0, sticky='w', padx=6)
+        self.s_rec_target = ttk.Combobox(right, width=58); self.s_rec_target.grid(row=r, column=1, sticky='w', padx=6); r += 1
+        row2 = ttk.Frame(right); row2.grid(row=r, column=1, sticky='w', padx=6, pady=3)
+        self.v_rec_video = tk.BooleanVar(); self.s_rec_title = tk.StringVar(); self.s_rec_wait = tk.StringVar(value='30')
+        ttk.Checkbutton(row2, text='с видео', variable=self.v_rec_video).pack(side='left', padx=(0, 8))
+        ttk.Label(row2, text='название записи').pack(side='left'); ttk.Entry(row2, textvariable=self.s_rec_title, width=18).pack(side='left', padx=(2, 8))
+        ttk.Label(row2, text='ждать запись, мин').pack(side='left'); ttk.Entry(row2, textvariable=self.s_rec_wait, width=4).pack(side='left', padx=2); r += 1
+        ttk.Label(right, text=REC_NOTE, style='Dim.TLabel', wraplength=520, justify='left').grid(row=r, column=0, columnspan=2, sticky='w', padx=6); r += 1
         ttk.Button(right, text='Сохранить скрипт', command=self._scr_save).grid(row=r, column=1, sticky='w', padx=6, pady=8)
         ttk.Label(right, text=f'Лимиты: сообщения не чаще раза в {rules.MIN_EVERY_MIN} мин. и не больше {rules.MAX_PER_DAY} в сутки на чат; ответы — раз в минуту; всё с задержками.',
                   style='Dim.TLabel', wraplength=520, justify='left').grid(row=r + 1, column=0, columnspan=2, sticky='w', padx=6)
@@ -326,6 +339,9 @@ class App(tk.Tk):
         self.s_image.set(p.get('image', ''))
         self.s_replies.delete('1.0', 'end')
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
+        rc = s.get('record') or rules.default_script()['record']
+        self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
+        self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
 
     def _scr_pick(self):
         s = self.scr_list.curselection()
@@ -339,6 +355,7 @@ class App(tk.Tk):
         def ok(lst):
             keep = {self._chat_id(self.s_chats.get(i)) for i in self.s_chats.curselection()}
             self.chat_map = dict(lst)
+            self.s_rec_target['values'] = [f'{t}  [{c}]' for c, t in lst]
             self.s_chats.delete(0, 'end')
             for cid, title in lst:
                 self.s_chats.insert('end', f'{title}  [{cid}]')
@@ -360,7 +377,9 @@ class App(tk.Tk):
                 'chats': [self._chat_id(self.s_chats.get(i)) for i in self.s_chats.curselection()],
                 'post': {'enabled': self.v_post.get(), 'variants': self.s_variants.get('1.0', 'end').splitlines(), 'order': self.s_order.get(),
                          'everyMin': self.s_every.get(), 'perDay': self.s_perday.get(), 'from': self.s_from.get(), 'to': self.s_to.get(), 'tz': self.s_tz.get(), 'image': self.s_image.get().strip()},
-                'replies': replies}
+                'replies': replies,
+                'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
+                           'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get()}}
 
     def _scr_save(self):
         try:
