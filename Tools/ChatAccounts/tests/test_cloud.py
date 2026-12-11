@@ -73,9 +73,9 @@ class WorkerMode(unittest.TestCase):
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
         with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([], None))                    # нет аккаунтов
-        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], None))                 # нет скриптов
-        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], 'мусор'))              # не JSON
-        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], json.dumps({'v': 1, 'scripts': [{'name': 'x'}]})))
+        for data in (None, 'мусор', json.dumps({'v': 1, 'scripts': [{'name': 'x'}]})):                                      # скриптов нет — не ошибка
+            a, sc = cloud.fetch_worker(lambda: 't', self.opener([acc], data))
+            self.assertEqual((list(a), sc), (['main'], []))
     def test_bad_accounts_skipped(self):
         good = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
         bad = [{'name': '../x', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}, {'name': 'a', 'apiId': 'x', 'apiHash': HASH, 'session': SESSION},
@@ -141,3 +141,78 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(cloud.push_scripts('bad', [script()], api)[0])
         finally:
             srv.shutdown()
+
+import asyncio, threading
+
+
+class FakeEngine:
+    """Подставной движок со своим потоком событий — как настоящий Engine.submit."""
+    def __init__(self, chats=None, fail=None):
+        self.loop = asyncio.new_event_loop(); threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.running = False; self.clients = {}; self.calls = []; self.chats = chats or []; self.fail = fail
+    def submit(self, coro): return asyncio.run_coroutine_threadsafe(coro, self.loop)
+    async def start(self, scripts):
+        self.calls.append(('start', len(scripts))); self.running = bool(scripts); self.clients = {'main': 1} if scripts else {}
+    async def stop(self):
+        self.calls.append(('stop',)); self.running = False; self.clients = {}
+    async def list_chats_info(self, name):
+        self.calls.append(('list', name))
+        if self.fail: raise self.fail
+        return self.chats
+
+
+class WorkerLoop(unittest.TestCase):
+    def setUp(self):
+        self.saved = {k: getattr(cloud, k) for k in ('chat_requests', 'post_chats', 'fetch_worker', 'install', 'POLL_S')}
+        cloud.POLL_S = 0.05; cloud.install = lambda a: None
+        self.posts = []
+        cloud.post_chats = lambda name, chats, err='', **kw: self.posts.append((name, chats, err))
+    def tearDown(self):
+        for k, v in self.saved.items(): setattr(cloud, k, v)
+    def run_loop(self, e, accounts, scripts, seconds=0.6):
+        async def go():
+            stop = asyncio.Event()
+            return await cloud._worker_loop(e, accounts, scripts, __import__('time').time() + seconds, stop, asyncio.get_running_loop())
+        return asyncio.run(go())
+    def test_idle_without_scripts_answers_chat_requests(self):
+        e = FakeEngine(chats=[{'id': '-1001234567', 'title': 'Чат', 'kind': 'group', 'admin': True, 'call': True}])
+        reqs = [['main'], [], []]
+        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        cloud.fetch_worker = lambda **kw: (acc, [])
+        rc = self.run_loop(e, acc, [])
+        self.assertEqual(rc, 0)
+        self.assertNotIn(('start', 1), e.calls)                                  # скриптов нет — видеочаты не запускались
+        self.assertIn(('list', 'main'), e.calls)
+        self.assertEqual(self.posts[0][0], 'main'); self.assertEqual(self.posts[0][1][0]['title'], 'Чат')
+    def test_list_error_is_reported_plainly(self):
+        e = FakeEngine(fail=RuntimeError('аккаунт разлогинен'))
+        reqs = [['main']]
+        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        cloud.fetch_worker = lambda **kw: (acc, [])
+        self.run_loop(e, acc, [], 0.3)
+        self.assertTrue(self.posts and self.posts[0][2])                         # ошибка ушла в панель
+    def test_scripts_appear_later_start_engine(self):
+        e = FakeEngine()
+        cloud.chat_requests = lambda **kw: []
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        n = {'i': 0}
+        def fw(**kw):
+            n['i'] += 1
+            return (acc, [script()] if n['i'] > 2 else [])
+        cloud.fetch_worker = fw
+        self.run_loop(e, acc, [], 0.8)
+        self.assertIn(('start', 1), e.calls)
+    def test_request_for_unknown_account_ignored(self):
+        e = FakeEngine()
+        reqs = [['чужой']]
+        cloud.chat_requests = lambda **kw: reqs.pop(0) if reqs else []
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        cloud.fetch_worker = lambda **kw: (acc, [])
+        self.run_loop(e, acc, [], 0.3)
+        self.assertEqual(e.calls.count(('list', 'чужой')), 0); self.assertEqual(self.posts, [])
+
+
+if __name__ == '__main__':
+    unittest.main()
