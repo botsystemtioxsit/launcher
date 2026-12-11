@@ -10,13 +10,22 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
             '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
             'выкладывается отдельно. Чат можно добавить по ссылке (аккаунт должен уже в нём состоять — сама программа никуда не вступает). '
             '«Сидеть в видеочате молча» — аккаунт заходит в видеочат участником и ничего не говорит (звук не слушается и не записывается у вас), '
             'видеочат не пустует, запись идёт. Экран не показывается. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
+CLOUD_URL = 'https://github.com/botsystemtioxsit/launcher/settings/secrets/actions/new'
+CLOUD_NOTE = ('Облако: те же скрипты работают на сервере GitHub (проверка каждые 20 минут, одна работа держится ~5 ч 40 мин, потом сама продолжается), компьютер можно выключить. '
+              'Пакет содержит вход в аккаунт — это как пароль: кладётся только в секрет репозитория, никому не показывайте. '
+              'ВАЖНО: один и тот же вход нельзя держать на компьютере и в облаке одновременно — Telegram разорвёт его. '
+              'Добавьте аккаунт ещё раз под другим названием (например «моё-облако», вход по коду) и отправьте в облако именно его; '
+              'программу на компьютере тогда можно оставить с обычным входом. Telegram может счесть вход с сервера подозрительным и попросить подтвердить его.')
+CLOUD_STEPS = ('Пакет в буфере обмена. Дальше один раз:\n1) на открывшейся странице имя секрета — CA_BUNDLE;\n2) вставьте пакет (Ctrl+V) в поле Secret;\n'
+               '3) Add secret;\n4) Actions → «Chat Accounts в облаке» → Run workflow (дальше сама, каждые 20 минут проверяет, что работает).\n'
+               'Поменяли скрипты — скопируйте пакет заново и замените секрет.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -475,6 +484,7 @@ class App(tk.Tk):
         bar = ttk.Frame(f); bar.pack(fill='x', padx=8, pady=8)
         ttk.Button(bar, text='▶ Запустить', command=self._start).pack(side='left')
         ttk.Button(bar, text='■ Остановить', command=self._stop).pack(side='left', padx=8)
+        ttk.Button(bar, text='☁ Работать без компьютера…', command=self._cloud).pack(side='right')
         self.log = tk.Text(f, bg='#0b0716', fg=FG, relief='flat', state='disabled', wrap='word')
         self.log.pack(fill='both', expand=True, padx=8, pady=(0, 8))
         self.q.put('Готово. Добавьте аккаунт, создайте скрипт и нажмите «Запустить». Программа работает, пока открыта (окно можно свернуть).')
@@ -487,6 +497,33 @@ class App(tk.Tk):
             except rules.ScriptError as e:
                 self.q.put(f'Скрипт «{s.get("name", "?")}» пропущен: {e}')
         self._bg(self.engine.submit(self.engine.start(valid)), lambda _: None)
+
+    def _cloud(self):
+        accs = list(store.list_accounts())
+        if not accs or not self.scripts:
+            messagebox.showinfo('Без компьютера', 'Сначала добавьте аккаунт и создайте скрипт.'); return
+        win = tk.Toplevel(self); win.title('Работать без компьютера'); win.configure(bg='#0b0716'); win.grab_set()
+        ttk.Label(win, text=CLOUD_NOTE, style='Dim.TLabel', wraplength=520, justify='left').pack(padx=12, pady=10)
+        ttk.Label(win, text='Какие аккаунты отправить в облако (лучше отдельный вход, см. выше):').pack(anchor='w', padx=12)
+        lb = tk.Listbox(win, selectmode='multiple', height=min(6, len(accs)), bg='#1a1030', fg=FG, relief='flat', exportselection=False)
+        for n in accs:
+            lb.insert('end', n)
+        lb.pack(fill='x', padx=12, pady=6)
+        def go():
+            import webbrowser
+            import cloud
+            names = [accs[i] for i in lb.curselection()]
+            if not names:
+                messagebox.showinfo('Без компьютера', 'Отметьте хотя бы один аккаунт.', parent=win); return
+            try:
+                bundle = cloud.build_bundle(names, self.scripts)
+            except (cloud.BundleError, rules.ScriptError) as e:
+                messagebox.showerror('Без компьютера', str(e), parent=win); return
+            self.clipboard_clear(); self.clipboard_append(bundle); self.update()
+            if messagebox.askyesno('Скопировано', CLOUD_STEPS + '\n\nОткрыть страницу создания секрета сейчас?', parent=win):
+                webbrowser.open(CLOUD_URL)
+            win.destroy()
+        ttk.Button(win, text='Скопировать пакет для облака', command=go).pack(pady=(4, 12))
 
     def _stop(self):
         self._bg(self.engine.submit(self.engine.stop()), lambda _: None)
