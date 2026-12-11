@@ -34,7 +34,7 @@ jobs:
         run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - name: Install
         if: steps.gate.outputs.go == '1'
-        run: pip install telethon==1.45.0 py-tgcalls==3.0.1
+        run: pip install telethon==1.45.0 py-tgcalls==3.0.1 pillow==11.1.0
       - name: Restore state
         if: steps.gate.outputs.go == '1'
         uses: actions/cache/restore@v4

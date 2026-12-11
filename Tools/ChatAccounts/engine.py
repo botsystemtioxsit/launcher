@@ -65,6 +65,7 @@ class Engine:
         self.chat_titles = {}               # номер чата -> название (для подписи к записи)
         self.tgcs = {}                      # имя аккаунта -> PyTgCalls (заход в видеочат)
         self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате
+        self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
 
@@ -207,7 +208,7 @@ class Engine:
                 await c.disconnect()
             except Exception:
                 pass
-        self.tgcs.clear(); self.joined.clear(); self.join_fail.clear()
+        self.tgcs.clear(); self.joined.clear(); self.pics.clear(); self.join_fail.clear()
         self.clients.clear()
         self.locks.clear()
         self.log('Остановлено.')
@@ -293,7 +294,7 @@ class Engine:
     # пересылается в выбранный чат. Программа в видеочат не заходит, звук не слушает и не передаёт.
     # ---------- заход в видеочат (тишина) ----------
     # Аккаунт заходит в видеочат участником и «молчит», чтобы Telegram вёл запись и видеочат не пустовал.
-    # Звук не принимается и не передаётся; экран не показывается. Только чаты из скрипта.
+    # Звук не принимается и не передаётся; можно показывать неподвижную картинку (камера или экран). Только чаты из скрипта.
     SILENCE_RATE = 16000
     SILENCE_SECONDS = 600
 
@@ -309,10 +310,26 @@ class Engine:
                     f.write(chunk[:left]); left -= len(chunk)
         return path
 
-    def _silence_stream(self):
+    def _picture_path(self, b64):
+        import hashlib, picture
+        h = hashlib.sha256(b64.encode('ascii')).hexdigest()[:16]
+        path = os.path.join(store.DIR, f'picture-{h}.yuv')
+        need = picture.W * picture.H * 3 // 2 * picture.FRAMES
+        if not (os.path.isfile(path) and os.path.getsize(path) == need):
+            os.makedirs(store.DIR, exist_ok=True)
+            picture.write_video(b64, path)
+        return path
+
+    def _silence_stream(self, pic=None, mode='camera'):
+        """Поток для видеочата: тишина в микрофоне и, если задана картинка, неподвижное видео (камера или экран)."""
         from ntgcalls import MediaSource
-        from pytgcalls.types.raw import AudioParameters, AudioStream, Stream
-        return Stream(microphone=AudioStream(MediaSource.FILE, self._silence_path(), AudioParameters(self.SILENCE_RATE, 1)))
+        from pytgcalls.types.raw import AudioParameters, AudioStream, Stream, VideoParameters, VideoStream
+        mic = AudioStream(MediaSource.FILE, self._silence_path(), AudioParameters(self.SILENCE_RATE, 1))
+        if not pic:
+            return Stream(microphone=mic)
+        import picture
+        vid = VideoStream(MediaSource.FILE, self._picture_path(pic), VideoParameters(picture.W, picture.H, picture.FPS))
+        return Stream(microphone=mic, screen=vid) if mode == 'screen' else Stream(microphone=mic, camera=vid)
 
     async def _tgc(self, name):
         t = self.tgcs.get(name)
@@ -325,7 +342,8 @@ class Engine:
             async def _again(_c, update):            # тишина закончилась (10 минут) — запускаем снова
                 try:
                     if (name, str(update.chat_id)) in self.joined and self.running:
-                        await t.play(update.chat_id, self._silence_stream())
+                        pic, mode = self.pics.get((name, str(update.chat_id)), ('', 'camera'))
+                        await t.play(update.chat_id, self._silence_stream(pic, mode))
                 except Exception as ex:
                     self.log(f'тишина в видеочате не продолжилась — {type(ex).__name__}: {ex}')
             await t.start()
@@ -338,10 +356,13 @@ class Engine:
         try:
             from pytgcalls.types import GroupCallConfig
             t = await self._tgc(name)
-            await t.play(int(chat), self._silence_stream(), GroupCallConfig(auto_start=False))
+            cfg = s.get('record') or {}
+            pic, mode = cfg.get('picture') or '', cfg.get('picMode') or 'camera'
+            await t.play(int(chat), self._silence_stream(pic, mode), GroupCallConfig(auto_start=False))
+            self.pics[key] = (pic, mode)
             self.joined.add(key)
             self.join_fail.pop((s['name'], chat), None)
-            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча).')
+            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с картинкой' if pic else '') + ').')
         except Exception as ex:
             n = self.join_fail.get((s['name'], chat), 0) + 1
             self.join_fail[(s['name'], chat)] = n
@@ -352,7 +373,7 @@ class Engine:
     async def _leave_call(self, name, chat):
         if (name, chat) not in self.joined:
             return
-        self.joined.discard((name, chat))
+        self.joined.discard((name, chat)); self.pics.pop((name, chat), None)
         try:
             await self.tgcs[name].leave_call(int(chat))
         except Exception:

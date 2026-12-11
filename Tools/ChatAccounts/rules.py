@@ -51,13 +51,28 @@ def _image(v):
     return v
 
 
+def _picture(v):
+    """Картинка для видеочата: пусто или base64 с JPEG до 200 КБ (другого не принимаем)."""
+    v = str(v or '').strip()
+    if not v:
+        return ''
+    import base64, binascii
+    try:
+        raw = base64.b64decode(v, validate=True)
+    except (binascii.Error, ValueError):
+        raise ScriptError('«Картинка для видеочата»: повреждена, выберите её заново')
+    if len(raw) > 200000 or not raw.startswith(b'\xff\xd8\xff'):
+        raise ScriptError('«Картинка для видеочата»: нужна картинка JPEG до 200 КБ — выберите её заново')
+    return v
+
+
 def default_script():
     return {'name': '', 'account': '', 'chats': [], 'enabled': True,
             'post': {'enabled': False, 'variants': [], 'order': 'random', 'everyMin': 60, 'perDay': 12,
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 60, 'join': True}}
+                       'manage': False, 'restartMin': 60, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -127,6 +142,8 @@ def validate(raw):
                        'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут'),
                        'manage': bool(rec.get('manage')),
                        'join': bool(rec.get('join', False)),
+                       'picture': _picture(rec.get('picture')),
+                       'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 60), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:

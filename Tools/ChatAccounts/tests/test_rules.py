@@ -117,6 +117,15 @@ class Rec(unittest.TestCase):
     def test_join_flag(self):
         self.assertTrue(rules.validate(self.rec(join=True))['record']['join'])
         self.assertFalse(rules.validate(self.rec())['record']['join'])
+    def test_picture_field(self):
+        import base64
+        jpg = base64.b64encode(b'\xff\xd8\xff\xe0' + b'x' * 100).decode()
+        r = rules.validate(self.rec(picture=jpg, picMode='screen'))['record']
+        self.assertEqual(r['picture'], jpg); self.assertEqual(r['picMode'], 'screen')
+        self.assertEqual(rules.validate(self.rec(picture=jpg, picMode='что-то'))['record']['picMode'], 'camera')
+        self.assertEqual(rules.validate(self.rec())['record']['picture'], '')
+        for bad in ('!!!', base64.b64encode(b'not a jpeg').decode(), base64.b64encode(b'\xff\xd8\xff' + b'x' * 250000).decode()):
+            with self.assertRaises(rules.ScriptError): rules.validate(self.rec(picture=bad))
     def test_manage_fields(self):
         s = rules.validate(self.rec(manage=True, restartMin=60)); self.assertTrue(s['record']['manage']); self.assertEqual(s['record']['restartMin'], 60)
         self.assertEqual(rules.validate(self.rec(restartMin=60))['record']['restartMin'], 0)     # без управления перезапуска нет
