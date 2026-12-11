@@ -70,14 +70,22 @@ class RecClient:
             return types.SimpleNamespace(full_chat=types.SimpleNamespace(call=self.call))
         if n == 'GetGroupCallRequest':
             return types.SimpleNamespace(call=types.SimpleNamespace(record_start_date=1 if self.recording else None))
+        if n == 'CreateGroupCallRequest':
+            self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
+        if n == 'DiscardGroupCallRequest':
+            self.discarded = getattr(self, 'discarded', 0) + 1; self.call = None; self.recording = False; return None
+        if n == 'CheckChatInviteRequest':
+            return self.invite
         if n == 'ToggleGroupCallRecordRequest':
             if self.toggle_err: raise self.toggle_err
             self.toggled.append((req.start, req.video, req.title)); self.recording = True; return None
         raise AssertionError(n)
+    invite = None
+    def is_connected(self): return True
     def iter_messages(self, who, limit=15):
         assert who == 'me'
         async def g():
-            for m in self.saved: yield m
+            for m in sorted(self.saved, key=lambda m: -m.date.timestamp()): yield m
         return g()
     async def send_file(self, ent, file, caption=None, reply_to=None):
         self.sent.append((ent.id, file, caption))
@@ -136,6 +144,38 @@ class Rec(T):
         fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
         fc.call = None; self.tick(e, s, t0 + 100); self.tick(e, s, t0 + 100 + 6 * 60)
         self.assertTrue(any('не появилась' in l for l in logs)); self.assertEqual(fc.sent, [])
+    def test_manage_creates_and_restarts(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); t0 = 1_800_000_000
+        self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
+        self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
+        self.tick(e, s, t0 + 1800); self.assertEqual(getattr(fc, 'discarded', 0), 0)   # ещё рано
+        self.tick(e, s, t0 + 3600)                                # час прошёл — перезапуск
+        self.assertEqual(fc.discarded, 1)
+        fc.saved = [msg(21, t0 + 3650)]
+        self.tick(e, s, t0 + 3700)                                # создан новый, запись №1 выложена, запись №2 включена
+        self.assertEqual(fc.created, 2); self.assertEqual(len(fc.toggled), 2)
+        self.assertEqual([x[1] for x in fc.sent], ['REC'])
+        self.tick(e, s, t0 + 7300)                                # ещё час: опять перезапуск, запись №2 ждёт
+        fc.saved = [msg(21, t0 + 3650), msg(22, t0 + 7350)]
+        self.tick(e, s, t0 + 7400)
+        self.assertEqual(len(fc.sent), 2); self.assertEqual(fc.created, 3)
+    def test_no_manage_does_not_create(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); self.tick(e, s, 1_800_000_000)
+        self.assertEqual(getattr(fc, 'created', 0), 0)
+    def test_resolve_link(self):
+        e, logs = mk(); fc = RecClient(); e.clients['a'] = fc; e.locks['a'] = [asyncio.Lock(), 0.0]
+        fc.ents['name_chat'] = fc.ents[-100777]
+        r = self.run_(e, e.resolve_link('a', 'https://t.me/name_chat'))
+        self.assertEqual(r[1], 'Наш чат')
+        for bad in ('https://example.com/x', 'привет', ''):
+            with self.assertRaises(RuntimeError): self.run_(e, e.resolve_link('a', bad))
+        fc.invite = types.SimpleNamespace()                       # аккаунт не состоит в чате по приглашению
+        with self.assertRaises(RuntimeError) as cm: self.run_(e, e.resolve_link('a', 'https://t.me/+AbCdEfGhIjKl'))
+        self.assertIn('никуда не вступает', str(cm.exception))
+        fc.ents['name_user'] = User(id=777777, is_self=False)
+        with self.assertRaises(RuntimeError): self.run_(e, e.resolve_link('a', '@name_user'))
     def test_private_target_refused(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); fc.ents[-100888] = User(id=5555555, is_self=False); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000

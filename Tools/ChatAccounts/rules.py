@@ -56,7 +56,8 @@ def default_script():
             'post': {'enabled': False, 'variants': [], 'order': 'random', 'everyMin': 60, 'perDay': 12,
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
-            'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30}}
+            'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
+                       'manage': False, 'restartMin': 60}}
 
 
 def validate(raw):
@@ -123,7 +124,14 @@ def validate(raw):
             raise ScriptError('«Запись видеочата»: выберите чат, куда выкладывать запись')
         s['record'] = {'enabled': True, 'target': target, 'video': bool(rec.get('video')),
                        'title': clean_text(rec.get('title'), 64).replace('\n', ' '),
-                       'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут')}
+                       'waitMin': _int(rec.get('waitMin', 30), 5, 180, 'ждать запись, минут'),
+                       'manage': bool(rec.get('manage')),
+                       'restartMin': 0}
+        rm = _int(rec.get('restartMin', 60), 0, 720, 'перезапуск видеочата, минут')
+        if rm and rm < RESTART_MIN:
+            raise ScriptError(f'«перезапуск видеочата»: 0 (выключен) или от {RESTART_MIN} до 720 минут')
+        if s['record']['manage']:
+            s['record']['restartMin'] = rm
     if not (s['post']['enabled'] or s['replies'] or s['record']['enabled']):
         raise ScriptError('включите хотя бы одно действие: сообщения по расписанию, ответы по словам или запись видеочата')
     return s
@@ -196,7 +204,33 @@ def gate(state, now, gap_s, max_day, tz=0):
 
 
 # ---------- запись видеочата ----------
+RESTART_MIN = 15           # не перезапускать видеочат чаще, чем раз в 15 минут
 REC_POLL_S = 60            # как часто смотрим, идёт ли в чате видеочат
+
+
+_LINK = re.compile(r'^(?:https?://)?(?:www\.)?(?:t|telegram)\.me/(.+?)/?(?:[?#].*)?$', re.I)
+_USER = re.compile(r'^[A-Za-z][A-Za-z0-9_]{3,31}$')
+
+
+def parse_chat_link(text):
+    """Ссылка на чат/канал → ('user', 'имя') | ('c', '-100…') | ('invite', 'хеш') | None. Сеть не трогает."""
+    t = clean_text(text, 300)
+    if t.startswith('@') and _USER.match(t[1:]):
+        return 'user', t[1:]
+    m = _LINK.match(t)
+    if not m:
+        return None
+    path = m.group(1)
+    mm = re.match(r'^c/(\d{5,15})(?:/.*)?$', path)
+    if mm:
+        return 'c', '-100' + mm.group(1)
+    mm = re.match(r'^(?:\+|joinchat/)([A-Za-z0-9_\-]{10,40})$', path)
+    if mm:
+        return 'invite', mm.group(1)
+    first = path.split('/')[0]
+    if _USER.match(first) and first.lower() not in ('joinchat', 'addstickers', 'share', 'login', 'proxy', 'socks'):
+        return 'user', first
+    return None
 
 
 def rec_step(state, call_id, now_ts, wait_min):
