@@ -45,7 +45,8 @@ def explain(exc):
     return table.get(n) or (f'{n}: {exc}' if str(exc) else n)
 
 
-RECORD_CHAT_GAP = (1.0, 3.0)   # пауза между проверками разных чатов
+RECORD_CHAT_GAP = (1.0, 3.0)        # пауза между проверками разных чатов
+RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
 
 
@@ -428,6 +429,21 @@ class Engine:
             st['cur'] = {'call': call.id, 'started': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
 
+    async def _create_call(self, c, s, chat, st):
+        """Создаёт видеочат и возвращает его (после завершения старого Telegram ещё пару секунд показывает прежний — ждём новый)."""
+        cfg = s['record']
+        ent = await c.get_entity(int(chat))
+        await c(functions.phone.CreateGroupCallRequest(peer=ent, random_id=random.randint(1, 2 ** 31 - 1), title=cfg['title'] or None))
+        call = None
+        for _ in range(4):
+            call = await self._chat_call(c, chat)
+            if call is not None and not (st.get('dead') and call.id == st['dead']):
+                st.pop('dead', None)
+                return call
+            call = None
+            await asyncio.sleep(RESTART_PAUSE_S)
+        return call
+
     async def _record_tick(self, name, s, now_ts):
         c = self.clients[name]
         cfg = s['record']
@@ -441,12 +457,15 @@ class Engine:
             st.setdefault('cur', {}); st.setdefault('pend', []); st.setdefault('sent', [])
             try:
                 call = await self._chat_call(c, chat)
+                # Только что завершённый нами видеочат Telegram ещё какое-то время показывает как идущий — это не новый
+                if call is not None and st.get('dead') and call.id == st['dead']:
+                    call = None
+                elif call is not None:
+                    st.pop('dead', None)
                 # 1) видеочата нет — создаём, если разрешено
                 if call is None and cfg.get('manage'):
-                    ent = await c.get_entity(int(chat))
-                    await c(functions.phone.CreateGroupCallRequest(peer=ent, random_id=random.randint(1, 2 ** 31 - 1), title=cfg['title'] or None))
-                    self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — создан.')
-                    call = await self._chat_call(c, chat)
+                    call = await self._create_call(c, s, chat, st)
+                    self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — ' + ('создан.' if call else 'запрос на создание отправлен, жду.'))
                 # 1б) заходим в видеочат (молча), если включено
                 if call is not None and cfg.get('join'):
                     await self._join_call(name, s, chat)
@@ -473,8 +492,19 @@ class Engine:
                         and now_ts - st['cur']['started'] >= rs * 60):
                     await self._leave_call(name, chat)
                     await c(functions.phone.DiscardGroupCallRequest(call))
-                    self.log(f'«{s["name"]}»: видеочат в {chat} перезапущен (прошло {rs} мин.), запись будет выложена.')
+                    self.log(f'«{s["name"]}»: видеочат в {chat} завершён (прошло {rs} мин.), запись будет выложена. Запускаю новый.')
                     st['pend'].append({'started': st['cur']['started'], 'ended': now_ts}); st['cur'] = {}
+                    st['dead'] = call.id
+                    self.join_fail.pop((s['name'], chat), None)
+                    self.state[k] = st; self._save_state()           # даже если дальше сбой — старый видеочат уже помечен завершённым
+                    # Новый видеочат сразу, не дожидаясь следующей проверки: создаём, заходим, включаем запись
+                    await asyncio.sleep(RESTART_PAUSE_S)
+                    call = await self._create_call(c, s, chat, st)
+                    if call is not None:
+                        self.log(f'«{s["name"]}»: новый видеочат в {chat} создан.')
+                        if cfg.get('join'):
+                            await self._join_call(name, s, chat)
+                        await self._start_recording(c, s, chat, call, now_ts, k, st)
                 # 4) выкладываем записи завершённых отрезков
                 keep = []
                 for seg in st['pend']:
