@@ -49,3 +49,18 @@ class T(unittest.TestCase):
         self.assertLessEqual(len(cloud.safe_line('x' * 1000)), 200)
 
 if __name__ == '__main__': unittest.main()
+
+
+class WaitTests(unittest.TestCase):
+    def test_wait_returns_on_stop_signal(self):
+        import asyncio, time, types
+        import cloud
+        async def go():
+            stop = asyncio.Event(); asyncio.get_running_loop().call_later(0.05, stop.set)
+            t = time.time(); await cloud._wait(types.SimpleNamespace(running=True), 600, stop)
+            return time.time() - t
+        self.assertLess(asyncio.run(go()), 5)
+    def test_wait_returns_when_engine_stops(self):
+        import asyncio, types
+        import cloud
+        asyncio.run(cloud._wait(types.SimpleNamespace(running=False), 600, asyncio.Event()))
