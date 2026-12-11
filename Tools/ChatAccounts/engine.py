@@ -56,6 +56,13 @@ RESTART_PAUSE_S = 3.0               # пауза между «завершили
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
 
 
+STEP_NAMES = {
+    'GetFullChannelRequest': 'узнать о видеочате', 'GetFullChatRequest': 'узнать о видеочате',
+    'CreateGroupCallRequest': 'создать видеочат', 'DiscardGroupCallRequest': 'завершить видеочат',
+    'ToggleGroupCallRecordRequest': 'включить запись', 'GetGroupCallRequest': 'прочитать видеочат',
+}
+
+
 class Engine:
     def __init__(self, log):
         self.log = log                      # log(текст) — вызывается из любого потока
@@ -417,6 +424,20 @@ class Engine:
         except Exception:
             pass
 
+    async def _my_rights(self, c, chat):
+        """Что на самом деле разрешено аккаунту в чате — для понятного сообщения об отказе."""
+        try:
+            p = await c.get_permissions(int(chat), 'me')
+        except Exception as e:
+            return f'узнать не удалось ({type(e).__name__})'
+        if getattr(p, 'is_creator', False):
+            return 'создатель чата'
+        if not getattr(p, 'is_admin', False):
+            return 'НЕ администратор (сделайте аккаунт администратором)'
+        if getattr(p, 'manage_call', False):
+            return 'администратор, право «Управление видеочатами» ЕСТЬ (значит, отказ из-за чата, а не прав: проверьте, что это тот аккаунт и тот чат)'
+        return 'администратор, но права «Управление видеочатами» НЕТ (включите «Управление трансляциями»)'
+
     async def _chat_call(self, c, chat_id):
         """Идущий в чате видеочат (InputGroupCall) или None."""
         ent = await c.get_entity(int(chat_id))
@@ -558,8 +579,11 @@ class Engine:
                 raise
             except (errors.ChatAdminRequiredError, errors.GroupcallForbiddenError, errors.ChannelPrivateError) as e:
                 self.rec_dead.add((s['name'], chat))
-                self.log(f'«{s["name"]}»: в чате {chat} управлять видеочатом нельзя ({type(e).__name__}) — нужны права '
-                         f'«Управление видеочатами» у аккаунта. Чат отключён до перезапуска.')
+                step = STEP_NAMES.get(type(getattr(e, 'request', None)).__name__, 'неизвестный шаг')
+                rights = await self._my_rights(c, chat)
+                self.log(f'«{s["name"]}»: в чате {chat} управлять видеочатом нельзя ({type(e).__name__}, отказ на шаге «{step}»). '
+                         f'Нужно право «Управление видеочатами» (в новом Telegram — «Управление трансляциями»). '
+                         f'Права аккаунта в этом чате: {rights}. Чат отключён до перезапуска.')
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)

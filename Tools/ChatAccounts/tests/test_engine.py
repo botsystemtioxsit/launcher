@@ -271,6 +271,32 @@ class ChatInfoTests(unittest.TestCase):
         self.assertFalse(by['-1004']['admin'] or by['-1004']['call'])
         self.assertNotIn('\n', by['-1001']['title'])
 
+
+class RightsTests(unittest.TestCase):
+    def _rights(self, perm, boom=False):
+        class P:
+            def __init__(self, **kw): self.__dict__.update(kw)
+        class C:
+            async def get_permissions(self, chat, who):
+                if boom: raise RuntimeError('нет связи')
+                return perm
+        e, _ = mk()
+        return asyncio.run(e._my_rights(C(), '-1001234567'))
+    def test_my_rights_texts(self):
+        class P:
+            def __init__(self, **kw): self.is_creator = False; self.is_admin = False; self.manage_call = False; self.__dict__.update(kw)
+        self.assertIn('создатель', self._rights(P(is_creator=True, is_admin=True)))
+        self.assertIn('НЕ администратор', self._rights(P()))
+        self.assertIn('НЕТ', self._rights(P(is_admin=True)))
+        self.assertIn('ЕСТЬ', self._rights(P(is_admin=True, manage_call=True)))
+        self.assertIn('узнать не удалось', self._rights(None, boom=True))
+    def test_denied_log_names_step_and_rights(self):
+        e, logs = mk()
+        class Req: pass
+        Req.__name__ = 'CreateGroupCallRequest'
+        err = errors.ChatAdminRequiredError(request=Req())
+        self.assertEqual(E.STEP_NAMES.get(type(err.request).__name__), 'создать видеочат')
+
 if __name__ == '__main__': unittest.main()
 
 
