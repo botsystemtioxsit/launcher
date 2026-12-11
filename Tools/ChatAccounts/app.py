@@ -9,10 +9,12 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
-            'В видеочат программа не заходит и звук не передаёт. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
+            '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
+            'выкладывается отдельно. Чат можно добавить по ссылке (аккаунт должен уже в нём состоять — сама программа никуда не вступает). '
+            'В видеочат участником программа не заходит и звук не передаёт. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -285,6 +287,10 @@ class App(tk.Tk):
         ttk.Label(right, text='Чаты (можно несколько)').grid(row=r, column=0, sticky='nw', padx=6)
         self.s_chats = tk.Listbox(right, height=5, selectmode='multiple', width=60, bg='#1a1030', fg=FG, relief='flat', exportselection=False)
         self.s_chats.grid(row=r, column=1, sticky='w', padx=6); r += 1
+        ttk.Label(right, text='Или вставьте ссылку на чат').grid(row=r, column=0, sticky='w', padx=6)
+        lk = ttk.Frame(right); lk.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        self.s_link = tk.StringVar(); ttk.Entry(lk, textvariable=self.s_link, width=44).pack(side='left')
+        ttk.Button(lk, text='Добавить в список', command=lambda: self._scr_add_link(self.s_link, 'chats')).pack(side='left', padx=4); r += 1
         self.v_enabled = tk.BooleanVar(value=True)
         ttk.Checkbutton(right, text='Скрипт включён', variable=self.v_enabled).grid(row=r, column=1, sticky='w', padx=6); r += 1
         self.v_post = tk.BooleanVar()
@@ -305,6 +311,14 @@ class App(tk.Tk):
         ttk.Checkbutton(right, text='Запись видеочата Telegram', variable=self.v_rec).grid(row=r, column=0, columnspan=2, sticky='w', padx=6, pady=(10, 0)); r += 1
         ttk.Label(right, text='Выкладывать запись в чат').grid(row=r, column=0, sticky='w', padx=6)
         self.s_rec_target = ttk.Combobox(right, width=58); self.s_rec_target.grid(row=r, column=1, sticky='w', padx=6); r += 1
+        ttk.Label(right, text='…или ссылка на чат / канал').grid(row=r, column=0, sticky='w', padx=6)
+        lk2 = ttk.Frame(right); lk2.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        self.s_link2 = tk.StringVar(); ttk.Entry(lk2, textvariable=self.s_link2, width=44).pack(side='left')
+        ttk.Button(lk2, text='Выбрать', command=lambda: self._scr_add_link(self.s_link2, 'target')).pack(side='left', padx=4); r += 1
+        self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
+        mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
+        ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
+        ttk.Label(mrow, text='перезапуск каждые, мин (0 — нет)').pack(side='left'); ttk.Entry(mrow, textvariable=self.s_rec_restart, width=5).pack(side='left', padx=2); r += 1
         row2 = ttk.Frame(right); row2.grid(row=r, column=1, sticky='w', padx=6, pady=3)
         self.v_rec_video = tk.BooleanVar(); self.s_rec_title = tk.StringVar(); self.s_rec_wait = tk.StringVar(value='30')
         ttk.Checkbutton(row2, text='с видео', variable=self.v_rec_video).pack(side='left', padx=(0, 8))
@@ -340,6 +354,7 @@ class App(tk.Tk):
         self.s_replies.delete('1.0', 'end')
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
+        self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
 
@@ -363,6 +378,24 @@ class App(tk.Tk):
                     self.s_chats.selection_set('end')
         self._bg(self.engine.submit(self.engine.list_chats(acc)), ok)
 
+    def _scr_add_link(self, var, where):
+        acc = self.s_acc.get()
+        if not acc:
+            messagebox.showinfo('Аккаунт', 'Сначала выберите аккаунт.'); return
+        text = var.get().strip()
+        def ok(res):
+            cid, title = res
+            self.chat_map[cid] = title
+            label = f'{title}  [{cid}]'
+            if where == 'chats':
+                if label not in self.s_chats.get(0, 'end'):
+                    self.s_chats.insert('end', label)
+                idx = list(self.s_chats.get(0, 'end')).index(label); self.s_chats.selection_set(idx)
+            else:
+                self.s_rec_target.set(label)
+            var.set('')
+        self._bg(self.engine.submit(self.engine.resolve_link(acc, text)), ok)
+
     @staticmethod
     def _chat_id(item):
         return item.rsplit('[', 1)[-1].rstrip(']')
@@ -379,7 +412,8 @@ class App(tk.Tk):
                          'everyMin': self.s_every.get(), 'perDay': self.s_perday.get(), 'from': self.s_from.get(), 'to': self.s_to.get(), 'tz': self.s_tz.get(), 'image': self.s_image.get().strip()},
                 'replies': replies,
                 'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
-                           'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get()}}
+                           'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
+                           'manage': self.v_rec_manage.get(), 'restartMin': self.s_rec_restart.get()}}
 
     def _scr_save(self):
         try:

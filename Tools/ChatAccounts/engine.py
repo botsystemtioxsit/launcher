@@ -125,6 +125,26 @@ class Engine:
                 res.append((str(d.id), (d.title or str(d.id))[:80]))
         return res
 
+    async def resolve_link(self, name, text):
+        """Ссылка на чат/канал → (номер, название). Только чаты, где аккаунт уже состоит: сама программа никуда не вступает."""
+        kind = rules.parse_chat_link(text)
+        if not kind:
+            raise RuntimeError('Не похоже на ссылку на чат. Пример: https://t.me/имя_чата или https://t.me/+AbCdEf…')
+        c = await self._client(name)
+        what, val = kind
+        if what == 'invite':
+            info = await c(functions.messages.CheckChatInviteRequest(val))
+            ent = getattr(info, 'chat', None)
+            if type(info).__name__ != 'ChatInviteAlready' or ent is None:
+                raise RuntimeError('Аккаунт не состоит в этом чате. Вступите в него сами в Telegram, потом вставьте ссылку ещё раз '
+                                   '(программа сама никуда не вступает).')
+        else:
+            ent = await c.get_entity(val if what == 'user' else int(val))
+        if isinstance(ent, User):
+            raise RuntimeError('Это человек, а не чат или канал.')
+        from telethon import utils
+        return str(utils.get_peer_id(ent)), rules.clean_text(getattr(ent, 'title', '') or '', 80) or 'чат'
+
     async def _client(self, name):
         c = self.clients.get(name)
         if c and c.is_connected():
@@ -277,26 +297,39 @@ class Engine:
             full = await c(functions.messages.GetFullChatRequest(ent.id))
         return getattr(full.full_chat, 'call', None)
 
-    async def _deliver_recording(self, name, s, chat, st):
-        """Ищет запись в «Избранном» и выкладывает в целевой чат. True — выложена."""
+    async def _deliver_recording(self, name, s, chat, seg, sent):
+        """Ищет запись этого отрезка в «Избранном» и выкладывает в целевой чат. True — выложена."""
         c = self.clients[name]
         cfg = s['record']
-        since = float(st.get('started', 0)) - 120
-        async for m in c.iter_messages('me', limit=15):
+        since = float(seg.get('started', 0)) - 120
+        found = []
+        async for m in c.iter_messages('me', limit=20):
             if m.date.timestamp() < since:
                 break
-            if not m.media or not (m.audio or m.video or m.voice or m.document):
-                continue
-            if m.id in (st.get('sent') or []):
-                continue
-            title = self.chat_titles.get(chat) or chat
-            cap = rules.clean_text(f'🎙 Запись видеочата — {title}', 200)
-            if await self._send(name, s, cfg['target'], cap, None, m.media):
-                st['sent'] = (st.get('sent') or [])[-9:] + [m.id]
-                self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
-                return True
+            if m.media and (m.audio or m.video or m.voice or m.document) and m.id not in sent:
+                found.append(m)
+        if not found:
             return False
+        m = found[-1]                                   # самая ранняя из подходящих
+        title = self.chat_titles.get(chat) or chat
+        cap = rules.clean_text(f'🎙 Запись видеочата — {title}', 200)
+        if await self._send(name, s, cfg['target'], cap, None, m.media):
+            sent.append(m.id)
+            self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
+            return True
         return False
+
+    async def _start_recording(self, c, s, chat, call, now_ts, k, st):
+        cfg = s['record']
+        info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+        if getattr(info.call, 'record_start_date', None):
+            self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
+            st['cur'] = {'call': call.id, 'started': now_ts, 'foreign': True}
+        else:
+            await c(functions.phone.ToggleGroupCallRecordRequest(
+                call, start=True, video=bool(cfg['video']) or None, title=cfg['title'] or None))
+            st['cur'] = {'call': call.id, 'started': now_ts}
+            self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
 
     async def _record_tick(self, name, s, now_ts):
         c = self.clients[name]
@@ -306,42 +339,56 @@ class Engine:
                 continue
             k = f'rec|{s["name"]}|{chat}'
             st = self.state.get(k, {})
+            if 'cur' not in st and 'pend' not in st:       # состояние старой версии (до 1.2.0)
+                st = {'cur': {x: st[x] for x in ('call', 'started', 'ended', 'foreign') if x in st}, 'pend': [], 'sent': st.get('sent', [])}
+            st.setdefault('cur', {}); st.setdefault('pend', []); st.setdefault('sent', [])
             try:
                 call = await self._chat_call(c, chat)
-                action, new = rules.rec_step(st, call.id if call else None, now_ts, cfg['waitMin'])
+                # 1) видеочата нет — создаём, если разрешено
+                if call is None and cfg.get('manage'):
+                    ent = await c.get_entity(int(chat))
+                    await c(functions.phone.CreateGroupCallRequest(peer=ent, random_id=random.randint(1, 2 ** 31 - 1), title=cfg['title'] or None))
+                    self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — создан.')
+                    call = await self._chat_call(c, chat)
+                # 2) шаг записи
+                action, cur = rules.rec_step(st['cur'], call.id if call else None, now_ts, cfg['waitMin'])
                 if action == 'start':
-                    if st.get('ended'):                         # прошлая запись ещё не выложена — пробуем в последний раз
-                        await self._deliver_recording(name, s, chat, st)
-                    info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
-                    if getattr(info.call, 'record_start_date', None):
-                        self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
-                        self.state[k] = {'call': call.id, 'started': now_ts, 'foreign': True}
+                    if st['cur'].get('ended'):
+                        st['pend'].append({'started': st['cur']['started'], 'ended': st['cur']['ended']})
+                    await self._start_recording(c, s, chat, call, now_ts, k, st)
+                elif action in ('wait', 'give_up'):
+                    if st['cur'].get('foreign'):
+                        st['cur'] = {}
+                    elif action == 'wait':
+                        st['pend'].append({'started': cur['started'], 'ended': cur['ended']}); st['cur'] = {}
                     else:
-                        await c(functions.phone.ToggleGroupCallRecordRequest(
-                            call, start=True, video=bool(cfg['video']) or None, title=cfg['title'] or None))
-                        self.state[k] = new
-                        self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
-                    self._save_state()
-                elif action == 'wait':
-                    if st.get('foreign'):
-                        self.state[k] = {}
-                    elif await self._deliver_recording(name, s, chat, new):
-                        self.state[k] = {'sent': new.get('sent', [])}
-                    else:
-                        self.state[k] = new
-                    self._save_state()
-                elif action == 'give_up':
-                    self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {cfg["waitMin"]} мин.')
-                    self.state[k] = {'sent': st.get('sent', [])}
-                    self._save_state()
-                elif new != st:
-                    self.state[k] = new
-                    self._save_state()
+                        st['cur'] = {}
+                else:
+                    st['cur'] = cur
+                # 3) перезапуск видеочата раз в N минут (запись выкладывается, начинается новая)
+                rs = cfg.get('restartMin') or 0
+                if (cfg.get('manage') and rs and call and st['cur'].get('started') and not st['cur'].get('foreign')
+                        and now_ts - st['cur']['started'] >= rs * 60):
+                    await c(functions.phone.DiscardGroupCallRequest(call))
+                    self.log(f'«{s["name"]}»: видеочат в {chat} перезапущен (прошло {rs} мин.), запись будет выложена.')
+                    st['pend'].append({'started': st['cur']['started'], 'ended': now_ts}); st['cur'] = {}
+                # 4) выкладываем записи завершённых отрезков
+                keep = []
+                for seg in st['pend']:
+                    if await self._deliver_recording(name, s, chat, seg, st['sent']):
+                        continue
+                    if now_ts - seg['ended'] > cfg['waitMin'] * 60:
+                        self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {cfg["waitMin"]} мин.')
+                        continue
+                    keep.append(seg)
+                st['pend'] = keep; st['sent'] = st['sent'][-20:]
+                self.state[k] = st
+                self._save_state()
             except asyncio.CancelledError:
                 raise
             except (errors.ChatAdminRequiredError, errors.GroupcallForbiddenError, errors.ChannelPrivateError) as e:
                 self.rec_dead.add((s['name'], chat))
-                self.log(f'«{s["name"]}»: в чате {chat} записывать видеочат нельзя ({type(e).__name__}) — нужны права '
+                self.log(f'«{s["name"]}»: в чате {chat} управлять видеочатом нельзя ({type(e).__name__}) — нужны права '
                          f'«Управление видеочатами» у аккаунта. Чат отключён до перезапуска.')
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')

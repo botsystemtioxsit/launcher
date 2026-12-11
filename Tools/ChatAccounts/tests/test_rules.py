@@ -114,6 +114,22 @@ class Rec(unittest.TestCase):
             with self.assertRaises(rules.ScriptError): rules.validate(self.rec(waitMin=bad))
     def test_record_off_is_not_an_action(self):
         with self.assertRaises(rules.ScriptError): rules.validate(base(post={'enabled': False}, record={'enabled': False}))
+    def test_manage_fields(self):
+        s = rules.validate(self.rec(manage=True, restartMin=60)); self.assertTrue(s['record']['manage']); self.assertEqual(s['record']['restartMin'], 60)
+        self.assertEqual(rules.validate(self.rec(restartMin=60))['record']['restartMin'], 0)     # без управления перезапуска нет
+        for bad in (5, 14, 999, 'x'):
+            with self.assertRaises(rules.ScriptError): rules.validate(self.rec(manage=True, restartMin=bad))
+        self.assertEqual(rules.validate(self.rec(manage=True, restartMin=0))['record']['restartMin'], 0)
+    def test_parse_links(self):
+        P = rules.parse_chat_link
+        self.assertEqual(P('https://t.me/my_chat'), ('user', 'my_chat'))
+        self.assertEqual(P('t.me/my_chat/123?single'), ('user', 'my_chat'))
+        self.assertEqual(P('@my_chat'), ('user', 'my_chat'))
+        self.assertEqual(P('https://t.me/c/1234567890/5'), ('c', '-1001234567890'))
+        self.assertEqual(P('https://t.me/+AbCdEfGhIjKlMn'), ('invite', 'AbCdEfGhIjKlMn'))
+        self.assertEqual(P('https://t.me/joinchat/AbCdEfGhIjKlMn'), ('invite', 'AbCdEfGhIjKlMn'))
+        for bad in ('', 'привет', 'https://evil.com/my_chat', 'https://t.me/addstickers/pack', 'https://t.me/', 'https://t.me/ab'):
+            self.assertIsNone(P(bad), bad)
     def test_steps(self):
         a, st = rules.rec_step({}, 7, 100, 30); self.assertEqual(a, 'start'); self.assertEqual(st, {'call': 7, 'started': 100})
         a, st2 = rules.rec_step(st, 7, 160, 30); self.assertEqual(a, 'idle')          # тот же видеочат — второй раз не включаем
