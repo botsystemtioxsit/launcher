@@ -204,6 +204,32 @@ class WorkerLoop(unittest.TestCase):
         cloud.fetch_worker = fw
         self.run_loop(e, acc, [], 0.8)
         self.assertIn(('start', 1), e.calls)
+    def test_status_is_posted_with_safe_data(self):
+        e = FakeEngine(); e.joined = {('main', '-100')}
+        posted = []
+        saved = cloud.post_status; cloud.post_status = lambda info, **kw: posted.append(info)
+        try:
+            cloud.chat_requests = lambda **kw: []
+            acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+            cloud.fetch_worker = lambda **kw: (acc, [])
+            rep = cloud.Reporter(e, ['10:00 запущено'], 'worker')
+            self.run_loop(e, acc, [], 0.3) if False else None
+            async def go():
+                return await cloud._worker_loop(e, acc, [], __import__('time').time() + 0.3, asyncio.Event(), asyncio.get_running_loop(), rep)
+            asyncio.run(go())
+        finally:
+            cloud.post_status = saved
+        self.assertTrue(posted)
+        i = posted[0]
+        self.assertEqual((i['mode'], i['accounts'], i['scripts'], i['joined']), ('worker', 1, 0, 1)); self.assertEqual(i['lines'], ['10:00 запущено'])
+        self.assertNotIn('session', json.dumps(i)); self.assertNotIn(SESSION, json.dumps(i)); self.assertNotIn(HASH, json.dumps(i))
+    def test_status_failure_is_ignored(self):
+        e = FakeEngine(); rep = cloud.Reporter(e, [], 'bundle')
+        saved = cloud.post_status
+        def boom(*a, **k): raise RuntimeError('сеть')
+        cloud.post_status = boom
+        try: rep.send({}, [], True)                       # не должно бросать
+        finally: cloud.post_status = saved
     def test_request_for_unknown_account_ignored(self):
         e = FakeEngine()
         reqs = [['чужой']]

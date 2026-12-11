@@ -7,6 +7,7 @@
 """
 import asyncio
 import base64
+import collections
 import json
 import os
 import signal
@@ -240,6 +241,34 @@ def post_chats(name, chats, err='', token_fn=None, opener=None):
         return json.loads(f.read().decode('utf-8'))
 
 
+def post_status(info, token_fn=None, opener=None):
+    """Облако → панель: что сейчас происходит (панель показывает это в карточке «Облако»). Ошибки молча игнорируются."""
+    body = dict(info, kind='cloud', op='status')
+    req = urllib.request.Request(RUN_API, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), method='POST', headers={
+        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token_fn or oidc_token)(), 'User-Agent': 'chat-accounts-cloud'})
+    with (opener or urllib.request.urlopen)(req, timeout=20) as f:
+        return json.loads(f.read().decode('utf-8'))
+
+
+class Reporter:
+    """Раз в минуту (и по требованию) отправляет панели короткое состояние облака. Только числа и безопасные строки журнала."""
+    def __init__(self, e, recent, mode):
+        self.e, self.recent, self.mode, self.at = e, recent, mode, 0.0
+
+    def info(self, accounts, scripts):
+        return {'mode': self.mode, 'accounts': len(accounts or {}), 'scripts': len(scripts or []),
+                'joined': len(getattr(self.e, 'joined', ()) or ()), 'running': bool(self.e.running), 'lines': list(self.recent)}
+
+    def send(self, accounts, scripts, force=False):
+        if not force and time.time() - self.at < 60:
+            return
+        self.at = time.time()
+        try:
+            post_status(self.info(accounts, scripts))
+        except Exception:
+            pass
+
+
 def state_key(accounts, scripts):
     """Что должно заставить облако перезапуститься: скрипты или входы аккаунтов изменились."""
     h = {n: a['session'][-16:] + str(a['apiId']) for n, a in accounts.items()}
@@ -279,7 +308,7 @@ async def _wait(e, seconds, stop):
 POLL_S = 20
 
 
-async def _worker_loop(e, accounts, scripts, end, stop, loop):
+async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
     """Режим «панель»: каждые 20 секунд — запросы списка чатов (окно выбора в панели) и проверка изменений.
     Скриптов может ещё не быть: тогда облако просто ждёт и отвечает на запросы. Один вход = один процесс,
     поэтому список чатов отдаёт тот же клиент, что держит видеочаты."""
@@ -297,6 +326,8 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop):
     else:
         print('скриптов в панели пока нет — жду; список чатов отдаю по запросу', flush=True)
     bad = 0
+    if rep:
+        await loop.run_in_executor(None, rep.send, accounts, scripts, True)
     while time.time() < end and not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), min(POLL_S, max(1, end - time.time())))
@@ -330,6 +361,8 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop):
                 print('панель не отвечает — работаю по последним настройкам', flush=True)
             continue
         bad = 0
+        if rep:
+            await loop.run_in_executor(None, rep.send, acc2, new)
         if key != cur:
             print('настройки или входы изменились — перезапускаю', flush=True)
             install(acc2)
@@ -367,7 +400,15 @@ async def _main(bundle_text, seconds):
         accounts, scripts = parse_bundle(bundle_text)
     install(accounts)
     sha = (os.environ.get('GITHUB_SHA') or '')[:7]
-    e = Engine(lambda t: print(time.strftime('%H:%M:%S'), safe_line(t), flush=True))
+    recent = collections.deque(maxlen=10)
+
+    def _log(t):
+        line = safe_line(t)
+        recent.append(time.strftime('%H:%M') + ' ' + line)
+        print(time.strftime('%H:%M:%S'), line, flush=True)
+
+    e = Engine(_log)
+    rep = Reporter(e, recent, mode)
     print('Chat Accounts в облаке: версия кода ' + (sha or 'локальная'), flush=True)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -377,7 +418,7 @@ async def _main(bundle_text, seconds):
         except (NotImplementedError, RuntimeError, ValueError):
             pass
     if mode == 'worker':
-        return await _worker_loop(e, accounts, scripts, time.time() + seconds, stop, loop)
+        return await _worker_loop(e, accounts, scripts, time.time() + seconds, stop, loop, rep)
     await asyncio.wrap_future(e.submit(e.start(scripts)))
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
@@ -388,8 +429,10 @@ async def _main(bundle_text, seconds):
         print('настройки скриптов берутся из облака (секрет менять при их правке не нужно)', flush=True)
     end = time.time() + seconds
     bad = 0
+    await loop.run_in_executor(None, rep.send, accounts, scripts, True)
     while time.time() < end and e.running and not stop.is_set():
         await _wait(e, min(SYNC_EVERY_S, max(1, end - time.time())), stop)
+        await loop.run_in_executor(None, rep.send, accounts, scripts)
         if stop.is_set() or not e.running or not cid:
             continue
         new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
