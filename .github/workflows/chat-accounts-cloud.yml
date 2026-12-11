@@ -1,0 +1,65 @@
+name: Chat Accounts в облаке
+
+# Те же скрипты Chat Accounts, но на сервере GitHub — компьютер можно выключить.
+# Нужен секрет CA_BUNDLE (его копирует кнопка «Работать без компьютера» в программе). Без секрета задача ничего не делает.
+on:
+  schedule:
+    - cron: '*/20 * * * *'     # страховка: если цепочка прервалась, через ≤20 минут стартует новая
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: chat-accounts-cloud
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check secret
+        id: gate
+        env:
+          B: ${{ secrets.CA_BUNDLE }}
+        run: |
+          if [ -z "$B" ]; then echo "CA_BUNDLE не задан — пропускаю (кнопка «Работать без компьютера» в Chat Accounts)"; echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Remember start
+        run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Install
+        if: steps.gate.outputs.go == '1'
+        run: pip install telethon==1.45.0 py-tgcalls==3.0.1
+      - name: Restore state
+        if: steps.gate.outputs.go == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ca-data/state.json
+          key: ca-state-${{ github.run_id }}
+          restore-keys: ca-state-
+      - name: Run scripts
+        if: steps.gate.outputs.go == '1'
+        working-directory: Tools/ChatAccounts
+        env:
+          CA_BUNDLE: ${{ secrets.CA_BUNDLE }}
+          CA_DATA_DIR: ${{ runner.temp }}/ca-data
+        run: python cloud.py
+      - name: Save state
+        if: always() && steps.gate.outputs.go == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ca-data/state.json
+          key: ca-state-${{ github.run_id }}
+      - name: Start the next run
+        if: always() && steps.gate.outputs.go == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # упал почти сразу (разлогинен аккаунт, неверный пакет) — цепочку не продолжаем, чтобы не крутить пустые запуски
+          if [ $(( $(date +%s) - T0 )) -lt 900 ]; then echo "проход был короче 15 минут — следующий по расписанию"; exit 0; fi
+          gh workflow run chat-accounts-cloud.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" || true
