@@ -78,6 +78,7 @@ class RecClient:
             return self.invite
         if n == 'ToggleGroupCallRecordRequest':
             if self.toggle_err: raise self.toggle_err
+            req._bytes()      # настоящая упаковка запроса: ловит ошибки вроде «video и video_portrait только парой»
             self.toggled.append((req.start, req.video, req.title)); self.recording = True; return None
         raise AssertionError(n)
     invite = None
