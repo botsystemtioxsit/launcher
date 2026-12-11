@@ -10,7 +10,7 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.5.7'
+VERSION = '1.6.0'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
             '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
@@ -25,7 +25,8 @@ CLOUD_NOTE = ('Облако: те же скрипты работают на се
               'программу на компьютере тогда можно оставить с обычным входом. Telegram может счесть вход с сервера подозрительным и попросить подтвердить его.')
 CLOUD_STEPS = ('Пакет в буфере обмена. Дальше один раз:\n1) на открывшейся странице имя секрета — CA_BUNDLE;\n2) вставьте пакет (Ctrl+V) в поле Secret;\n'
                '3) Add secret;\n4) Actions → «Chat Accounts в облаке» → Run workflow (дальше сама, каждые 20 минут проверяет, что работает).\n'
-               'Поменяли скрипты — скопируйте пакет заново и замените секрет.')
+               'Секрет больше менять не нужно: настройки скриптов облако получает само — просто нажимайте «Сохранить» в программе (через минуту облако подхватит). '
+               'Новый пакет нужен только если вы заново вошли в аккаунт или добавили другой.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -473,7 +474,21 @@ class App(tk.Tk):
             self.scripts[self.sel] = s
         store.save_json('scripts.json', self.scripts)
         self._scr_refresh()
+        self._cloud_push()
         messagebox.showinfo('Сохранено', 'Скрипт сохранён. Чтобы он заработал, нажмите «Запустить» на вкладке «Запуск».')
+
+    def _cloud_push(self):
+        """Если облако уже настроено — отправляет в него свежие скрипты (фоном, окно не ждёт)."""
+        import cloud
+        cid = cloud.current_id()
+        if not cid:
+            return
+        scripts = [s for s in self.scripts if isinstance(s, dict)]
+        def work():
+            ok, why = cloud.push_scripts(cid, scripts)
+            self.q.put('Облако: настройки скриптов отправлены — облако подхватит их за минуту.' if ok else f'Облако: настройки не отправились ({why}). Попробуйте «Сохранить» ещё раз.')
+        import threading
+        threading.Thread(target=work, daemon=True).start()
 
     def _scr_copy(self):
         if self.sel is None:
@@ -511,6 +526,7 @@ class App(tk.Tk):
         if self.sel is not None and messagebox.askyesno('Удалить', 'Удалить выбранный скрипт?'):
             del self.scripts[self.sel]; self.sel = None
             store.save_json('scripts.json', self.scripts); self._scr_refresh(); self._scr_fill(rules.default_script())
+            self._cloud_push()
 
     # ---------- запуск ----------
     def _build_run(self):
@@ -559,9 +575,11 @@ class App(tk.Tk):
             if not names:
                 messagebox.showinfo('Без компьютера', 'Отметьте хотя бы один аккаунт.', parent=win); return
             try:
-                bundle = cloud.build_bundle(names, self.scripts)
+                cid = cloud.ensure_id()
+                bundle = cloud.build_bundle(names, self.scripts, cid)
             except (cloud.BundleError, rules.ScriptError) as e:
                 messagebox.showerror('Без компьютера', str(e), parent=win); return
+            self._cloud_push()
             self.clipboard_clear(); self.clipboard_append(bundle); self.update()
             if messagebox.askyesno('Скопировано', CLOUD_STEPS + '\n\nОткрыть страницу создания секрета сейчас?', parent=win):
                 webbrowser.open(CLOUD_URL)

@@ -11,21 +11,45 @@ import json
 import os
 import signal
 import re
+import secrets
 import sys
 import time
+import urllib.error
+import urllib.request
 
 import rules
 import store
 
 MAX_BUNDLE = 600_000
 VERSION = 1
+# Настройки скриптов облако берёт не из секрета, а отсюда (Worker role-gateway, закрытый узел): по длинному случайному
+# номеру, который лежит в секрете CA_BUNDLE и в программе. Так секрет меняют только при новом входе в аккаунт.
+API = 'https://battle-role-gateway.tioxsit.workers.dev/ca-cloud'
+ID_RE = re.compile(r'^[0-9a-f]{32}$')
+SYNC_EVERY_S = 60
 
 
 class BundleError(ValueError):
     pass
 
 
-def build_bundle(account_names, scripts):
+def ensure_id():
+    """Номер облака этой программы: создаётся один раз и хранится рядом с настройками."""
+    d = store.load_json('cloud.json', {})
+    cid = d.get('id') if isinstance(d, dict) else None
+    if not (isinstance(cid, str) and ID_RE.match(cid)):
+        cid = secrets.token_hex(16)
+        store.save_json('cloud.json', {'id': cid})
+    return cid
+
+
+def current_id():
+    d = store.load_json('cloud.json', {})
+    cid = d.get('id') if isinstance(d, dict) else None
+    return cid if isinstance(cid, str) and ID_RE.match(cid) else None
+
+
+def build_bundle(account_names, scripts, cloud_id=None):
     """Окно → строка для секрета. Берутся только выбранные аккаунты и скрипты, которые их используют."""
     accounts = {}
     for n in account_names:
@@ -40,7 +64,12 @@ def build_bundle(account_names, scripts):
             used.append(rules.validate(s))
     if not used:
         raise BundleError('нет ни одного скрипта для выбранных аккаунтов')
-    raw = json.dumps({'v': VERSION, 'accounts': accounts, 'scripts': used}, ensure_ascii=False).encode('utf-8')
+    payload = {'v': VERSION, 'accounts': accounts, 'scripts': used}
+    if cloud_id:
+        if not ID_RE.match(cloud_id):
+            raise BundleError('неверный номер облака')
+        payload['cloudId'] = cloud_id
+    raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     return base64.b64encode(raw).decode('ascii')
 
 
@@ -75,6 +104,63 @@ def parse_bundle(text):
     if not accounts or not scripts:
         raise BundleError('в пакете нет аккаунтов или скриптов')
     return accounts, scripts
+
+
+def parse_cloud_id(text):
+    """Номер облака из секрета (или None, если пакет старый)."""
+    try:
+        d = json.loads(base64.b64decode(re.sub(r'\s+', '', str(text or '')), validate=True).decode('utf-8'))
+        cid = d.get('cloudId')
+        return cid if isinstance(cid, str) and ID_RE.match(cid) else None
+    except Exception:
+        return None
+
+
+def push_scripts(cloud_id, scripts, api=None):
+    """Программа → облако: отправляет проверенные скрипты. (True, '') или (False, причина)."""
+    if not ID_RE.match(str(cloud_id or '')):
+        return False, 'нет номера облака'
+    try:
+        used = [rules.validate(s) for s in scripts]
+    except rules.ScriptError as e:
+        return False, str(e)
+    body = json.dumps({'id': cloud_id, 'data': json.dumps({'v': 1, 'scripts': used}, ensure_ascii=False)}, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(api or API, data=body, headers={'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            ok = json.loads(r.read().decode('utf-8')).get('ok') is True
+        return (True, '') if ok else (False, 'сервер не принял')
+    except urllib.error.HTTPError as e:
+        return False, f'сервер ответил {e.code}'
+    except Exception as e:
+        return False, type(e).__name__
+
+
+def fetch_scripts(cloud_id, accounts, api=None):
+    """Облако → задача: свежие скрипты или None (нет связи, пусто, мусор). Всё проходит rules.validate."""
+    if not ID_RE.match(str(cloud_id or '')):
+        return None
+    try:
+        with urllib.request.urlopen((api or API) + '?id=' + cloud_id, timeout=20) as r:
+            d = json.loads(r.read().decode('utf-8'))
+        data = json.loads(d['data']) if d.get('ok') and isinstance(d.get('data'), str) else None
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get('v') != 1 or not isinstance(data.get('scripts'), list):
+        return None
+    out = []
+    for s in data['scripts']:
+        try:
+            v = rules.validate(s)
+        except Exception:
+            continue
+        if v['account'] in accounts:
+            out.append(v)
+    return out or None
+
+
+def scripts_key(scripts):
+    return json.dumps(scripts, sort_keys=True, ensure_ascii=False)
 
 
 def install(accounts):
@@ -121,7 +207,31 @@ async def _main(bundle_text, seconds):
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
         return 3
-    await _wait(e, seconds, stop)
+    cid = parse_cloud_id(bundle_text)
+    cur = scripts_key(scripts)
+    if cid:
+        print('настройки скриптов берутся из облака (секрет менять при их правке не нужно)', flush=True)
+    end = time.time() + seconds
+    bad = 0
+    while time.time() < end and e.running and not stop.is_set():
+        await _wait(e, min(SYNC_EVERY_S, max(1, end - time.time())), stop)
+        if stop.is_set() or not e.running or not cid:
+            continue
+        new = await loop.run_in_executor(None, fetch_scripts, cid, accounts)
+        if new is None:
+            bad += 1
+            if bad == 3:
+                print('облако настроек не отвечает — работаю по последним', flush=True)
+            continue
+        bad = 0
+        if scripts_key(new) != cur:
+            print('настройки скриптов изменились — перезапускаю', flush=True)
+            await asyncio.wrap_future(e.submit(e.stop()))
+            await asyncio.wrap_future(e.submit(e.start(new)))
+            cur = scripts_key(new)
+            if not e.running or not e.clients:
+                print('после обновления настроек ничего не запустилось — проверьте скрипты', flush=True)
+                return 3
     if stop.is_set():
         print('получен сигнал остановки (новый запуск или отмена) — выхожу из видеочатов', flush=True)
     await asyncio.wrap_future(e.submit(e.stop()))

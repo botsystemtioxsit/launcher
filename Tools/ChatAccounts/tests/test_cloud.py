@@ -64,3 +64,35 @@ class WaitTests(unittest.TestCase):
         import asyncio, types
         import cloud
         asyncio.run(cloud._wait(types.SimpleNamespace(running=False), 600, asyncio.Event()))
+
+
+class SyncTests(unittest.TestCase):
+    def test_cloud_id_roundtrip_and_remote_scripts(self):
+        import http.server, threading
+        mkstore()
+        cid = cloud.ensure_id(); self.assertEqual(cid, cloud.ensure_id()); self.assertTrue(cloud.ID_RE.match(cid))
+        b = cloud.build_bundle(['main'], [script()], cid)
+        self.assertEqual(cloud.parse_cloud_id(b), cid)
+        self.assertIsNone(cloud.parse_cloud_id(cloud.build_bundle(['main'], [script()])))   # старый пакет без номера
+        box = {}
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def _send(self, o):
+                d = json.dumps(o).encode(); self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(d)
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers['Content-Length']))); box[body['id']] = body['data']; self._send({'ok': True})
+            def do_GET(self):
+                i = self.path.split('id=')[1]; self._send({'ok': True, 'data': box.get(i)})
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        api = f'http://127.0.0.1:{srv.server_port}/ca-cloud'
+        try:
+            self.assertEqual(cloud.push_scripts(cid, [script(name='новый')], api), (True, ''))
+            got = cloud.fetch_scripts(cid, {'main': {}}, api)
+            self.assertEqual([s['name'] for s in got], ['новый'])
+            self.assertIsNone(cloud.fetch_scripts(cid, {'другой': {}}, api))        # скрипт чужого аккаунта не принимается
+            self.assertIsNone(cloud.fetch_scripts('0' * 32, {'main': {}}, api))     # пусто
+            box[cid] = '{"v":1,"scripts":[{"name":"x"}]}'                           # мусор вместо скрипта
+            self.assertIsNone(cloud.fetch_scripts(cid, {'main': {}}, api))
+            self.assertFalse(cloud.push_scripts('bad', [script()], api)[0])
+        finally:
+            srv.shutdown()
