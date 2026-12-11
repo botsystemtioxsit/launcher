@@ -433,6 +433,17 @@ class Engine:
         except Exception as e:
             return f'узнать не удалось ({type(e).__name__})'
 
+    async def who_all(self, names):
+        """Под какими аккаунтами Telegram работают входы (для панели; видит только владелец)."""
+        out = []
+        for n in names:
+            try:
+                c = await self._client(n)
+                out.append(f'{n}: {await self._who(c)}')
+            except Exception as e:
+                out.append(f'{n}: не удалось узнать ({type(e).__name__})')
+        return out
+
     async def _my_rights(self, c, chat):
         """Что на самом деле разрешено аккаунту в чате — для понятного сообщения об отказе."""
         try:
@@ -593,9 +604,9 @@ class Engine:
                 rights = await self._my_rights(c, chat)
                 who = await self._who(c)
                 title = self.chat_titles.get(str(chat), '') or str(chat)
-                self.log(f'«{s["name"]}»: в чате «{title}» ({chat}) управлять видеочатом нельзя ({type(e).__name__}), отказ на шаге: {step}. '
-                         f'Нужно право "Управление видеочатами" (в новом Telegram — "Управление трансляциями"). '
-                         f'Облако работает под аккаунтом {who}. Права этого аккаунта в чате: {rights}. Чат отключён до перезапуска.')
+                self.log(f'«{s["name"]}»: аккаунт {who} в чате «{title}» ({chat}) НЕ может управлять видеочатом: Telegram ответил {type(e).__name__} '
+                         f'на шаге "{step}". Права этого аккаунта в чате: {rights}. Нужно право "Управление видеочатами" '
+                         f'(в новом Telegram — "Управление трансляциями"). Чат отключён до перезапуска.')
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)
