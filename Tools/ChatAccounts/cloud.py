@@ -259,10 +259,11 @@ class Reporter:
     """Раз в минуту (и по требованию) отправляет панели короткое состояние облака. Только числа и безопасные строки журнала."""
     def __init__(self, e, recent, mode):
         self.e, self.recent, self.mode, self.at = e, recent, mode, 0.0
+        self.who = []
 
     def info(self, accounts, scripts):
         return {'mode': self.mode, 'accounts': len(accounts or {}), 'scripts': len(scripts or []),
-                'joined': len(getattr(self.e, 'joined', ()) or ()), 'running': bool(self.e.running), 'lines': list(self.recent)}
+                'joined': len(getattr(self.e, 'joined', ()) or ()), 'running': bool(self.e.running), 'lines': list(self.recent), 'who': list(self.who)}
 
     def send(self, accounts, scripts, force=False):
         if not force and time.time() - self.at < 60:
@@ -334,6 +335,10 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
         print('скриптов в панели пока нет — жду; список чатов отдаю по запросу', flush=True)
     bad = 0
     if rep:
+        try:
+            rep.who = await wrap(e.submit(e.who_all(list(accounts))))
+        except Exception:
+            rep.who = []
         await loop.run_in_executor(None, rep.send, accounts, scripts, True)
     while time.time() < end and not stop.is_set():
         try:
@@ -387,6 +392,11 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
             await wrap(e.submit(e.stop()))
             cur = key
             cur_scripts = new
+            if rep:
+                try:
+                    rep.who = await wrap(e.submit(e.who_all(list(accounts))))
+                except Exception:
+                    pass
             if new:
                 await wrap(e.submit(e.start(new)))
                 if not e.running or not e.clients:
@@ -422,7 +432,7 @@ async def _main(bundle_text, seconds):
 
     def _log(t):
         line = safe_line(t)
-        recent.append(time.strftime('%H:%M') + ' ' + ' '.join(str(t).split())[:200])   # в панель — как есть (видит только владелец)
+        recent.append(time.strftime('%H:%M') + ' ' + ' '.join(str(t).split())[:480])   # в панель — как есть (видит только владелец)
         print(time.strftime('%H:%M:%S'), line, flush=True)                              # в публичный журнал GitHub — без номеров и названий
 
     e = Engine(_log)

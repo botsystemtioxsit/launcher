@@ -290,6 +290,16 @@ class RightsTests(unittest.TestCase):
         self.assertIn('НЕТ', self._rights(P(is_admin=True)))
         self.assertIn('ЕСТЬ', self._rights(P(is_admin=True, manage_call=True)))
         self.assertIn('узнать не удалось', self._rights(None, boom=True))
+    def test_who_names_account(self):
+        class Me:
+            first_name = 'GS.C'; last_name = 'запись'; username = 'gsc_acc'; id = 777001
+        class C:
+            async def get_me(self): return Me()
+        e, _ = mk()
+        async def cl(name): return C()
+        e._client = cl
+        out = asyncio.run(e.who_all(['main']))
+        self.assertEqual(out, ['main: «GS.C запись» @gsc_acc id 777001'])
     def test_denied_log_names_step_and_rights(self):
         e, logs = mk()
         class Req: pass
