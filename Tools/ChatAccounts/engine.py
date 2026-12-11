@@ -122,10 +122,25 @@ class Engine:
                 return 'password'
             await asyncio.wait_for(c.sign_in(password=password), LOGIN_TIMEOUT_S)
         store.save_account(name, api_id, api_hash, phone, c.session.save())
+        await self.drop_client(name)                    # прежняя связь под этим именем больше не годится
         me = await c.get_me()
         await c.disconnect()
         self.pending.pop(name, None)
         return 'ok:' + ((me.first_name or '') + ' ' + (me.last_name or '')).strip()
+
+    async def drop_client(self, name):
+        """Забывает подключённого клиента аккаунта (удалили аккаунт или вошли в него заново): иначе запуск
+        продолжал бы работать со старой, уже недействительной связью, пока не нажата «Остановить»."""
+        c = self.clients.pop(name, None)
+        self.locks.pop(name, None)
+        self.tgcs.pop(name, None)
+        for key in [k for k in self.joined if k[0] == name]:
+            self.joined.discard(key); self.pics.pop(key, None)
+        if c is not None:
+            try:
+                await c.disconnect()
+            except Exception:
+                pass
 
     # ---------- чаты аккаунта (для выбора в окне) ----------
     async def list_chats(self, name):
