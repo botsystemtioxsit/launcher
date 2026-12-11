@@ -270,3 +270,17 @@ class ExplainTests(unittest.TestCase):
         e = errors.AuthKeyDuplicatedError(request=None)
         txt = E.explain(e)
         self.assertIn('Удалите аккаунт', txt); self.assertIn('двух адресов', txt)
+
+
+class DropClientTests(T):
+    def test_forget_drops_cached_client(self):
+        e, logs = mk()
+        class C:
+            disc = 0
+            def is_connected(self): return True
+            async def disconnect(self): C.disc += 1
+        e.clients['a'] = C(); e.locks['a'] = [None, 0]; e.tgcs['a'] = object(); e.joined.add(('a', '-100777')); e.pics[('a', '-100777')] = ('', 'camera')
+        self.run_(e, e.drop_client('a'))
+        self.assertEqual((e.clients, e.locks, e.tgcs, e.joined, e.pics), ({}, {}, {}, set(), {}))
+        self.assertEqual(C.disc, 1)
+        self.run_(e, e.drop_client('a'))                      # второй раз — ничего не ломается

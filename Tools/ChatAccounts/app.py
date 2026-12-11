@@ -10,7 +10,7 @@ import rules
 import store
 from engine import Engine, explain
 
-VERSION = '1.5.5'
+VERSION = '1.5.7'
 REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
             '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
             '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
@@ -273,8 +273,14 @@ class App(tk.Tk):
         if not s:
             return
         n = self.acc_list.get(s[0])
-        if messagebox.askyesno('Забыть аккаунт', f'Удалить вход «{n}» с этого компьютера? Сам аккаунт в Telegram не изменится.'):
+        used = [x.get('name', '?') for x in self.scripts if x.get('account') == n]
+        extra = ('\n\nЭтот аккаунт указан в скриптах: ' + ', '.join('«' + u + '»' for u in used) + '. После удаления выберите в них другой аккаунт.') if used else ''
+        if messagebox.askyesno('Забыть аккаунт', f'Удалить вход «{n}» с этого компьютера? Сам аккаунт в Telegram не изменится.' + extra):
             store.forget_account(n)
+            try:
+                self.engine.submit(self.engine.drop_client(n))
+            except Exception:
+                pass
             self._refresh_accounts()
 
     # ---------- скрипты ----------
@@ -519,11 +525,20 @@ class App(tk.Tk):
 
     def _start(self):
         valid = []
+        have = store.list_accounts()
+        self.q.put('Подключённые аккаунты: ' + (', '.join('«' + n + '»' for n in have) or 'нет'))
         for s in self.scripts:
             try:
-                valid.append(rules.validate(s))
+                v = rules.validate(s)
             except rules.ScriptError as e:
                 self.q.put(f'Скрипт «{s.get("name", "?")}» пропущен: {e}')
+                continue
+            if v['account'] not in have:
+                self.q.put(f'Скрипт «{v["name"]}» пропущен: аккаунта «{v["account"]}» нет в списке. Откройте скрипт, выберите нужный аккаунт и сохраните.')
+                continue
+            if v.get('enabled', True):
+                self.q.put(f'Скрипт «{v["name"]}» работает от аккаунта «{v["account"]}».')
+            valid.append(v)
         self._bg(self.engine.submit(self.engine.start(valid)), lambda _: None)
 
     def _cloud(self):
