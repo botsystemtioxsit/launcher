@@ -48,6 +48,51 @@ class T(unittest.TestCase):
         self.assertNotIn('Секретный', s); self.assertNotIn('1234567890', s); self.assertNotIn('5555555', s)
         self.assertLessEqual(len(cloud.safe_line('x' * 1000)), 200)
 
+
+class FakeResp:
+    def __init__(self, obj): self.b = json.dumps(obj).encode()
+    def read(self): return self.b
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+class WorkerMode(unittest.TestCase):
+    def opener(self, accounts, data, seen=None):
+        def op(req, timeout=0):
+            body = json.loads(req.data.decode())
+            if seen is not None: seen.append((req.get_header('Authorization'), body))
+            if body['op'] == 'accounts': return FakeResp({'ok': True, 'accounts': accounts})
+            return FakeResp({'ok': True, 'data': data})
+        return op
+    def test_accounts_and_scripts_from_worker(self):
+        acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
+        seen = []
+        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script(), script('other', name='x')]}), seen))
+        self.assertEqual(list(a), ['main']); self.assertEqual(len(sc), 1)                    # чужого аккаунта скрипт отброшен
+        self.assertEqual(seen[0][0], 'Bearer JWT'); self.assertEqual(seen[0][1]['kind'], 'cloud')
+    def test_nothing_to_run(self):
+        acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
+        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([], None))                    # нет аккаунтов
+        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], None))                 # нет скриптов
+        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], 'мусор'))              # не JSON
+        with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([acc], json.dumps({'v': 1, 'scripts': [{'name': 'x'}]})))
+    def test_bad_accounts_skipped(self):
+        good = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
+        bad = [{'name': '../x', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}, {'name': 'a', 'apiId': 'x', 'apiHash': HASH, 'session': SESSION},
+               {'name': 'b', 'apiId': 1, 'apiHash': 'zz', 'session': SESSION}, {'name': 'c', 'apiId': 1, 'apiHash': HASH, 'session': 'short'}]
+        a, _ = cloud.fetch_worker(lambda: 't', self.opener(bad + [good], json.dumps({'v': 1, 'scripts': [script()]})))
+        self.assertEqual(list(a), ['main'])
+    def test_no_github_token_outside_actions(self):
+        for k in ('ACTIONS_ID_TOKEN_REQUEST_URL', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'): os.environ.pop(k, None)
+        with self.assertRaises(RuntimeError): cloud.oidc_token()
+    def test_state_key_changes_on_relogin_or_script_change(self):
+        a = {'main': {'apiId': 1, 'session': 'A' * 40}}
+        s = [script()]
+        k = cloud.state_key(a, s)
+        self.assertEqual(k, cloud.state_key({'main': {'apiId': 1, 'session': 'A' * 40}}, [script()]))
+        self.assertNotEqual(k, cloud.state_key({'main': {'apiId': 1, 'session': 'B' * 40}}, s))   # заново вошли в аккаунт
+        self.assertNotEqual(k, cloud.state_key(a, [script(name='другое')]))
+
 if __name__ == '__main__': unittest.main()
 
 
