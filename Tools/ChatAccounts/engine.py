@@ -82,6 +82,7 @@ class Engine:
         self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
+        self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
 
     # ---------- обвязка ----------
     def submit(self, coro):
@@ -459,6 +460,14 @@ class Engine:
             return f'администратор, право на видеочаты ЕСТЬ ({kind}); значит, отказ из-за чата или аккаунта, а не прав'
         return f'администратор, но права на видеочаты НЕТ ({kind}; включите "Управление трансляциями")'
 
+    async def _can_manage_call(self, c, chat):
+        """Может ли аккаунт сейчас управлять видеочатом в этом чате (создатель или администратор с правом)."""
+        try:
+            p = await c.get_permissions(int(chat), 'me')
+        except Exception:
+            return False
+        return bool(getattr(p, 'is_creator', False) or (getattr(p, 'is_admin', False) and getattr(p, 'manage_call', False)))
+
     async def _chat_call(self, c, chat_id):
         """Идущий в чате видеочат (InputGroupCall) или None."""
         ent = await c.get_entity(int(chat_id))
@@ -528,7 +537,14 @@ class Engine:
         cfg = s['record']
         for chat in s['chats']:
             if (s['name'], chat) in self.rec_dead:
-                continue
+                # Не ждём перезапуска: раз в 2 минуты смотрим, не выдали ли аккаунту права
+                if now_ts - self.rec_dead_at.get((s['name'], chat), 0) < 120:
+                    continue
+                self.rec_dead_at[(s['name'], chat)] = now_ts
+                if not await self._can_manage_call(c, chat):
+                    continue
+                self.rec_dead.discard((s['name'], chat))
+                self.log(f'«{s["name"]}»: у аккаунта появились права в чате {chat} — продолжаю.')
             k = f'rec|{s["name"]}|{chat}'
             st = self.state.get(k, {})
             if 'cur' not in st and 'pend' not in st:       # состояние старой версии (до 1.2.0)
@@ -600,13 +616,14 @@ class Engine:
                 raise
             except (errors.ChatAdminRequiredError, errors.GroupcallForbiddenError, errors.ChannelPrivateError) as e:
                 self.rec_dead.add((s['name'], chat))
+                self.rec_dead_at[(s['name'], chat)] = now_ts
                 step = STEP_NAMES.get(type(getattr(e, 'request', None)).__name__, 'неизвестный шаг')
                 rights = await self._my_rights(c, chat)
                 who = await self._who(c)
                 title = self.chat_titles.get(str(chat), '') or str(chat)
                 self.log(f'«{s["name"]}»: аккаунт {who} в чате «{title}» ({chat}) НЕ может управлять видеочатом: Telegram ответил {type(e).__name__} '
                          f'на шаге "{step}". Права этого аккаунта в чате: {rights}. Нужно право "Управление видеочатами" '
-                         f'(в новом Telegram — "Управление трансляциями"). Чат отключён до перезапуска.')
+                         f'(в новом Telegram — "Управление трансляциями"). Проверяю снова каждые 2 минуты: как только права появятся, продолжу сам.')
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)

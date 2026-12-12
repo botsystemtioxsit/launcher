@@ -292,12 +292,14 @@ def install(accounts):
 
 _ID = re.compile(r'-?\d{5,}')
 _NAME = re.compile(r'«[^»]*»')
+_USER = re.compile(r'@[A-Za-z0-9_]{3,}')
 
 
 def safe_line(line):
     """Строка журнала для публичного репозитория: без номеров чатов, названий скриптов и длинных хвостов."""
     s = _NAME.sub('«…»', str(line))
     s = _ID.sub('#', s)
+    s = _USER.sub('@…', s)
     return s[:200]
 
 
