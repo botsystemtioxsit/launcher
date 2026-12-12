@@ -47,6 +47,7 @@ class T(unittest.TestCase):
         s = cloud.safe_line('«Секретный скрипт»: в чате -1001234567890 запись включена; id 5555555')
         self.assertNotIn('Секретный', s); self.assertNotIn('1234567890', s); self.assertNotIn('5555555', s)
         self.assertLessEqual(len(cloud.safe_line('x' * 1000)), 200)
+        self.assertNotIn('@nick_name', cloud.safe_line('аккаунт @nick_name в чате'))
 
 
 class FakeResp:
