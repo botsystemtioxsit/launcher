@@ -143,6 +143,25 @@ class Rec(T):
         self.tick(e, s, 1_800_000_000)
         self.assertIn(('r', '-100777'), e.rec_dead); self.assertTrue(any('Управление видеочатами' in l for l in logs))
         fc.toggle_err = None; self.tick(e, s, 1_800_000_100); self.assertEqual(fc.toggled, [])   # не долбим снова
+    def test_no_rights_recovers_when_rights_appear(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9)
+        fc.toggle_err = errors.ChatAdminRequiredError(request=None)
+        t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        self.assertIn(('r', '-100777'), e.rec_dead)
+        fc.toggle_err = None
+        rights = {'admin': False}
+        async def get_permissions(chat, who):
+            return types.SimpleNamespace(is_creator=False, is_admin=rights['admin'], manage_call=rights['admin'], participant=None)
+        fc.get_permissions = get_permissions
+        self.tick(e, s, t0 + 60); self.assertIn(('r', '-100777'), e.rec_dead)       # рано и прав ещё нет — ждём
+        rights['admin'] = True
+        self.tick(e, s, t0 + 61); self.assertIn(('r', '-100777'), e.rec_dead)       # проверяли меньше 2 минут назад
+        self.tick(e, s, t0 + 200)
+        self.assertNotIn(('r', '-100777'), e.rec_dead)
+        self.assertTrue(any('права' in l and 'продолжаю' in l for l in logs))
+        self.assertTrue(fc.toggled)
     def test_foreign_recording_not_touched(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9); fc.recording = True
