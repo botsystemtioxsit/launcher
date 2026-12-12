@@ -83,6 +83,10 @@ class Engine:
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
         self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
+        self.target_at = {}                 # когда последний раз проверяли права в чате, куда выкладываем записи
+        self.target_last = {}               # что писали в журнал про этот чат (чтобы не повторять одно и то же)
+        self.target_warn = {}               # когда последний раз писали «выложить не вышло»
+        self.send_err = None                # почему последняя отправка «мягкого» режима не прошла
 
     # ---------- обвязка ----------
     def submit(self, coro):
@@ -219,6 +223,7 @@ class Engine:
         self.running = True
         self.dead.clear()
         self.rec_dead.clear()
+        self.target_at.clear(); self.target_last.clear(); self.target_warn.clear()
         by_acc = {}
         for s in scripts:
             if s.get('enabled', True):
@@ -260,9 +265,11 @@ class Engine:
         self.log('Остановлено.')
 
     # ---------- общая отправка с предохранителями ----------
-    async def _send(self, name, s, chat_id, text, reply_to=None, file=None):
+    async def _send(self, name, s, chat_id, text, reply_to=None, file=None, soft=False):
+        """soft=True: отказ Telegram не отключает чат навсегда, причина остаётся в self.send_err (так выкладываем записи)."""
         key = (s['name'], chat_id)
-        if key in self.dead:
+        self.send_err = None
+        if key in self.dead and not soft:
             return False
         c = self.clients[name]
         lock = self.locks[name]
@@ -291,8 +298,16 @@ class Engine:
                     await asyncio.sleep(e.seconds + 5)
             except (errors.ChatWriteForbiddenError, errors.UserBannedInChannelError, errors.ChannelPrivateError,
                     errors.ChatAdminRequiredError) as e:
+                if soft:
+                    self.send_err = type(e).__name__
+                    return False
                 self.dead.add(key)
                 self.log(f'«{s["name"]}»: в чате {chat_id} писать нельзя ({type(e).__name__}) — чат отключён.')
+            except ValueError as e:
+                if soft:
+                    self.send_err = 'NotMember'
+                    return False
+                self.log(f'«{s["name"]}»: ошибка отправки — {type(e).__name__}: {e}')
             except Exception as e:
                 self.log(f'«{s["name"]}»: ошибка отправки — {type(e).__name__}: {e}')
         return False
@@ -460,6 +475,74 @@ class Engine:
             return f'администратор, право на видеочаты ЕСТЬ ({kind}); значит, отказ из-за чата или аккаунта, а не прав'
         return f'администратор, но права на видеочаты НЕТ ({kind}; включите "Управление трансляциями")'
 
+    async def _target_rights(self, c, chat):
+        """Можно ли аккаунту писать в чат, куда выкладываем записи: (True/False/None, пояснение)."""
+        try:
+            ent = await c.get_entity(int(chat))
+        except Exception as e:
+            return None, f'аккаунт не видит этот чат: он не состоит в нём или номер неверный ({type(e).__name__})'
+        try:
+            p = await c.get_permissions(ent, 'me')
+        except Exception as e:
+            if type(e).__name__ == 'UserNotParticipantError':
+                return False, 'аккаунт не состоит в этом чате'
+            return None, f'узнать не удалось ({type(e).__name__})'
+        if getattr(p, 'is_creator', False):
+            return True, 'создатель, публиковать можно'
+        if getattr(p, 'is_banned', False):
+            return False, 'аккаунт заблокирован в этом чате'
+        if getattr(p, 'has_left', False):
+            return False, 'аккаунт вышел из этого чата'
+        is_admin = bool(getattr(p, 'is_admin', False))
+        if getattr(ent, 'broadcast', False):
+            if is_admin and getattr(p, 'post_messages', False):
+                return True, 'администратор канала, публиковать можно'
+            if is_admin:
+                return False, 'администратор канала, но без права "Публикация сообщений"'
+            return False, 'обычный подписчик канала: публиковать в канал могут только администраторы'
+        if is_admin:
+            return True, 'администратор чата, писать можно'
+        rights = getattr(ent, 'default_banned_rights', None)
+        if rights is not None and (getattr(rights, 'send_messages', False) or getattr(rights, 'send_media', False)):
+            return False, 'участникам этого чата запрещено отправлять сообщения или файлы'
+        return True, 'участник чата, отправка файлов разрешена'
+
+    async def _check_target(self, c, s, now_ts):
+        """Заранее сообщает в журнал, сможем ли выложить запись (а не через час, когда она уже готова)."""
+        key = s['name']
+        if now_ts - self.target_at.get(key, 0) < 600:
+            return
+        self.target_at[key] = now_ts
+        target = s['record']['target']
+        can, text = await self._target_rights(c, target)
+        if self.target_last.get(key) == text:
+            return
+        self.target_last[key] = text
+        who = await self._who(c)
+        try:
+            title = rules.clean_text(getattr(await c.get_entity(int(target)), 'title', '') or '', 80) or str(target)
+        except Exception:
+            title = str(target)
+        mark = 'можно выкладывать' if can else ('ВЫКЛАДЫВАТЬ НЕЛЬЗЯ' if can is False else 'проверить не удалось')
+        self.log(f'«{key}»: куда выкладывать записи — «{title}»: {mark} ({text}). Аккаунт {who}.')
+
+    async def _warn_target(self, c, name, s, reason):
+        """Запись есть, а выложить её не вышло: говорим причину простыми словами (не чаще раза в 10 минут)."""
+        key = (s['name'], s['record']['target'])
+        now = asyncio.get_event_loop().time()
+        if now - self.target_warn.get(key, -1e9) < 600:
+            return
+        self.target_warn[key] = now
+        can, text = await self._target_rights(c, s['record']['target'])
+        who = await self._who(c)
+        try:
+            title = rules.clean_text(getattr(await c.get_entity(int(s['record']['target'])), 'title', '') or '', 80) or str(s['record']['target'])
+        except Exception:
+            title = str(s['record']['target'])
+        self.log(f'«{s["name"]}»: запись видеочата готова, но выложить её в «{title}» не вышло: Telegram ответил {reason}. '
+                 f'Аккаунт {who}. Права в этом чате: {text}. Для канала нужен администратор с правом "Публикация сообщений", '
+                 f'для группы — участник, которому разрешены файлы. Запись не потеряется: хранится до суток, попробую снова.')
+
     async def _can_manage_call(self, c, chat):
         """Может ли аккаунт сейчас управлять видеочатом в этом чате (создатель или администратор с правом)."""
         try:
@@ -492,15 +575,16 @@ class Engine:
             if m.media and (m.audio or m.video or m.voice or m.document) and m.id not in sent:
                 found.append(m)
         if not found:
-            return False
+            return 'missing'
         m = found[-1]                                   # самая ранняя из подходящих
         title = self.chat_titles.get(chat) or chat
         cap = rules.clean_text(f'🎙 Запись видеочата — {title}', 200)
-        if await self._send(name, s, cfg['target'], cap, None, m.media):
+        if await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
             sent.append(m.id)
             self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
-            return True
-        return False
+            return 'sent'
+        await self._warn_target(c, name, s, self.send_err or 'отказом отправки')
+        return 'blocked'
 
     async def _start_recording(self, c, s, chat, call, now_ts, k, st):
         cfg = s['record']
@@ -535,6 +619,13 @@ class Engine:
     async def _record_tick(self, name, s, now_ts):
         c = self.clients[name]
         cfg = s['record']
+        if cfg.get('target'):
+            try:
+                await self._check_target(c, s, now_ts)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass                                    # справочная проверка никогда не должна ломать запись
         for chat in s['chats']:
             if (s['name'], chat) in self.rec_dead:
                 # Не ждём перезапуска: раз в 2 минуты смотрим, не выдали ли аккаунту права
@@ -603,7 +694,14 @@ class Engine:
                 # 4) выкладываем записи завершённых отрезков
                 keep = []
                 for seg in st['pend']:
-                    if await self._deliver_recording(name, s, chat, seg, st['sent']):
+                    res = await self._deliver_recording(name, s, chat, seg, st['sent'])
+                    if res == 'sent':
+                        continue
+                    if res == 'blocked':                # запись есть, выложить не вышло — не теряем её сутки
+                        if now_ts - seg['ended'] > 86400:
+                            self.log(f'«{s["name"]}»: запись видеочата из {chat} так и не удалось выложить за сутки — убираю.')
+                            continue
+                        keep.append(seg)
                         continue
                     if now_ts - seg['ended'] > cfg['waitMin'] * 60:
                         self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {cfg["waitMin"]} мин.')
