@@ -162,6 +162,52 @@ class Rec(T):
         self.assertNotIn(('r', '-100777'), e.rec_dead)
         self.assertTrue(any('права' in l and 'продолжаю' in l for l in logs))
         self.assertTrue(fc.toggled)
+    def test_delivery_blocked_keeps_recording_and_says_why(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
+        fc.call = None; self.tick(e, s, t0 + 300)
+        fc.saved = [msg(11, t0 + 350)]
+        async def deny(ent, file, caption=None, reply_to=None): raise errors.ChatWriteForbiddenError(request=None)
+        ok_send = fc.send_file; fc.send_file = deny
+        self.tick(e, s, t0 + 400)
+        self.assertNotIn(('r', '-100888'), e.dead)                                     # цель не отключена навсегда
+        self.assertTrue(any('выложить её' in l and 'не вышло' in l for l in logs))
+        self.assertFalse(any('не появилась' in l for l in logs))                       # запись есть — это не «не появилась»
+        self.tick(e, s, t0 + 400 + 31 * 60)                                            # дольше «ждать запись» — но запись не теряем
+        self.assertFalse(any('не появилась' in l for l in logs))
+        fc.send_file = ok_send                                                         # права выдали
+        self.tick(e, s, t0 + 400 + 32 * 60)
+        self.assertEqual(len(fc.sent), 1)
+    def test_target_rights_messages(self):
+        e, logs = mk()
+        class C:
+            def __init__(self, ent, perm): self.ent = ent; self.perm = perm
+            async def get_entity(self, i): return self.ent
+            async def get_permissions(self, ent, who):
+                if isinstance(self.perm, Exception): raise self.perm
+                return self.perm
+        P = types.SimpleNamespace
+        chan = Channel(id=1, title='Канал', photo=None, date=None, broadcast=True, access_hash=1)
+        grp = Channel(id=2, title='Группа', photo=None, date=None, megagroup=True, access_hash=2)
+        r = lambda ent, perm: self.run_(e, e._target_rights(C(ent, perm), '-1001'))
+        self.assertFalse(r(chan, P(is_creator=False, is_admin=False, post_messages=False, is_banned=False, has_left=False))[0])
+        self.assertFalse(r(chan, P(is_creator=False, is_admin=True, post_messages=False, is_banned=False, has_left=False))[0])
+        self.assertTrue(r(chan, P(is_creator=False, is_admin=True, post_messages=True, is_banned=False, has_left=False))[0])
+        self.assertTrue(r(grp, P(is_creator=False, is_admin=False, post_messages=False, is_banned=False, has_left=False))[0])
+        self.assertFalse(r(grp, P(is_creator=False, is_admin=False, post_messages=False, is_banned=True, has_left=False))[0])
+        grp.default_banned_rights = P(send_messages=False, send_media=True)
+        self.assertFalse(r(grp, P(is_creator=False, is_admin=False, post_messages=False, is_banned=False, has_left=False))[0])
+        self.assertTrue(r(grp, P(is_creator=False, is_admin=True, post_messages=False, is_banned=False, has_left=False))[0])
+        class NotIn(Exception): pass
+        NotIn.__name__ = 'UserNotParticipantError'
+        self.assertFalse(r(grp, NotIn())[0])
+        self.assertIsNone(r(grp, RuntimeError('x'))[0])
+    def test_target_checked_in_advance_once(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.tick(e, s, t0 + 60); self.tick(e, s, t0 + 700)
+        self.assertEqual(sum(1 for l in logs if 'куда выкладывать записи' in l), 1)    # одно и то же не повторяем
     def test_foreign_recording_not_touched(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9); fc.recording = True
