@@ -49,6 +49,9 @@ class T(unittest.TestCase):
         self.assertEqual(fc.sent, [])
     def test_no_dm_api_in_engine(self):
         src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'engine.py'), encoding='utf-8').read()
+        import re as _re
+        for m in _re.finditer(r'get_participants\(', src):      # список участников — только администраторов, не всех людей чата
+            self.assertIn('ChannelParticipantsAdmins', src[m.start():m.start() + 200])
         for forbidden in ('GetParticipants', 'iter_participants', 'JoinChannel', 'ImportChatInvite', 'AddChatUser', 'InviteToChannel', 'JoinGroupCall', 'eval(', 'exec('):
             self.assertNotIn(forbidden, src)
 
@@ -208,6 +211,35 @@ class Rec(T):
         fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
         self.tick(e, s, t0); self.tick(e, s, t0 + 60); self.tick(e, s, t0 + 700)
         self.assertEqual(sum(1 for l in logs if 'куда выкладывать записи' in l), 1)    # одно и то же не повторяем
+    def test_denial_lists_admins_and_same_title_chats(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9)
+        P = types.SimpleNamespace
+        async def get_me(): return P(id=111, first_name='Облако', last_name=None, username=None)
+        async def get_participants(ent, limit=None, filter=None):
+            return [P(id=222, first_name='D00', last_name=None, username='d00', participant=P(admin_rights=P(manage_call=True))),
+                    P(id=333, first_name='Создатель', last_name=None, username=None, participant=type('ChannelParticipantCreator', (), {})())]
+        async def iter_dd(limit=None):
+            yield P(id=-100999, entity=P(title='Наш чат', admin_rights=P(manage_call=True), creator=False))
+            yield P(id=-100777, entity=P(title='Наш чат', admin_rights=None, creator=False))
+        fc.get_me = get_me; fc.get_participants = get_participants; fc.iter_dialogs = iter_dd
+        fc.toggle_err = errors.ChatAdminRequiredError(request=None)
+        self.tick(e, s, 1_800_000_000)
+        txt = '\n'.join(logs)
+        self.assertIn('Облачного аккаунта НЕТ среди администраторов', txt)
+        self.assertIn('id 222', txt); self.assertIn('[создатель]', txt)
+        self.assertIn('есть другие чаты с таким же названием', txt); self.assertIn('id -100999', txt)
+    def test_denial_says_account_is_admin_when_listed(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9)
+        P = types.SimpleNamespace
+        async def get_me(): return P(id=111, first_name='Облако', last_name=None, username=None)
+        async def get_participants(ent, limit=None, filter=None):
+            return [P(id=111, first_name='Облако', last_name=None, username=None, participant=P(admin_rights=P(manage_call=False)))]
+        fc.get_me = get_me; fc.get_participants = get_participants
+        fc.toggle_err = errors.ChatAdminRequiredError(request=None)
+        self.tick(e, s, 1_800_000_000)
+        self.assertIn('Облачный аккаунт ЕСТЬ среди администраторов', '\n'.join(logs))
     def test_foreign_recording_not_touched(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(); fc.call = InputGroupCall(id=5, access_hash=9); fc.recording = True

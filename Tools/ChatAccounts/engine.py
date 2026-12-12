@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
 from telethon.tl import functions
-from telethon.tl.types import User, Channel
+from telethon.tl.types import User, Channel, ChannelParticipantsAdmins
 
 import rules
 import store
@@ -543,6 +543,52 @@ class Engine:
                  f'Аккаунт {who}. Права в этом чате: {text}. Для канала нужен администратор с правом "Публикация сообщений", '
                  f'для группы — участник, которому разрешены файлы. Запись не потеряется: хранится до суток, попробую снова.')
 
+    async def _chat_admins(self, c, chat, me_id):
+        """Кто на самом деле администратор этого чата (только администраторы, не все участники): имя, номер, право на видеочаты."""
+        try:
+            ent = await c.get_entity(int(chat))
+            lst = await c.get_participants(ent, limit=30, filter=ChannelParticipantsAdmins())
+        except Exception as e:
+            return f'список администраторов получить не удалось ({type(e).__name__})'
+        out = []; found = False
+        for u in list(lst)[:15]:
+            name = ' '.join(x for x in [getattr(u, 'first_name', None), getattr(u, 'last_name', None)] if x) or '—'
+            part = getattr(u, 'participant', None)
+            tag = ''
+            if type(part).__name__ == 'ChannelParticipantCreator':
+                tag = ' [создатель]'
+            elif getattr(part, 'admin_rights', None) is not None:
+                tag = ' [видеочаты: да]' if getattr(part.admin_rights, 'manage_call', False) else ' [видеочаты: нет]'
+            if getattr(u, 'id', None) == me_id:
+                found = True
+            out.append(f'«{name}» @{getattr(u, "username", None) or "—"} id {getattr(u, "id", "?")}{tag}')
+        head = ('Облачный аккаунт ЕСТЬ среди администраторов этого чата' if found else
+                'Облачного аккаунта НЕТ среди администраторов этого чата: права выданы кому-то другому')
+        return f'{head}. Администраторы: ' + ('; '.join(out) or 'список пуст')
+
+    async def _same_title_chats(self, c, chat, title):
+        """Другие чаты аккаунта с таким же названием (частая путаница: выбрали не тот чат)."""
+        out = []
+        try:
+            async for d in c.iter_dialogs(limit=300):
+                if str(d.id) == str(chat):
+                    continue
+                ent = d.entity
+                t = (getattr(ent, 'title', '') or '').strip()
+                if not t or t.lower() != title.strip().lower():
+                    continue
+                ar = getattr(ent, 'admin_rights', None)
+                if getattr(ent, 'creator', False):
+                    st = 'создатель'
+                elif ar is not None:
+                    st = 'администратор, видеочаты: ' + ('да' if getattr(ar, 'manage_call', False) else 'нет')
+                else:
+                    st = 'обычный участник'
+                out.append(f'«{t}» id {d.id}: {st}')
+        except Exception:
+            return ''
+        return '; '.join(out[:5])
+
     async def _can_manage_call(self, c, chat):
         """Может ли аккаунт сейчас управлять видеочатом в этом чате (создатель или администратор с правом)."""
         try:
@@ -722,6 +768,16 @@ class Engine:
                 self.log(f'«{s["name"]}»: аккаунт {who} в чате «{title}» ({chat}) НЕ может управлять видеочатом: Telegram ответил {type(e).__name__} '
                          f'на шаге "{step}". Права этого аккаунта в чате: {rights}. Нужно право "Управление видеочатами" '
                          f'(в новом Telegram — "Управление трансляциями"). Проверяю снова каждые 2 минуты: как только права появятся, продолжу сам.')
+                try:
+                    me_id = getattr((await c.get_me()), 'id', None)
+                    self.log(f'«{s["name"]}»: ' + await self._chat_admins(c, chat, me_id))
+                    same = await self._same_title_chats(c, chat, title)
+                    if same:
+                        self.log(f'«{s["name"]}»: есть другие чаты с таким же названием — возможно, права выданы в другом: {same}')
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass                                # справочная диагностика никогда не должна ломать работу
             except errors.FloodWaitError as e:
                 self.log(f'«{s["name"]}»: Telegram просит подождать {e.seconds} с — жду.')
                 await asyncio.sleep(min(e.seconds, 600) + 5)
