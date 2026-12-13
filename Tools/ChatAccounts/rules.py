@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'vcmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -145,6 +145,7 @@ def validate(raw):
                        'picture': _picture(rec.get('picture')),
                        'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
                        'timer': bool(rec.get('timer', True)),
+                       'vcmd': bool(rec.get('vcmd', True)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -362,3 +363,60 @@ def timer_title(base, elapsed_s, total_s):
     if room >= 4:
         return f'{pre} · {base[:room - 1].rstrip()}…'
     return pre
+
+
+# ---------- команды в сообщениях видеочата («Сообщение» внизу экрана видеочата) ----------
+VC_MUTE_MAX_DAYS = 7
+VC_MAX_MUTES = 20
+_UNIT = (r'(минут(?:у|ы|ах)?|мин|м|час(?:а|ов)?|ч|дн(?:я|ей)?|день|сут(?:ки|ок)?|д|нед(?:ели|елю|ель)?|н|'
+         r'minutes?|min|m|hours?|h|days?|d|weeks?|w)')
+_SPAN_RE = re.compile(r'^(\d{1,6})\s*(?:' + _UNIT + r'(?![a-zа-яё]))?', re.I)
+_SPAN_WORDS = ((re.compile(r'^полтора\s+часа(?![a-zа-яё])', re.I), 5400), (re.compile(r'^пол-?часа(?![a-zа-яё])', re.I), 1800),
+               (re.compile(r'^час(?![a-zа-яё])', re.I), 3600), (re.compile(r'^(?:сутки|день)(?![a-zа-яё])', re.I), 86400),
+               (re.compile(r'^недел[юя](?![a-zа-яё])', re.I), 7 * 86400))
+
+
+def parse_span(text, default_min=60):
+    """Срок в начале строки: «30», «2 часа», «полчаса», «1д», «сутки». Возвращает (секунды, остаток) или None.
+    Не меньше минуты, не больше VC_MUTE_MAX_DAYS суток."""
+    t = (text or '').strip()
+    cap = lambda sec: max(60, min(int(sec), VC_MUTE_MAX_DAYS * 86400))
+    if not t:
+        return cap(default_min * 60), ''
+    for rx, sec in _SPAN_WORDS:
+        m = rx.match(t)
+        if m:
+            return cap(sec), t[m.end():].strip()
+    m = _SPAN_RE.match(t)
+    if not m:
+        return None
+    u = (m.group(2) or 'м').lower()
+    mult = 3600 if re.match(r'^(ч|час|h|hour)', u) else 86400 if re.match(r'^(д|дн|день|сут|d|day)', u) else 7 * 86400 if re.match(r'^(н|нед|w|week)', u) else 60
+    return cap(int(m.group(1)) * mult), t[m.end():].strip()
+
+
+_VC_CMD = re.compile(r'^\s*(/?)(mute|unmute|mutes|мут|замутить|размут|размутить|муты)(?:@\w+)?(?:\s+([\s\S]*))?$', re.I)
+_VC_TARGET = re.compile(r'^(@[A-Za-z0-9_]{3,32}|\d{5,15})(?=\s|$)')
+
+
+def parse_vc_command(text):
+    """Команда из сообщения видеочата → {'cmd': 'mute'|'unmute'|'list', 'target', 'sec', 'reason'} или None (обычная болтовня).
+    /mute @ник 30 · /mute 123456789 2 часа за спам · мут @ник полчаса · /unmute @ник · /mutes.
+    Без косой черты команда принимается только вместе с ником или номером — чтобы слово «мут» в разговоре ничего не включало."""
+    m = _VC_CMD.match(str(text or '')[:400])
+    if not m:
+        return None
+    slash, word, rest = m.group(1), m.group(2).lower(), (m.group(3) or '').strip()
+    if word in ('mutes', 'муты'):
+        return {'cmd': 'list'} if slash else None
+    tm = _VC_TARGET.match(rest)
+    if not tm:
+        return None
+    target = tm.group(1)
+    rest = rest[tm.end():].strip()
+    if word in ('unmute', 'размут', 'размутить'):
+        return {'cmd': 'unmute', 'target': target}
+    sp = parse_span(rest, 60)
+    if sp is None:
+        return {'cmd': 'bad', 'target': target}
+    return {'cmd': 'mute', 'target': target, 'sec': sp[0], 'reason': clean_text(sp[1], 100)}
