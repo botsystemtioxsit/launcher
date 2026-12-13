@@ -410,6 +410,22 @@ class Rec(T):
         self.vc_say(e, fc, '/who', admin=False, sender=424242, s=s)               # владелец: не админ ни в Telegram, ни в чате
         self.assertTrue(any('1 Вася' in x for x in fc.said))
         n = len(fc.said); self.vc_say(e, fc, '/who', admin=False, sender=555555, s=s); self.assertEqual(len(fc.said), n)
+    def test_voice_chat_owner_is_unmuted_at_once(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, owners=['424242']); self.tick(e, s, 1_800_000_000)
+        from telethon.tl.types import UpdateGroupCallParticipants, GroupCallParticipant, PeerUser
+        def upd(uid, muted=True, can_self=False, left=False):
+            return UpdateGroupCallParticipants(call=fc.call, participants=[GroupCallParticipant(peer=PeerUser(uid), date=datetime.now(timezone.utc), source=1, muted=muted,
+                                               can_self_unmute=can_self, left=left)], version=1)
+        h = e._vc_owner_unmute_handler('a', s)
+        self.run_(e, h(upd(424242)))                                           # владельца заглушили — возвращаем
+        self.assertEqual(fc.edits[-1], (424242, False)); self.assertTrue(any('владельца проекта заглушили' in l for l in logs))
+        n = len(fc.edits)
+        self.run_(e, h(upd(424242, can_self=True)))                            # сам выключил микрофон — не трогаем
+        self.run_(e, h(upd(424242, muted=False))); self.run_(e, h(upd(555555)))   # не заглушён / не владелец
+        self.assertEqual(len(fc.edits), n)
+        fc.people = []; self.vc_say(e, fc, '/mute 424242 30', s=s)               # владельца командой заглушить нельзя
+        self.assertTrue(any('Владельца проекта заглушить нельзя' in x for x in fc.said)); self.assertEqual(len(fc.edits), n)
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))

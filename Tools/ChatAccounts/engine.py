@@ -354,6 +354,8 @@ class Engine:
         rec = s.get('record') or {}
         if rec.get('enabled') and rec.get('manage') and rec.get('vcmd', True):
             client.add_event_handler(self._vc_handler(name, s), events.Raw(types=types.UpdateGroupCallMessage))
+            if (rec.get('owners') or []):
+                client.add_event_handler(self._vc_owner_unmute_handler(name, s), events.Raw(types=types.UpdateGroupCallParticipants))
             if name not in self.vc_diag:
                 self.vc_diag.add(name)
                 client.add_event_handler(self._vc_diag_handler(s), events.Raw())
@@ -883,6 +885,44 @@ class Engine:
     async def _vc_mute_one(self, c, call, peer, muted):
         await c(functions.phone.EditGroupCallParticipantRequest(call=call, participant=peer, muted=muted))
 
+    def _vc_owner_unmute_handler(self, name, s):
+        """Владельца проекта заглушили в видеочате обычным способом (администратор нажал «Отключить микрофон») — сразу снимаем."""
+        async def h(u):
+            try:
+                if not self.running or not isinstance(u, types.UpdateGroupCallParticipants):
+                    return
+                owners = (s.get('record') or {}).get('owners') or []
+                hit = []
+                for p in (getattr(u, 'participants', None) or []):
+                    uid = getattr(getattr(p, 'peer', None), 'user_id', None)
+                    if uid is not None and str(uid) in owners and getattr(p, 'muted', False) and not getattr(p, 'can_self_unmute', False) \
+                            and not getattr(p, 'left', False):
+                        hit.append(p)
+                if not hit:
+                    return
+                chat, st = self._vc_state(s, getattr(u.call, 'id', None))
+                if st is None:
+                    return
+                c = self.clients.get(name)
+                if c is None:
+                    return
+                for p in hit:
+                    peer = types.InputPeerUser(int(p.peer.user_id), 0)
+                    try:
+                        peer = await c.get_input_entity(int(p.peer.user_id))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass
+                    st.setdefault('vm', {}).pop(str(p.peer.user_id), None)
+                    await self._vc_mute_one(c, u.call, peer, False)
+                    self.log(f'«{s["name"]}»: владельца проекта заглушили в видеочате — микрофон возвращён.')
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: не удалось вернуть микрофон владельцу проекта — {type(e).__name__}.')
+        return h
+
     def _vc_diag_handler(self, s):
         """Одна строка в журнал на каждый вид обновлений про видеочаты — видно, что Telegram вообще присылает аккаунту."""
         async def h(u):
@@ -1025,6 +1065,9 @@ class Engine:
                     return
                 if uid == getattr(me, 'id', None) or uid == sender:
                     await self._vc_say(c, u.call, 'Себя и служебный аккаунт отключать нельзя.')
+                    return
+                if str(uid) in (s.get('record') or {}).get('owners', []):
+                    await self._vc_say(c, u.call, 'Владельца проекта заглушить нельзя.')
                     return
                 key = str(uid)
                 if cmd['cmd'] == 'unmute':
