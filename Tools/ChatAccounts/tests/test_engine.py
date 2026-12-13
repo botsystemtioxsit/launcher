@@ -273,10 +273,10 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_800_000_000
         self.tick(e, s, t0)                                       # создан: в названии «идёт 0:00»
-        self.assertEqual(fc.titles, ['Наш чат · идёт 0:00 · перезапуск через 3:00'])
+        self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00 · Наш чат'])
         self.tick(e, s, t0 + 30); self.assertEqual(len(fc.titles), 1)       # то же самое — второй раз не пишем
         self.tick(e, s, t0 + 3700)
-        self.assertEqual(fc.titles[-1], 'Наш чат · идёт 1:01 · перезапуск через 1:59')
+        self.assertEqual(fc.titles[-1], '⏳ До перезапуска 1:59 · Наш чат')
         n = len(fc.titles); self.tick(e, s, t0 + 3710); self.assertEqual(len(fc.titles), n)   # не чаще раза в минуту
     def test_title_timer_off_and_failure(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -475,15 +475,16 @@ class DropClientTests(T):
 
 class TitleText(unittest.TestCase):
     def test_format_and_limits(self):
-        self.assertEqual(rules.timer_title('Эфир', 0, 10800), 'Эфир · идёт 0:00 · перезапуск через 3:00')
-        self.assertEqual(rules.timer_title('Эфир', 5400, 10800), 'Эфир · идёт 1:30 · перезапуск через 1:30')
-        self.assertEqual(rules.timer_title('Эфир', 90, 0), 'Эфир · идёт 0:01')
-        self.assertEqual(rules.timer_title('Эфир', 20000, 10800), 'Эфир · идёт 5:33 · перезапуск через 0:00')
+        self.assertEqual(rules.timer_title('Эфир', 0, 10800), '⏳ До перезапуска 3:00 · Эфир')
+        self.assertEqual(rules.timer_title('Эфир', 5400, 10800), '⏳ До перезапуска 1:30 · Эфир')
+        self.assertEqual(rules.timer_title('Эфир', 90, 0), '⏱ Идёт 0:01 · Эфир')
+        self.assertEqual(rules.timer_title('Эфир', 20000, 10800), '⏳ До перезапуска 0:00 · Эфир')
+        self.assertEqual(rules.timer_title('', 60, 10800), '⏳ До перезапуска 2:59')
         for base in ('', 'а' * 30, 'б' * 200):
             for el in (0, 59, 3600, 99999):
                 t = rules.timer_title(base, el, 10800)
                 self.assertLessEqual(len(t), rules.TITLE_MAX)
-        self.assertTrue(rules.timer_title('б' * 200, 60, 10800).endswith('идёт 0:01 · перезапуск через 2:59'))
+                self.assertTrue(t.startswith('⏳ До перезапуска'))     # счётчик спереди — не обрезается
     def test_default_restart_is_three_hours(self):
         s = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
                             'record': {'enabled': True, 'target': '-100888', 'manage': True}})

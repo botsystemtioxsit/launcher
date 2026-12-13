@@ -346,19 +346,19 @@ def _hm(seconds):
 
 
 def timer_title(base, elapsed_s, total_s):
-    """Название видеочата со счётчиком времени: «Название · идёт 1:23 · перезапуск через 1:37» (не длиннее TITLE_MAX)."""
+    """Название видеочата: счётчик СПЕРЕДИ, чтобы он был виден, даже когда Telegram обрезает длинное название:
+    «⏳ До перезапуска 2:41 · Название» (не длиннее TITLE_MAX)."""
     base = ' '.join(str(base or '').split())
     if total_s and total_s > 0:
         left = max(0, total_s - max(0, int(elapsed_s)))
-        long_ = f' · идёт {_hm(elapsed_s)} · перезапуск через {_hm(left + 59)}'
-        short = f' · {_hm(elapsed_s)} / {_hm(total_s)}'
+        pre = f'⏳ До перезапуска {_hm(left + 59)}'
     else:
-        long_ = f' · идёт {_hm(elapsed_s)}'
-        short = f' · {_hm(elapsed_s)}'
-    for suf in (long_, short):
-        room = TITLE_MAX - len(suf)
-        if len(base) <= room:
-            return base + suf
-        if room >= 10:
-            return base[:room - 1].rstrip() + '…' + suf
-    return (base[:TITLE_MAX - len(short) - 1] + '…' + short)[:TITLE_MAX]
+        pre = f'⏱ Идёт {_hm(elapsed_s)}'
+    if not base:
+        return pre
+    room = TITLE_MAX - len(pre) - 3
+    if len(base) <= room:
+        return f'{pre} · {base}'
+    if room >= 4:
+        return f'{pre} · {base[:room - 1].rstrip()}…'
+    return pre
