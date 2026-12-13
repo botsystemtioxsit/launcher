@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 60, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -144,8 +144,9 @@ def validate(raw):
                        'join': bool(rec.get('join', False)),
                        'picture': _picture(rec.get('picture')),
                        'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
+                       'timer': bool(rec.get('timer', True)),
                        'restartMin': 0}
-        rm = _int(rec.get('restartMin', 60), 0, 720, 'перезапуск видеочата, минут')
+        rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
             raise ScriptError(f'«перезапуск видеочата»: впишите 0 (не перезапускать) или число от {RESTART_MIN} до 720 минут')
         if s['record']['manage']:
@@ -334,3 +335,30 @@ def split_phone(text):
     if digits.startswith('8') and len(digits) == 11:
         return '7', digits[1:]
     return '', digits
+
+
+TITLE_MAX = 64          # длина названия видеочата в Telegram
+
+
+def _hm(seconds):
+    m = max(0, int(seconds)) // 60
+    return f'{m // 60}:{m % 60:02d}'
+
+
+def timer_title(base, elapsed_s, total_s):
+    """Название видеочата со счётчиком времени: «Название · идёт 1:23 · перезапуск через 1:37» (не длиннее TITLE_MAX)."""
+    base = ' '.join(str(base or '').split())
+    if total_s and total_s > 0:
+        left = max(0, total_s - max(0, int(elapsed_s)))
+        long_ = f' · идёт {_hm(elapsed_s)} · перезапуск через {_hm(left + 59)}'
+        short = f' · {_hm(elapsed_s)} / {_hm(total_s)}'
+    else:
+        long_ = f' · идёт {_hm(elapsed_s)}'
+        short = f' · {_hm(elapsed_s)}'
+    for suf in (long_, short):
+        room = TITLE_MAX - len(suf)
+        if len(base) <= room:
+            return base + suf
+        if room >= 10:
+            return base[:room - 1].rstrip() + '…' + suf
+    return (base[:TITLE_MAX - len(short) - 1] + '…' + short)[:TITLE_MAX]

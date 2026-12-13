@@ -79,6 +79,8 @@ class RecClient:
             self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
         if n == 'DiscardGroupCallRequest':
             self.discarded = getattr(self, 'discarded', 0) + 1; self.stale = getattr(self, 'stale_reads', 0); self.stale_call = self.call; self.call = None; self.recording = False; return None
+        if n == 'EditGroupCallTitleRequest':
+            req._bytes(); self.titles = getattr(self, 'titles', []) + [req.title]; return None
         if n == 'CheckChatInviteRequest':
             return self.invite
         if n == 'ToggleGroupCallRecordRequest':
@@ -267,6 +269,29 @@ class Rec(T):
         fc.saved = [msg(21, t0 + 3650), msg(22, t0 + 7350)]
         self.tick(e, s, t0 + 7400)
         self.assertEqual(len(fc.sent), 2); self.assertEqual(fc.created, 3)
+    def test_title_timer(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_800_000_000
+        self.tick(e, s, t0)                                       # создан: в названии «идёт 0:00»
+        self.assertEqual(fc.titles, ['Наш чат · идёт 0:00 · перезапуск через 3:00'])
+        self.tick(e, s, t0 + 30); self.assertEqual(len(fc.titles), 1)       # то же самое — второй раз не пишем
+        self.tick(e, s, t0 + 3700)
+        self.assertEqual(fc.titles[-1], 'Наш чат · идёт 1:01 · перезапуск через 1:59')
+        n = len(fc.titles); self.tick(e, s, t0 + 3710); self.assertEqual(len(fc.titles), n)   # не чаще раза в минуту
+    def test_title_timer_off_and_failure(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); t0 = 1_800_000_000
+        self.tick(e, rscript(manage=True, timer=False), t0); self.assertFalse(getattr(fc, 'titles', []))
+        e2, logs2 = mk(); fc2 = RecClient(); self.setup_(e2, fc2)
+        async def boom(req, _o=fc2.__call__):
+            if type(req).__name__ == 'EditGroupCallTitleRequest': raise RuntimeError('нет')
+            return await _o(req)
+        class W:
+            def __getattr__(self, k): return getattr(fc2, k)
+            async def __call__(self, req): return await boom(req)
+        e2.clients['a'] = W()
+        self.tick(e2, rscript(manage=True), t0)                   # сбой названия не ломает запись
+        self.assertEqual(len(fc2.toggled), 1); self.assertTrue(any('название видеочата' in l for l in logs2))
     def test_restart_starts_new_call_in_same_tick(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
@@ -446,3 +471,20 @@ class DropClientTests(T):
         self.assertEqual((e.clients, e.locks, e.tgcs, e.joined, e.pics), ({}, {}, {}, set(), {}))
         self.assertEqual(C.disc, 1)
         self.run_(e, e.drop_client('a'))                      # второй раз — ничего не ломается
+
+
+class TitleText(unittest.TestCase):
+    def test_format_and_limits(self):
+        self.assertEqual(rules.timer_title('Эфир', 0, 10800), 'Эфир · идёт 0:00 · перезапуск через 3:00')
+        self.assertEqual(rules.timer_title('Эфир', 5400, 10800), 'Эфир · идёт 1:30 · перезапуск через 1:30')
+        self.assertEqual(rules.timer_title('Эфир', 90, 0), 'Эфир · идёт 0:01')
+        self.assertEqual(rules.timer_title('Эфир', 20000, 10800), 'Эфир · идёт 5:33 · перезапуск через 0:00')
+        for base in ('', 'а' * 30, 'б' * 200):
+            for el in (0, 59, 3600, 99999):
+                t = rules.timer_title(base, el, 10800)
+                self.assertLessEqual(len(t), rules.TITLE_MAX)
+        self.assertTrue(rules.timer_title('б' * 200, 60, 10800).endswith('идёт 0:01 · перезапуск через 2:59'))
+    def test_default_restart_is_three_hours(self):
+        s = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
+                            'record': {'enabled': True, 'target': '-100888', 'manage': True}})
+        self.assertEqual(s['record']['restartMin'], 180); self.assertTrue(s['record']['timer'])
