@@ -273,11 +273,15 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_800_000_000
         self.tick(e, s, t0)                                       # создан: в названии «идёт 0:00»
-        self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00 · Наш чат'])
+        self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00'])
         self.tick(e, s, t0 + 30); self.assertEqual(len(fc.titles), 1)       # то же самое — второй раз не пишем
         self.tick(e, s, t0 + 3700)
-        self.assertEqual(fc.titles[-1], '⏳ До перезапуска 1:59 · Наш чат')
+        self.assertEqual(fc.titles[-1], '⏳ До перезапуска 1:59')
         n = len(fc.titles); self.tick(e, s, t0 + 3710); self.assertEqual(len(fc.titles), n)   # не чаще раза в минуту
+    def test_title_timer_keeps_own_title(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); self.tick(e, rscript(manage=True, title='Эфир'), 1_800_000_000)
+        self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00 · Эфир'])
     def test_title_timer_off_and_failure(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); t0 = 1_800_000_000

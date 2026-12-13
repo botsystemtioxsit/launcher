@@ -658,7 +658,7 @@ class Engine:
             st['titleFor'] = call.id; st['titleText'] = ''; st['titleAt'] = 0
         if now_ts < st.get('titleAt', 0):
             return
-        base = cfg['title'] or self.chat_titles.get(str(chat)) or ''
+        base = cfg['title'] or ''          # название чата не подставляем: в заголовке видеочата должен быть виден только счётчик
         title = rules.timer_title(base, now_ts - cur['started'], (cfg.get('restartMin') or 0) * 60)
         if title == st.get('titleText'):
             return
