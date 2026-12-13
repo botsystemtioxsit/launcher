@@ -52,6 +52,7 @@ def explain(exc):
 
 
 RECORD_CHAT_GAP = (1.0, 3.0)        # пауза между проверками разных чатов
+TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
 
@@ -647,6 +648,33 @@ class Engine:
             st['cur'] = {'call': call.id, 'started': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
 
+    async def _update_title(self, c, s, chat, call, st, now_ts):
+        """Пишет в название видеочата, сколько он идёт и когда перезапуск. Любой сбой — только запись в журнал, запись видеочата не страдает."""
+        cfg = s['record']; cur = st.get('cur') or {}
+        if not (cfg.get('timer') and cfg.get('manage') and call is not None and cur.get('started') and not cur.get('foreign')
+                and cur.get('call') == call.id):
+            return
+        if st.get('titleFor') != call.id:
+            st['titleFor'] = call.id; st['titleText'] = ''; st['titleAt'] = 0
+        if now_ts < st.get('titleAt', 0):
+            return
+        base = cfg['title'] or self.chat_titles.get(str(chat)) or ''
+        title = rules.timer_title(base, now_ts - cur['started'], (cfg.get('restartMin') or 0) * 60)
+        if title == st.get('titleText'):
+            return
+        try:
+            await c(functions.phone.EditGroupCallTitleRequest(call=call, title=title))
+        except asyncio.CancelledError:
+            raise
+        except errors.FloodWaitError as e:
+            st['titleAt'] = now_ts + int(getattr(e, 'seconds', 60) or 60) + 5
+            return
+        except Exception as e:
+            st['titleAt'] = now_ts + 600
+            self.log(f'«{s["name"]}»: не удалось написать время в название видеочата ({type(e).__name__}) — повторю через 10 минут.')
+            return
+        st['titleText'] = title; st['titleAt'] = now_ts + TITLE_EVERY_S
+
     async def _create_call(self, c, s, chat, st):
         """Создаёт видеочат и возвращает его (после завершения старого Telegram ещё пару секунд показывает прежний — ждём новый)."""
         cfg = s['record']
@@ -737,6 +765,8 @@ class Engine:
                         if cfg.get('join'):
                             await self._join_call(name, s, chat)
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
+                # 3б) счётчик времени в названии видеочата
+                await self._update_title(c, s, chat, call, st, now_ts)
                 # 4) выкладываем записи завершённых отрезков
                 keep = []
                 for seg in st['pend']:
