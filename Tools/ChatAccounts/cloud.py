@@ -220,6 +220,12 @@ def fetch_worker(token_fn=None, opener=None):
                 continue
             if v['account'] in accounts:
                 scripts.append(v)
+    # Владельцы проекта (OWNER_IDS Worker'а) могут давать команды в сообщениях видеочата, даже не будучи администраторами чата
+    own = rules._owner_ids(sc.get('owners'))
+    for v in scripts:
+        rec = v.get('record') or {}
+        if rec.get('enabled') and own:
+            rec['owners'] = rules._owner_ids(list(rec.get('owners') or []) + own)
     return accounts, scripts          # скриптов может ещё не быть: облако тогда ждёт и отвечает на запросы списка чатов
 
 
