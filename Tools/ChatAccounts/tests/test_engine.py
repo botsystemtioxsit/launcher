@@ -67,6 +67,11 @@ class RecClient:
         self.ents = {-100777: Channel(id=777, title='Наш чат', photo=None, date=None, megagroup=True, access_hash=1),
                      -100888: Channel(id=888, title='Куда', photo=None, date=None, megagroup=True, access_hash=2)}
     async def get_entity(self, i): return self.ents[i]
+    async def get_me(self): return User(id=1, is_self=True)
+    async def get_input_entity(self, t):
+        from telethon.tl.types import InputPeerUser
+        if t == '@ghost': raise ValueError('нет такого')
+        return InputPeerUser(abs(hash(t)) % 10**8 + 10**6 if isinstance(t, str) else t, 7)
     async def __call__(self, req):
         n = type(req).__name__
         if n == 'GetFullChannelRequest':
@@ -79,6 +84,12 @@ class RecClient:
             self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
         if n == 'DiscardGroupCallRequest':
             self.discarded = getattr(self, 'discarded', 0) + 1; self.stale = getattr(self, 'stale_reads', 0); self.stale_call = self.call; self.call = None; self.recording = False; return None
+        if n == 'EditGroupCallParticipantRequest':
+            req._bytes(); self.edits = getattr(self, 'edits', []) + [(req.participant.user_id, req.muted)]
+            if getattr(self, 'absent', None) == req.participant.user_id: raise errors.RPCError(request=req, message='GROUPCALL_PARTICIPANT_MISSING', code=400)
+            return None
+        if n == 'SendGroupCallMessageRequest':
+            req._bytes(); self.said = getattr(self, 'said', []) + [req.message.text]; return None
         if n == 'EditGroupCallTitleRequest':
             req._bytes(); self.titles = getattr(self, 'titles', []) + [req.title]; return None
         if n == 'CheckChatInviteRequest':
@@ -269,6 +280,58 @@ class Rec(T):
         fc.saved = [msg(21, t0 + 3650), msg(22, t0 + 7350)]
         self.tick(e, s, t0 + 7400)
         self.assertEqual(len(fc.sent), 2); self.assertEqual(fc.created, 3)
+    def vc_say(self, e, fc, text, admin=True, sender=77, s=None):
+        from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
+        u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(sender), date=datetime.now(timezone.utc),
+                                   message=TextWithEntities(text=text, entities=[]), from_admin=admin))
+        return self.run_(e, e._vc_handler('a', s)(u))
+    def test_voice_chat_mute_commands(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); t0 = 1_800_000_000
+        self.tick(e, s, t0)                                       # видеочат создан, запись идёт
+        uid = 4242424
+        self.vc_say(e, fc, '/mute 4242424 5 часов за спам', s=s)
+        self.assertEqual(fc.edits[-1], (uid, True))
+        self.assertTrue(any('микрофон отключён на 5 ч.' in x for x in fc.said))
+        self.assertEqual(e.state['rec|r|-100777']['vm'][str(uid)]['until'], t0 + 18000)
+        n = len(fc.edits); clock[0] = t0 + 60; self.tick(e, s, t0 + 60)     # каждую проверку подтверждаем заново
+        self.assertEqual(fc.edits[n:], [(uid, True)])
+        # перезапуск видеочата: в новом отключение подтверждается, а не теряется
+        self.tick(e, s, t0 + 10800 + 5); fc.edits.clear()
+        self.tick(e, s, t0 + 10800 + 65)
+        self.assertEqual(fc.created, 2)
+        self.assertIn((uid, True), fc.edits)                       # в новом видеочате человек снова без микрофона
+    def test_voice_chat_mute_expiry_and_unmute(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        self.vc_say(e, fc, 'мут 5555555 полчаса', s=s)
+        self.assertEqual(fc.edits[-1], (5555555, True))
+        clock[0] = t0 + 1900; self.tick(e, s, t0 + 1900)          # срок вышел — микрофон снова можно включить
+        self.assertEqual(fc.edits[-1], (5555555, False)); self.assertNotIn('5555555', e.state['rec|r|-100777']['vm'])
+        self.vc_say(e, fc, '/mute 6666666 1д', s=s); self.assertEqual(fc.edits[-1], (6666666, True))
+        self.vc_say(e, fc, '/unmute 6666666', s=s); self.assertEqual(fc.edits[-1], (6666666, False))
+        self.assertEqual(e.state['rec|r|-100777']['vm'], {})
+    def test_voice_chat_commands_guards(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
+        self.vc_say(e, fc, '/mute 4242424 30', admin=False, s=s)             # не администратор — игнор
+        self.vc_say(e, fc, '/mute 4242424 30', sender=1, s=s)                # от самого аккаунта — игнор
+        self.vc_say(e, fc, 'мут', s=s); self.vc_say(e, fc, 'это мут всем', s=s)   # болтовня без цели
+        self.vc_say(e, fc, '/mute 77 30', s=s)                              # админ самого себя не отключает (sender=77)
+        self.assertFalse(getattr(fc, 'edits', []))
+        self.vc_say(e, fc, '/mute @ghost 30', s=s); self.assertTrue(any('Не нашёл' in x for x in fc.said))
+        self.vc_say(e, fc, '/mute 4242424 абв', s=s); self.assertTrue(any('Не понял срок' in x for x in fc.said))
+        self.vc_say(e, fc, '/mute 4242424 15', s=s); self.assertEqual(fc.edits[-1], (4242424, True))
+        self.vc_say(e, fc, '/mutes', s=s); self.assertTrue(any('ещё 15 мин.' in x for x in fc.said))
+    def test_voice_chat_mute_person_not_in_call_yet(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); fc.absent = 3333333; self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
+        self.vc_say(e, fc, '/mute 3333333 30', s=s)
+        self.assertTrue(any('как только человек зайдёт' in x for x in fc.said))
+        self.assertIn('3333333', e.state['rec|r|-100777']['vm'])        # запомнено
+        fc.absent = None; self.tick(e, s, 1_800_000_060)                # зашёл — отключаем
+        self.assertEqual(fc.edits[-1], (3333333, True))
     def test_title_timer(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_800_000_000
@@ -475,6 +538,22 @@ class DropClientTests(T):
         self.assertEqual((e.clients, e.locks, e.tgcs, e.joined, e.pics), ({}, {}, {}, set(), {}))
         self.assertEqual(C.disc, 1)
         self.run_(e, e.drop_client('a'))                      # второй раз — ничего не ломается
+
+
+class VcParse(unittest.TestCase):
+    def test_commands(self):
+        P = rules.parse_vc_command
+        self.assertEqual(P('/mute @bob 30 флуд'), {'cmd': 'mute', 'target': '@bob', 'sec': 1800, 'reason': 'флуд'})
+        self.assertEqual(P('/mute 123456789 2 часа')['sec'], 7200)
+        self.assertEqual(P('мут @bob полчаса')['sec'], 1800)
+        self.assertEqual(P('/mute@Some_bot @bob 1д')['sec'], 86400)
+        self.assertEqual(P('/mute @bob')['sec'], 3600)
+        self.assertEqual(P('/mute @bob 999д')['sec'], 7 * 86400)                       # не дольше недели
+        self.assertEqual(P('/unmute @bob'), {'cmd': 'unmute', 'target': '@bob'})
+        self.assertEqual(P('размут 123456789')['cmd'], 'unmute')
+        self.assertEqual(P('/mutes'), {'cmd': 'list'})
+        self.assertEqual(P('/mute @bob абв')['cmd'], 'bad')
+        for x in ('мут', '/mute', 'мутить всех надо', 'муты', 'привет @bob', '/mute 123', ''): self.assertIsNone(P(x), x)
 
 
 class TitleText(unittest.TestCase):

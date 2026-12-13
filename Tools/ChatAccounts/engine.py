@@ -10,11 +10,12 @@ import asyncio
 import os
 import random
 import threading
+import time
 from datetime import datetime, timezone
 
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
-from telethon.tl import functions
+from telethon.tl import functions, types
 from telethon.tl.types import User, Channel, ChannelParticipantsAdmins
 
 import rules
@@ -52,6 +53,10 @@ def explain(exc):
 
 
 RECORD_CHAT_GAP = (1.0, 3.0)        # пауза между проверками разных чатов
+def _now():
+    return time.time()
+
+
 TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
@@ -320,6 +325,9 @@ class Engine:
             self.tasks.append(self.loop.create_task(self._post_loop(name, s)))
         if (s.get('record') or {}).get('enabled'):
             self.tasks.append(self.loop.create_task(self._record_loop(name, s)))
+        rec = s.get('record') or {}
+        if rec.get('enabled') and rec.get('manage') and rec.get('vcmd', True):
+            client.add_event_handler(self._vc_handler(name, s), events.Raw(types=types.UpdateGroupCallMessage))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 
@@ -765,6 +773,8 @@ class Engine:
                         if cfg.get('join'):
                             await self._join_call(name, s, chat)
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
+                # 3а) отключённые командой микрофоны: срок вышел — снять, идёт — подтвердить заново
+                await self._vc_sync(c, s, chat, call, st, now_ts)
                 # 3б) счётчик времени в названии видеочата
                 await self._update_title(c, s, chat, call, st, now_ts)
                 # 4) выкладываем записи завершённых отрезков
@@ -825,6 +835,136 @@ class Engine:
             except Exception as e:
                 self.log(f'«{s["name"]}»: сбой записи видеочата — {e}')
                 await asyncio.sleep(60)
+
+    # ---------- команды в сообщениях видеочата ----------
+    async def _vc_say(self, c, call, text):
+        """Отвечает в сообщения видеочата. Любой сбой — тишина: ответ не важнее самой команды."""
+        try:
+            await c(functions.phone.SendGroupCallMessageRequest(
+                call=call, message=types.TextWithEntities(text=rules.clean_text(text, 200), entities=[]), random_id=random.randint(1, 2 ** 62)))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'не удалось ответить в сообщения видеочата ({type(e).__name__}).')
+
+    async def _vc_mute_one(self, c, call, peer, muted):
+        await c(functions.phone.EditGroupCallParticipantRequest(call=call, participant=peer, muted=muted))
+
+    def _vc_state(self, s, call_id):
+        """Состояние чата, в котором сейчас идёт этот видеочат (или None)."""
+        for chat in s['chats']:
+            st = self.state.get(f'rec|{s["name"]}|{chat}')
+            if st and (st.get('cur') or {}).get('call') == call_id:
+                return chat, st
+        return None, None
+
+    def _vc_handler(self, name, s):
+        async def h(u):
+            try:
+                if not self.running or not isinstance(u, types.UpdateGroupCallMessage):
+                    return
+                m = u.message
+                if not getattr(m, 'from_admin', False):                 # только то, что Telegram сам пометил «от администратора»
+                    return
+                text = getattr(getattr(m, 'message', None), 'text', '') or ''
+                cmd = rules.parse_vc_command(text)
+                if not cmd:
+                    return
+                chat, st = self._vc_state(s, getattr(u.call, 'id', None))
+                if st is None:
+                    return
+                c = self.clients[name]
+                me = await c.get_me()
+                sender = getattr(getattr(m, 'from_id', None), 'user_id', None)
+                if sender is None or sender == getattr(me, 'id', None):
+                    return
+                vm = st.setdefault('vm', {})
+                now_ts = _now()
+                if cmd['cmd'] == 'list':
+                    live = [f'{v.get("name") or k} — ещё {max(1, int((v["until"] - now_ts) // 60))} мин.' for k, v in vm.items() if v['until'] > now_ts]
+                    await self._vc_say(c, u.call, 'Без микрофона: ' + ('; '.join(live[:8]) if live else 'никого.'))
+                    return
+                if cmd['cmd'] == 'bad':
+                    await self._vc_say(c, u.call, 'Не понял срок. Пример: /mute @ник 30 · /mute @ник 2 часа · /mute @ник полчаса')
+                    return
+                try:
+                    tgt = cmd['target']
+                    peer = await c.get_input_entity(tgt if tgt.startswith('@') else int(tgt))
+                    uid = getattr(peer, 'user_id', None)
+                    if uid is None:
+                        raise ValueError('не человек')
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    await self._vc_say(c, u.call, f'Не нашёл такого человека: {cmd["target"]}. Напишите @ник или номер.')
+                    return
+                if uid == getattr(me, 'id', None) or uid == sender:
+                    await self._vc_say(c, u.call, 'Себя и служебный аккаунт отключать нельзя.')
+                    return
+                key = str(uid)
+                if cmd['cmd'] == 'unmute':
+                    vm.pop(key, None); self._save_state()
+                    try:
+                        await self._vc_mute_one(c, u.call, peer, False)
+                    except Exception:
+                        pass
+                    await self._vc_say(c, u.call, f'🔊 {cmd["target"]}: микрофон снова можно включить.')
+                    self.log(f'«{s["name"]}»: администратор снял отключение микрофона в видеочате.')
+                    return
+                if key not in vm and len([1 for v in vm.values() if v['until'] > now_ts]) >= rules.VC_MAX_MUTES:
+                    await self._vc_say(c, u.call, f'Одновременно можно отключить не больше {rules.VC_MAX_MUTES} человек.')
+                    return
+                vm[key] = {'until': int(now_ts + cmd['sec']), 'name': cmd['target'], 'peer': {'id': uid, 'hash': getattr(peer, 'access_hash', 0)}}
+                self._save_state()
+                try:
+                    await self._vc_mute_one(c, u.call, peer, True)
+                    said = f'🔇 {cmd["target"]}: микрофон отключён на {self._fmt_sec(cmd["sec"])}.'
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    said = (f'🔇 {cmd["target"]}: запомнил на {self._fmt_sec(cmd["sec"])} — отключу, как только человек зайдёт в видеочат'
+                            if type(e).__name__ in ('GroupcallParticipantMissingError', 'ParticipantNotFoundError') or 'MISSING' in str(e).upper()
+                            else f'Не получилось отключить {cmd["target"]}: {type(e).__name__}. Нужно право «Управление трансляциями».')
+                await self._vc_say(c, u.call, said)
+                self.log(f'«{s["name"]}»: администратор отключил микрофон человеку в видеочате на {self._fmt_sec(cmd["sec"])}.')
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: команда из сообщений видеочата не выполнилась — {type(e).__name__}.')
+        return h
+
+    @staticmethod
+    def _fmt_sec(sec):
+        if sec >= 86400 and sec % 86400 == 0:
+            return f'{sec // 86400} дн.'
+        if sec >= 3600 and sec % 3600 == 0:
+            return f'{sec // 3600} ч.'
+        return f'{max(1, round(sec / 60))} мин.'
+
+    async def _vc_sync(self, c, s, chat, call, st, now_ts):
+        """В каждой проверке: сроки вышли — снимаем отключение, ещё идут — подтверждаем заново (после перезапуска видеочата
+        и если человек зашёл позже). Сбой одного человека не мешает остальным и записи."""
+        vm = st.get('vm') or {}
+        if not vm or call is None:
+            return
+        for key, v in list(vm.items()):
+            try:
+                peer = types.InputPeerUser(int(v['peer']['id']), int(v['peer'].get('hash') or 0))
+                if v['until'] <= now_ts:
+                    vm.pop(key, None)
+                    try:
+                        await self._vc_mute_one(c, call, peer, False)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass
+                    self.log(f'«{s["name"]}»: срок отключения микрофона вышел — снято.')
+                else:
+                    await self._vc_mute_one(c, call, peer, True)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                continue                                   # человека нет в видеочате — подтвердим при следующей проверке
 
     def _reply_handler(self, name, s):
         async def h(ev):
