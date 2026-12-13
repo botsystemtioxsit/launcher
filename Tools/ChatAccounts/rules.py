@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'profile': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -148,6 +148,7 @@ def validate(raw):
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
+                       'profile': bool(rec.get('profile', True)),
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')),
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
@@ -509,3 +510,13 @@ _RELOAD = re.compile(r'^\s*/?(перезагруз\w*|reload\w*|restart)(\s+(в�
 def is_reload_text(text):
     """Сообщение «перезагрузить» / «reload» / «reloaded» (с косой чертой или без)."""
     return bool(_RELOAD.match(str(text or '')[:60]))
+
+
+# ---------- оформление служебного аккаунта (название, описание, аватарка) ----------
+SERVICE_NAME = 'GS.С авто админ гч'
+SERVICE_BIO = 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат.'
+
+
+def service_bio(version, limit=BIO_MAX):
+    """Описание служебного аккаунта с версией программы в конце."""
+    return bio_with_version(SERVICE_BIO, version, limit)

@@ -67,7 +67,8 @@ class RecClient:
         self.ents = {-100777: Channel(id=777, title='Наш чат', photo=None, date=None, megagroup=True, access_hash=1),
                      -100888: Channel(id=888, title='Куда', photo=None, date=None, megagroup=True, access_hash=2)}
     async def get_entity(self, i): return self.ents[i]
-    async def get_me(self): return User(id=1, is_self=True)
+    async def get_me(self): return User(id=1, is_self=True, first_name=getattr(self, 'first_name', 'Другое имя'))
+    async def upload_file(self, path): return 'f:' + path
     async def get_input_entity(self, t):
         from telethon.tl.types import InputPeerUser
         if t == '@ghost': raise ValueError('нет такого')
@@ -97,7 +98,12 @@ class RecClient:
         if n == 'GetFullUserRequest':
             return types.SimpleNamespace(full_user=types.SimpleNamespace(about=getattr(self, 'about', '')))
         if n == 'UpdateProfileRequest':
-            req._bytes(); self.about = req.about; self.about_sets = getattr(self, 'about_sets', 0) + 1; return None
+            req._bytes(); self.profile_calls = getattr(self, 'profile_calls', []) + [(req.first_name, req.about)]
+            if req.about is not None: self.about = req.about; self.about_sets = getattr(self, 'about_sets', 0) + 1
+            if req.first_name is not None: self.first_name = req.first_name
+            return None
+        if n == 'UploadProfilePhotoRequest':
+            self.photos = getattr(self, 'photos', 0) + 1; return None
         if n == 'GetGroupParticipantsRequest':
             req._bytes()
             if req.ids:                                                      # «я в видеочате?»: участие самого аккаунта
@@ -381,6 +387,15 @@ class Rec(T):
         self.run_(e, e._sync_bio(fc, 'a')); self.assertTrue(fc.about.endswith('v' + E.VERSION)); self.assertNotIn('0.9.1', fc.about)
         fc.about = ''; n = fc.about_sets
         self.run_(e, e._sync_bio(fc, 'a')); self.assertEqual(fc.about_sets, n)          # пустое описание не придумываем
+    def test_service_profile(self):
+        e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'старое описание'
+        self.run_(e, e._apply_profile(fc, 'a'))
+        self.assertEqual(fc.first_name, rules.SERVICE_NAME); self.assertTrue(fc.about.startswith('Служебный аккаунт: запись видеочата.')); self.assertTrue(fc.about.endswith('v' + E.VERSION))
+        self.assertLessEqual(len(fc.about), 70); self.assertEqual(getattr(fc, 'photos', 0), 1)
+        n = len(fc.profile_calls); self.run_(e, e._apply_profile(fc, 'a'))                 # повторный запуск: ничего не меняем и фото не плодим
+        self.assertEqual((len(fc.profile_calls), fc.photos), (n, 1))
+    def test_profile_flag_default_and_off(self):
+        self.assertTrue(rscript()['record']['profile']); self.assertFalse(rscript(profile=False)['record']['profile'])
     def test_bio_text(self):
         self.assertIsNone(rules.bio_with_version('', '1.0.0'))
         self.assertEqual(rules.bio_with_version('Привет v1.2.3', '2.0.0'), 'Привет v2.0.0')
