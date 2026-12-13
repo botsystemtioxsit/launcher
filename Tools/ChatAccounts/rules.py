@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -147,6 +147,7 @@ def validate(raw):
                        'timer': bool(rec.get('timer', True)),
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
+                       'owners': _owner_ids(rec.get('owners')),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -423,6 +424,16 @@ def parse_vc_command(text):
     if sp is None:
         return {'cmd': 'bad', 'target': target}
     return {'cmd': 'mute', 'target': target, 'sec': sp[0], 'reason': clean_text(sp[1], 100)}
+
+
+def _owner_ids(v):
+    """Кому разрешены команды в сообщениях видеочата, даже без прав администратора: до 10 номеров Telegram (только цифры)."""
+    out = []
+    for x in (v if isinstance(v, list) else []):
+        t = str(x).strip()
+        if re.match(r'^\d{5,15}$', t) and t not in out:
+            out.append(t)
+    return out[:10]
 
 
 # ---------- версия программы в описании аккаунта ----------
