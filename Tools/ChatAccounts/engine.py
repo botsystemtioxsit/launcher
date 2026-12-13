@@ -856,15 +856,21 @@ class Engine:
                     call = None
                 elif call is not None:
                     st.pop('dead', None)
-                # «тихие часы»: в это время чат не записываем — свой видеочат завершаем, чужой не трогаем
+                # «Тролль Тайм» (ночной тихий час): запись не ведётся, аккаунт выходит из видеочата; утром зайдёт и включит запись снова
                 quiet = rules.in_quiet(now_ts, cfg.get('tz', 3), cfg.get('quietFrom', ''), cfg.get('quietTo', ''))
                 if quiet and call is not None:
                     cur0 = st['cur']
-                    if cfg.get('manage') and cur0.get('started') and not cur0.get('foreign') and cur0.get('call') == call.id:
-                        await self._end_call(name, c, s, chat, call, st, k, now_ts, 'quiet')
-                        self.log(f'«{s["name"]}»: начались тихие часы — видеочат в {chat} завершён, запись будет выложена.')
-                    else:
-                        await self._leave_call(name, chat)
+                    await self._leave_call(name, chat)
+                    if cur0.get('started') and not cur0.get('foreign') and cur0.get('call') == call.id:
+                        try:
+                            await c(functions.phone.ToggleGroupCallRecordRequest(call, start=False))     # запись остановлена (Telegram пришлёт её в «Избранное»)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as ex:
+                            self.log(f'«{s["name"]}»: Тролль Тайм: не удалось остановить запись — {explain(ex)}')
+                        st['pend'].append({'started': cur0['started'], 'ended': now_ts, 'why': 'quiet'}); st['cur'] = {}
+                        self.state[k] = st; self._save_state()
+                        self.log(f'«{s["name"]}»: начался Тролль Тайм — запись в {chat} остановлена, аккаунт вышел из видеочата. Зайдёт снова, когда время кончится.')
                     call = None
                 # видеочат исчез не по нашему решению — его завершили вручную: сразу сообщаем в канал записей
                 why = ''

@@ -116,6 +116,8 @@ class RecClient:
             return self.invite
         if n == 'ToggleGroupCallRecordRequest':
             if self.toggle_err: raise self.toggle_err
+            if not req.start:
+                self.record_stops = getattr(self, 'record_stops', 0) + 1; self.recording = False; return None
             req._bytes()      # настоящая упаковка запроса: ловит ошибки вроде «video и video_portrait только парой»
             self.toggled.append((req.start, req.video, req.title)); self.recording = True; return None
         raise AssertionError(n)
@@ -459,22 +461,26 @@ class Rec(T):
         self.assertFalse([m for m in fc.messages if 'вручную' in m])
     def test_quiet_hours(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        # 1_800_000_000 = 11:00 МСК; тихие часы 10:30–12:00
+        # 1_800_000_000 = 11:00 МСК; Тролль Тайм 10:30–12:00
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, quietFrom='10:30', quietTo='12:00'); t0 = 1_800_000_000
-        self.tick(e, s, t0); self.assertEqual(getattr(fc, 'created', 0), 0)    # тихие часы: видеочат не создаём
+        self.tick(e, s, t0); self.assertEqual(getattr(fc, 'created', 0), 0)    # Тролль Тайм: видеочат не создаём
         self.tick(e, s, t0 + 60); self.assertFalse(fc.toggled)
         t_after = t0 + 3600                                                    # 12:00 — окно кончилось
         self.tick(e, s, t_after); self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
-    def test_quiet_hours_end_our_running_call(self):
+    def test_troll_time_stops_recording_and_leaves(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); t0 = 1_800_000_000                # 11:00 МСК
-        s = rscript(manage=True, restartMin=0, quietFrom='11:30', quietTo='12:00')
-        self.tick(e, s, t0); self.assertEqual(fc.created, 1)
-        self.tick(e, s, t0 + 2000)                                             # 11:33 — тихие часы: видеочат завершён
-        self.assertEqual(fc.discarded, 1); self.assertEqual(fc.created, 1)
-        fc.saved = [msg(41, t0 + 2100)]; self.tick(e, s, t0 + 2200)
-        self.assertIn('тихие часы', fc.sent[-1][2])
-        self.tick(e, s, t0 + 4000); self.assertEqual(fc.created, 2)            # 12:06 — окно кончилось, новый видеочат
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg; t0 = 1_800_000_000          # 11:00 МСК
+        s = rscript(manage=True, join=True, restartMin=0, quietFrom='11:30', quietTo='12:00')
+        self.tick(e, s, t0); self.assertEqual(fc.created, 1); self.assertEqual(len(tg.played), 1)
+        self.tick(e, s, t0 + 2000)                                             # 11:33 — Тролль Тайм
+        self.assertEqual(getattr(fc, 'record_stops', 0), 1)                    # запись остановлена
+        self.assertEqual(getattr(fc, 'discarded', 0), 0)                       # видеочат для людей остаётся
+        self.assertEqual(tg.left, [-100777])                                   # аккаунт вышел
+        n = len(fc.toggled); self.tick(e, s, t0 + 2100); self.assertEqual((len(fc.toggled), len(tg.played)), (n, 1))   # в Тролль Тайм ничего не включает
+        fc.saved = [msg(41, t0 + 2150)]; self.tick(e, s, t0 + 2200)
+        self.assertIn('Тролль Тайм', fc.sent[-1][2])                           # запись выложена с пометкой
+        self.tick(e, s, t0 + 4000)                                             # 12:06 — окно кончилось: зашёл и включил запись в том же видеочате
+        self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), n + 1); self.assertEqual(len(tg.played), 2)
     def test_rejoin_when_kicked_or_other_device(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg; s = rscript(join=True, manage=True, restartMin=0); t0 = 1_800_000_000
