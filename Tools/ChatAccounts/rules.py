@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'vcmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -145,6 +145,7 @@ def validate(raw):
                        'picture': _picture(rec.get('picture')),
                        'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
                        'timer': bool(rec.get('timer', True)),
+                       'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
@@ -422,3 +423,20 @@ def parse_vc_command(text):
     if sp is None:
         return {'cmd': 'bad', 'target': target}
     return {'cmd': 'mute', 'target': target, 'sec': sp[0], 'reason': clean_text(sp[1], 100)}
+
+
+# ---------- версия программы в описании аккаунта ----------
+BIO_MAX = 70            # у обычного аккаунта описание до 70 знаков (у Premium — до 140)
+_BIO_VER = re.compile(r'\s*[·|•-]?\s*v\d+(?:\.\d+)+\s*$')
+
+
+def bio_with_version(about, version, limit=BIO_MAX):
+    """Описание аккаунта с версией программы в конце: «Служебный аккаунт… v1.15.0». Старая версия в конце заменяется,
+    остальной текст не меняется (если не помещается — обрезается его конец). Пустое описание не придумываем: None."""
+    base = _BIO_VER.sub('', str(about or '')).strip()
+    if not base:
+        return None
+    suf = f' v{version}'
+    if len(base) + len(suf) > limit:
+        base = base[:max(1, limit - len(suf) - 1)].rstrip() + '…'
+    return base + suf

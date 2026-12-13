@@ -88,6 +88,10 @@ class RecClient:
             req._bytes(); self.edits = getattr(self, 'edits', []) + [(req.participant.user_id, req.muted)]
             if getattr(self, 'absent', None) == req.participant.user_id: raise errors.RPCError(request=req, message='GROUPCALL_PARTICIPANT_MISSING', code=400)
             return None
+        if n == 'GetFullUserRequest':
+            return types.SimpleNamespace(full_user=types.SimpleNamespace(about=getattr(self, 'about', '')))
+        if n == 'UpdateProfileRequest':
+            req._bytes(); self.about = req.about; self.about_sets = getattr(self, 'about_sets', 0) + 1; return None
         if n == 'GetGroupParticipantsRequest':
             req._bytes()
             people = getattr(self, 'people', [])
@@ -351,6 +355,23 @@ class Rec(T):
         clock[0] = t0 + 1000; self.vc_say(e, fc, '/mute 1 15', s=s)      # список старше 15 минут — просим обновить
         self.assertTrue(any('Сначала напишите /who' in x for x in fc.said[-2:]))
         self.assertNotIn('Маша', str(e.state)); self.assertNotIn('Петя', str(e.state))   # весь список на диск не пишется: только имя того, кого заглушили
+    def test_bio_version(self):
+        e, logs = mk(); fc = RecClient(); self.setup_(e, fc)
+        fc.about = 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат.'
+        self.run_(e, e._sync_bio(fc, 'a'))
+        self.assertEqual(fc.about, 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат. v' + E.VERSION)
+        self.assertLessEqual(len(fc.about), 70)
+        self.run_(e, e._sync_bio(fc, 'a')); self.assertEqual(fc.about_sets, 1)          # то же самое — второй раз не пишем
+        fc.about = 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат. v0.9.1'
+        self.run_(e, e._sync_bio(fc, 'a')); self.assertTrue(fc.about.endswith('v' + E.VERSION)); self.assertNotIn('0.9.1', fc.about)
+        fc.about = ''; n = fc.about_sets
+        self.run_(e, e._sync_bio(fc, 'a')); self.assertEqual(fc.about_sets, n)          # пустое описание не придумываем
+    def test_bio_text(self):
+        self.assertIsNone(rules.bio_with_version('', '1.0.0'))
+        self.assertEqual(rules.bio_with_version('Привет v1.2.3', '2.0.0'), 'Привет v2.0.0')
+        long = rules.bio_with_version('а' * 100, '1.15.0')
+        self.assertLessEqual(len(long), 70); self.assertTrue(long.endswith('… v1.15.0'))
+        self.assertLessEqual(len(rules.bio_with_version('б' * 130, '1.15.0', 140)), 140)
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))

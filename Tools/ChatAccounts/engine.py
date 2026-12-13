@@ -20,6 +20,7 @@ from telethon.tl.types import User, Channel, ChannelParticipantsAdmins
 
 import rules
 import store
+from version import VERSION
 
 LOGIN_TIMEOUT_S = 45
 
@@ -223,6 +224,23 @@ class Engine:
         self.locks[name] = [asyncio.Lock(), 0.0]
         return c
 
+    async def _sync_bio(self, c, name):
+        """Дописывает в конец описания аккаунта версию программы. Любой сбой — только строка в журнале, работа не страдает."""
+        try:
+            full = await c(functions.users.GetFullUserRequest(types.InputUserSelf()))
+            cur = getattr(getattr(full, 'full_user', None), 'about', '') or ''
+            new = rules.bio_with_version(cur, VERSION, 140 if len(cur) > rules.BIO_MAX else rules.BIO_MAX)
+            if new is None or new == cur:
+                return
+            await c(functions.account.UpdateProfileRequest(about=new))
+            self.log(f'Аккаунт «{name}»: в описании аккаунта обновлена версия программы (v{VERSION}).')
+        except asyncio.CancelledError:
+            raise
+        except errors.FloodWaitError:
+            pass
+        except Exception as e:
+            self.log(f'Аккаунт «{name}»: не удалось записать версию в описание аккаунта — {explain(e)}')
+
     # ---------- запуск / остановка ----------
     async def start(self, scripts):
         if self.running:
@@ -247,6 +265,8 @@ class Engine:
                 continue
             for s in lst:
                 self._attach(c, name, s)
+            if any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('bioVersion') for x in lst):
+                await self._sync_bio(c, name)
             self.log(f'Аккаунт «{name}»: запущено скриптов — {len(lst)}')
 
     async def stop(self):
