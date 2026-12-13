@@ -232,6 +232,53 @@ class Engine:
         self.locks[name] = [asyncio.Lock(), 0.0]
         return c
 
+    @staticmethod
+    def _avatar_path():
+        import sys
+        base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+        p = os.path.join(base, 'assets', 'service-avatar.jpg')
+        return p if os.path.isfile(p) else None
+
+    async def _apply_profile(self, c, name):
+        """Оформляет служебный аккаунт: название, описание с версией программы, аватарка. Всё один раз за запуск и только если отличается.
+        Любой сбой — строка в журнале, работа не страдает."""
+        try:
+            me = await c.get_me()
+            full = await c(functions.users.GetFullUserRequest(types.InputUserSelf()))
+            cur_about = getattr(getattr(full, 'full_user', None), 'about', '') or ''
+            want_about = rules.service_bio(VERSION, 140 if len(cur_about) > rules.BIO_MAX else rules.BIO_MAX)
+            cur_name = ' '.join(x for x in [getattr(me, 'first_name', '') or '', getattr(me, 'last_name', '') or ''] if x)
+            kw = {}
+            if cur_name != rules.SERVICE_NAME:
+                kw['first_name'] = rules.SERVICE_NAME; kw['last_name'] = ''
+            if cur_about != want_about:
+                kw['about'] = want_about
+            if kw:
+                await c(functions.account.UpdateProfileRequest(**kw))
+                self.log(f'Аккаунт «{name}»: оформление профиля обновлено ({", ".join(sorted(kw))}).')
+            await self._apply_avatar(c, name)
+        except asyncio.CancelledError:
+            raise
+        except errors.FloodWaitError:
+            pass
+        except Exception as e:
+            self.log(f'Аккаунт «{name}»: не удалось оформить профиль — {explain(e)}')
+
+    async def _apply_avatar(self, c, name):
+        """Аватарка ставится один раз (по сумме файла запоминается), чтобы не плодить фото при каждом перезапуске."""
+        path = self._avatar_path()
+        if not path:
+            return
+        import hashlib
+        h = hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
+        key = f'prof|{name}'
+        if (self.state.get(key) or {}).get('photo') == h:
+            return
+        f = await c.upload_file(path)
+        await c(functions.photos.UploadProfilePhotoRequest(file=f))
+        self.state[key] = {'photo': h}; self._save_state()
+        self.log(f'Аккаунт «{name}»: поставлена аватарка служебного аккаунта.')
+
     async def _sync_bio(self, c, name):
         """Дописывает в конец описания аккаунта версию программы. Любой сбой — только строка в журнале, работа не страдает."""
         try:
@@ -273,7 +320,9 @@ class Engine:
                 continue
             for s in lst:
                 self._attach(c, name, s)
-            if any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('bioVersion') for x in lst):
+            if any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('profile') for x in lst):
+                await self._apply_profile(c, name)
+            elif any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('bioVersion') for x in lst):
                 await self._sync_bio(c, name)
             self.log(f'Аккаунт «{name}»: запущено скриптов — {len(lst)}')
 
