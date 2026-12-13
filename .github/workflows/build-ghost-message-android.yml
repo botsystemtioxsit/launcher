@@ -75,8 +75,6 @@ jobs:
           fi
 
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 9.0.0
 
       - name: Build APK
         working-directory: ${{ runner.temp }}/tg
@@ -85,7 +83,8 @@ jobs:
           if [ "$SIGNING" = stable ]; then
             EXTRA="-PRELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD -PRELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS -PRELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
           fi
-          gradle :TMessagesProj_App:assembleAfatRelease --no-daemon --stacktrace $EXTRA
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatRelease --no-daemon --stacktrace $EXTRA
 
       - name: Collect APK
         run: |
