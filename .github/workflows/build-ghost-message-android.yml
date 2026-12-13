@@ -47,6 +47,9 @@ jobs:
           git clone --quiet https://github.com/DrKLO/Telegram.git "$RUNNER_TEMP/tg"
           git -C "$RUNNER_TEMP/tg" checkout --quiet "$UPSTREAM_REF"
           echo "Telegram commit: $(git -C "$RUNNER_TEMP/tg" rev-parse HEAD)"
+          # у Telegram много вложенных репозиториев (звонки, кодеки, медиа): без них не собирается
+          cd "$RUNNER_TEMP/tg"
+          git submodule update --init --recursive --jobs 8 --depth 1 || git submodule update --init --recursive --jobs 8
 
       - name: Apply Ghost Shell patches
         env:
