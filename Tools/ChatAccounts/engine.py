@@ -81,6 +81,7 @@ class Engine:
         self.pending = {}                   # вход в процессе: имя -> (client, phone)
         self.running = False
         self.state = store.load_json('state.json', {})
+        self.vc_lists = {}          # номера из /who: видеочат → {'at', 'people'}; только в памяти, на диск и в журнал не попадает
         self.dead = set()                   # (скрипт, чат), где писать нельзя
         self.chat_titles = {}               # номер чата -> название (для подписи к записи)
         self.tgcs = {}                      # имя аккаунта -> PyTgCalls (заход в видеочат)
@@ -858,6 +859,42 @@ class Engine:
                 return chat, st
         return None, None
 
+    async def _vc_roster(self, c, call, me_id):
+        """Кто сейчас в видеочате (только участники этого видеочата, только сейчас). Возвращает [{id, hash, name, muted}]."""
+        res = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[], sources=[], offset='', limit=60))
+        users = {getattr(u, 'id', None): u for u in (getattr(res, 'users', None) or [])}
+        out = []
+        for p in (getattr(res, 'participants', None) or []):
+            uid = getattr(getattr(p, 'peer', None), 'user_id', None)
+            u = users.get(uid)
+            if uid is None or u is None or uid == me_id or getattr(u, 'bot', False):
+                continue
+            nm = ' '.join(((getattr(u, 'first_name', '') or '') + ' ' + (getattr(u, 'last_name', '') or '')).split()) or 'без имени'
+            out.append({'id': uid, 'hash': getattr(u, 'access_hash', 0) or 0, 'name': rules.clean_text(nm, 20).replace('\n', ' '),
+                        'muted': bool(getattr(p, 'muted', False))})
+        return out
+
+    async def _vc_who(self, c, call, me_id):
+        people = await self._vc_roster(c, call, me_id)
+        self.vc_lists[call.id] = {'at': _now(), 'people': people}
+        if not people:
+            await self._vc_say(c, call, 'Кроме меня в видеочате никого нет.')
+            return
+        items = [f'{i} {p["name"]}{" 🔇" if p["muted"] else ""}' for i, p in enumerate(people, 1)]
+        chunks, cur = [], ''
+        for it in items:
+            if cur and len(cur) + len(it) + 3 > 170:
+                chunks.append(cur); cur = ''
+            cur = (cur + ' · ' if cur else '') + it
+        if cur:
+            chunks.append(cur)
+        chunks = chunks[:6]
+        chunks[0] = f'👥 В видеочате {len(people)}: ' + chunks[0]
+        chunks.append('Заглушить: /mute 3 2 часа · снять: /unmute 3 (номера из этого списка).')
+        for ch in chunks:
+            await self._vc_say(c, call, ch)
+            await asyncio.sleep(0.6)
+
     def _vc_handler(self, name, s):
         async def h(u):
             try:
@@ -884,19 +921,36 @@ class Engine:
                     live = [f'{v.get("name") or k} — ещё {max(1, int((v["until"] - now_ts) // 60))} мин.' for k, v in vm.items() if v['until'] > now_ts]
                     await self._vc_say(c, u.call, 'Без микрофона: ' + ('; '.join(live[:8]) if live else 'никого.'))
                     return
+                if cmd['cmd'] == 'who':
+                    await self._vc_who(c, u.call, getattr(me, 'id', None))
+                    return
                 if cmd['cmd'] == 'bad':
                     await self._vc_say(c, u.call, 'Не понял срок. Пример: /mute @ник 30 · /mute @ник 2 часа · /mute @ник полчаса')
                     return
+                label = cmd['target']
                 try:
                     tgt = cmd['target']
-                    peer = await c.get_input_entity(tgt if tgt.startswith('@') else int(tgt))
+                    if tgt.isdigit() and len(tgt) <= 3:                 # номер из списка /who
+                        lst = self.vc_lists.get(u.call.id)
+                        if not lst or _now() - lst['at'] > 900:
+                            await self._vc_say(c, u.call, 'Сначала напишите /who: покажу список с номерами.')
+                            return
+                        n = int(tgt)
+                        if not 1 <= n <= len(lst['people']):
+                            await self._vc_say(c, u.call, f'Нет номера {n}. Напишите /who, чтобы увидеть свежий список.')
+                            return
+                        pp = lst['people'][n - 1]
+                        peer = types.InputPeerUser(int(pp['id']), int(pp['hash']))
+                        label = pp['name']
+                    else:
+                        peer = await c.get_input_entity(tgt if tgt.startswith('@') else int(tgt))
                     uid = getattr(peer, 'user_id', None)
                     if uid is None:
                         raise ValueError('не человек')
                 except asyncio.CancelledError:
                     raise
                 except Exception:
-                    await self._vc_say(c, u.call, f'Не нашёл такого человека: {cmd["target"]}. Напишите @ник или номер.')
+                    await self._vc_say(c, u.call, f'Не нашёл такого человека: {cmd["target"]}. Напишите @ник, номер Telegram или /who.')
                     return
                 if uid == getattr(me, 'id', None) or uid == sender:
                     await self._vc_say(c, u.call, 'Себя и служебный аккаунт отключать нельзя.')
@@ -908,23 +962,23 @@ class Engine:
                         await self._vc_mute_one(c, u.call, peer, False)
                     except Exception:
                         pass
-                    await self._vc_say(c, u.call, f'🔊 {cmd["target"]}: микрофон снова можно включить.')
+                    await self._vc_say(c, u.call, f'🔊 {label}: микрофон снова можно включить.')
                     self.log(f'«{s["name"]}»: администратор снял отключение микрофона в видеочате.')
                     return
                 if key not in vm and len([1 for v in vm.values() if v['until'] > now_ts]) >= rules.VC_MAX_MUTES:
                     await self._vc_say(c, u.call, f'Одновременно можно отключить не больше {rules.VC_MAX_MUTES} человек.')
                     return
-                vm[key] = {'until': int(now_ts + cmd['sec']), 'name': cmd['target'], 'peer': {'id': uid, 'hash': getattr(peer, 'access_hash', 0)}}
+                vm[key] = {'until': int(now_ts + cmd['sec']), 'name': label, 'peer': {'id': uid, 'hash': getattr(peer, 'access_hash', 0)}}
                 self._save_state()
                 try:
                     await self._vc_mute_one(c, u.call, peer, True)
-                    said = f'🔇 {cmd["target"]}: микрофон отключён на {self._fmt_sec(cmd["sec"])}.'
+                    said = f'🔇 {label}: микрофон отключён на {self._fmt_sec(cmd["sec"])}.'
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
-                    said = (f'🔇 {cmd["target"]}: запомнил на {self._fmt_sec(cmd["sec"])} — отключу, как только человек зайдёт в видеочат'
+                    said = (f'🔇 {label}: запомнил на {self._fmt_sec(cmd["sec"])} — отключу, как только человек зайдёт в видеочат'
                             if type(e).__name__ in ('GroupcallParticipantMissingError', 'ParticipantNotFoundError') or 'MISSING' in str(e).upper()
-                            else f'Не получилось отключить {cmd["target"]}: {type(e).__name__}. Нужно право «Управление трансляциями».')
+                            else f'Не получилось отключить {label}: {type(e).__name__}. Нужно право «Управление трансляциями».')
                 await self._vc_say(c, u.call, said)
                 self.log(f'«{s["name"]}»: администратор отключил микрофон человеку в видеочате на {self._fmt_sec(cmd["sec"])}.')
             except asyncio.CancelledError:

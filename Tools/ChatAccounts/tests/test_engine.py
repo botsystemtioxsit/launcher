@@ -88,6 +88,12 @@ class RecClient:
             req._bytes(); self.edits = getattr(self, 'edits', []) + [(req.participant.user_id, req.muted)]
             if getattr(self, 'absent', None) == req.participant.user_id: raise errors.RPCError(request=req, message='GROUPCALL_PARTICIPANT_MISSING', code=400)
             return None
+        if n == 'GetGroupParticipantsRequest':
+            req._bytes()
+            people = getattr(self, 'people', [])
+            return types.SimpleNamespace(
+                participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=i), muted=(i in getattr(self, 'muted_ids', ()))) for i, _ in people],
+                users=[types.SimpleNamespace(id=i, first_name=nm, last_name='', access_hash=900 + i, bot=False) for i, nm in people])
         if n == 'SendGroupCallMessageRequest':
             req._bytes(); self.said = getattr(self, 'said', []) + [req.message.text]; return None
         if n == 'EditGroupCallTitleRequest':
@@ -324,6 +330,32 @@ class Rec(T):
         self.vc_say(e, fc, '/mute 4242424 абв', s=s); self.assertTrue(any('Не понял срок' in x for x in fc.said))
         self.vc_say(e, fc, '/mute 4242424 15', s=s); self.assertEqual(fc.edits[-1], (4242424, True))
         self.vc_say(e, fc, '/mutes', s=s); self.assertTrue(any('ещё 15 мин.' in x for x in fc.said))
+    def test_voice_chat_who_and_mute_by_number(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); t0 = 1_800_000_000
+        fc.people = [(1001, 'Вася'), (1002, 'Петя Иванов'), (1003, 'Маша'), (1, 'Сам аккаунт')]; fc.muted_ids = {1003}
+        self.tick(e, s, t0)
+        self.vc_say(e, fc, '/mute 2 30', s=s)                                  # списка ещё не было
+        self.assertTrue(any('Сначала напишите /who' in x for x in fc.said)); self.assertFalse(getattr(fc, 'edits', []))
+        self.vc_say(e, fc, '/who', s=s)
+        txt = ' | '.join(fc.said)
+        self.assertIn('1 Вася', txt); self.assertIn('2 Петя Иванов', txt); self.assertIn('3 Маша 🔇', txt)
+        self.assertNotIn('Сам аккаунт', txt)                                   # служебный аккаунт в списке не показываем
+        self.vc_say(e, fc, '/mute 2 2 часа', s=s)
+        self.assertEqual(fc.edits[-1], (1002, True))
+        self.assertEqual(e.state['rec|r|-100777']['vm']['1002']['until'], t0 + 7200)
+        self.assertTrue(any('Петя Иванов: микрофон отключён на 2 ч.' in x for x in fc.said))
+        self.vc_say(e, fc, '/unmute 2', s=s); self.assertEqual(fc.edits[-1], (1002, False))
+        self.vc_say(e, fc, '/mute 9 30', s=s); self.assertTrue(any('Нет номера 9' in x for x in fc.said))
+        clock[0] = t0 + 600; self.vc_say(e, fc, '/mute 1 15', s=s); self.assertEqual(fc.edits[-1], (1001, True))
+        clock[0] = t0 + 1000; self.vc_say(e, fc, '/mute 1 15', s=s)      # список старше 15 минут — просим обновить
+        self.assertTrue(any('Сначала напишите /who' in x for x in fc.said[-2:]))
+        self.assertNotIn('Маша', str(e.state)); self.assertNotIn('Петя', str(e.state))   # весь список на диск не пишется: только имя того, кого заглушили
+    def test_voice_chat_who_command_words(self):
+        P = rules.parse_vc_command
+        self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))
+        self.assertEqual(P('/mute 3 2 часа')['target'], '3'); self.assertEqual(P('/unmute 12'), {'cmd': 'unmute', 'target': '12'})
+        self.assertEqual(P('/mute 4242424 30')['target'], '4242424')
     def test_voice_chat_mute_person_not_in_call_yet(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
         fc = RecClient(); fc.absent = 3333333; self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
@@ -553,7 +585,7 @@ class VcParse(unittest.TestCase):
         self.assertEqual(P('размут 123456789')['cmd'], 'unmute')
         self.assertEqual(P('/mutes'), {'cmd': 'list'})
         self.assertEqual(P('/mute @bob абв')['cmd'], 'bad')
-        for x in ('мут', '/mute', 'мутить всех надо', 'муты', 'привет @bob', '/mute 123', ''): self.assertIsNone(P(x), x)
+        for x in ('мут', '/mute', 'мутить всех надо', 'муты', 'привет @bob', '/mute abc', ''): self.assertIsNone(P(x), x)
 
 
 class TitleText(unittest.TestCase):
