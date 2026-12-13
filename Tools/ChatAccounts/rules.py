@@ -456,7 +456,7 @@ def bio_with_version(about, version, limit=BIO_MAX):
     return base + suf
 
 
-# ---------- время в подписях записей, «тихие часы», перезагрузка словом ----------
+# ---------- время в подписях записей, «Тролль Тайм», перезагрузка словом ----------
 def tz_label(hours):
     """«МСК» для +3, иначе «UTC+5», «UTC-3»."""
     h = int(hours)
@@ -469,7 +469,7 @@ def fmt_dt(ts, tz=3):
 
 
 REC_WHY = {'manual': '⚠️ Видеочат был завершён вручную, не по таймеру.', 'reload': '🔄 Видеочат перезагружен по просьбе участника.',
-           'quiet': '🌙 Видеочат завершён: начались тихие часы (запись не ведётся).', 'timer': ''}
+           'quiet': '🌙 Тролль Тайм: запись остановлена, аккаунт вышел из видеочата.', 'timer': ''}
 
 
 def rec_caption(title, started, ended, tz=3, why=''):
@@ -491,12 +491,12 @@ def _hhmm(v):
         return ''
     m = re.match(r'^(\d{1,2}):(\d{2})$', t)
     if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
-        raise ScriptError('«тихие часы»: время пишется как 03:30 (часы:минуты)')
+        raise ScriptError('«Тролль Тайм»: время пишется как 03:30 (часы:минуты)')
     return f'{int(m.group(1)):02d}:{m.group(2)}'
 
 
 def in_quiet(now_ts, tz, q_from, q_to):
-    """Сейчас «тихие часы» (запись не ведётся)? Окно по часам выбранного пояса; может переходить через полночь."""
+    """Сейчас «Тролль Тайм» (запись не ведётся, аккаунт вне видеочата)? Окно по часам выбранного пояса; может переходить через полночь."""
     if not q_from or not q_to or q_from == q_to:
         return False
     cur = datetime.fromtimestamp(float(now_ts), timezone(timedelta(hours=int(tz)))).strftime('%H:%M')
