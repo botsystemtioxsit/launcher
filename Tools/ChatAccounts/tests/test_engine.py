@@ -88,6 +88,12 @@ class RecClient:
             req._bytes(); self.edits = getattr(self, 'edits', []) + [(req.participant.user_id, req.muted)]
             if getattr(self, 'absent', None) == req.participant.user_id: raise errors.RPCError(request=req, message='GROUPCALL_PARTICIPANT_MISSING', code=400)
             return None
+        if n == 'GetParticipantRequest':
+            from telethon.tl.types import ChannelParticipantAdmin, ChannelParticipant
+            uid = req.participant.user_id
+            part = (ChannelParticipantAdmin(user_id=uid, promoted_by=1, date=None, admin_rights=None) if uid in getattr(self, 'admin_ids', ())
+                    else ChannelParticipant(user_id=uid, date=None))
+            return types.SimpleNamespace(participant=part)
         if n == 'GetFullUserRequest':
             return types.SimpleNamespace(full_user=types.SimpleNamespace(about=getattr(self, 'about', '')))
         if n == 'UpdateProfileRequest':
@@ -380,6 +386,22 @@ class Rec(T):
         self.assertTrue(fc.said); self.assertTrue(all(len(x) <= 128 for x in fc.said), [len(x) for x in fc.said])
         self.assertTrue(any('1 Очень' in x for x in fc.said)); self.assertTrue(any(x.startswith('👥 В видеочате 45') for x in fc.said))
         self.assertTrue(any('получена команда' in l for l in logs))
+    def test_voice_chat_commands_work_without_our_recording(self):
+        # запись ведёт не наш аккаунт (cur пусто) — команды всё равно принимаются
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
+        e.state['rec|r|-100777']['cur'] = {}                                   # как если бы запись шла не от нас
+        fc.people = [(1001, 'Вася')]
+        self.vc_say(e, fc, '/who', s=s)
+        self.assertTrue(any('1 Вася' in x for x in fc.said))
+    def test_voice_chat_non_admin_flag_falls_back_to_chat_admin_check(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
+        fc.people = [(1001, 'Вася')]; fc.admin_ids = {77}
+        self.vc_say(e, fc, '/who', admin=False, sender=77, s=s)                # Telegram не отметил, но это администратор чата
+        self.assertTrue(any('1 Вася' in x for x in fc.said))
+        n = len(fc.said); self.vc_say(e, fc, '/who', admin=False, sender=88, s=s)   # обычный участник — игнор
+        self.assertEqual(len(fc.said), n); self.assertTrue(any('не от администратора чата' in l for l in logs))
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))
