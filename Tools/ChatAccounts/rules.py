@@ -395,13 +395,13 @@ def parse_span(text, default_min=60):
     return cap(int(m.group(1)) * mult), t[m.end():].strip()
 
 
-_VC_CMD = re.compile(r'^\s*(/?)(mute|unmute|mutes|мут|замутить|размут|размутить|муты)(?:@\w+)?(?:\s+([\s\S]*))?$', re.I)
-_VC_TARGET = re.compile(r'^(@[A-Za-z0-9_]{3,32}|\d{5,15})(?=\s|$)')
+_VC_CMD = re.compile(r'^\s*(/?)(mute|unmute|mutes|who|мут|замутить|размут|размутить|муты|кто|список)(?:@\w+)?(?:\s+([\s\S]*))?$', re.I)
+_VC_TARGET = re.compile(r'^(@[A-Za-z0-9_]{3,32}|\d{5,15}|\d{1,3})(?=\s|$)')    # @ник, номер Telegram (5–15 цифр) или номер из списка /who (1–3 цифры)
 
 
 def parse_vc_command(text):
     """Команда из сообщения видеочата → {'cmd': 'mute'|'unmute'|'list', 'target', 'sec', 'reason'} или None (обычная болтовня).
-    /mute @ник 30 · /mute 123456789 2 часа за спам · мут @ник полчаса · /unmute @ник · /mutes.
+    /mute @ник 30 · /mute 123456789 2 часа за спам · мут @ник полчаса · /unmute @ник · /mutes · /who (список с номерами) → /mute 3 2 часа.
     Без косой черты команда принимается только вместе с ником или номером — чтобы слово «мут» в разговоре ничего не включало."""
     m = _VC_CMD.match(str(text or '')[:400])
     if not m:
@@ -409,6 +409,8 @@ def parse_vc_command(text):
     slash, word, rest = m.group(1), m.group(2).lower(), (m.group(3) or '').strip()
     if word in ('mutes', 'муты'):
         return {'cmd': 'list'} if slash else None
+    if word in ('who', 'кто', 'список'):
+        return {'cmd': 'who'} if slash else None
     tm = _VC_TARGET.match(rest)
     if not tm:
         return None
