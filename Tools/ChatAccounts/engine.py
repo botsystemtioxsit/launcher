@@ -58,6 +58,7 @@ def _now():
     return time.time()
 
 
+VC_MSG_MAX = 120                   # Telegram: сообщение внутри видеочата не длиннее 128 знаков (запас на разметку)
 TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
@@ -82,6 +83,7 @@ class Engine:
         self.pending = {}                   # вход в процессе: имя -> (client, phone)
         self.running = False
         self.state = store.load_json('state.json', {})
+        self.vc_seen = set()        # видеочаты, из которых уже приходили сообщения (для одной строки в журнале)
         self.vc_lists = {}          # номера из /who: видеочат → {'at', 'people'}; только в памяти, на диск и в журнал не попадает
         self.dead = set()                   # (скрипт, чат), где писать нельзя
         self.chat_titles = {}               # номер чата -> название (для подписи к записи)
@@ -862,7 +864,7 @@ class Engine:
         """Отвечает в сообщения видеочата. Любой сбой — тишина: ответ не важнее самой команды."""
         try:
             await c(functions.phone.SendGroupCallMessageRequest(
-                call=call, message=types.TextWithEntities(text=rules.clean_text(text, 200), entities=[]), random_id=random.randint(1, 2 ** 62)))
+                call=call, message=types.TextWithEntities(text=rules.clean_text(text, VC_MSG_MAX), entities=[]), random_id=random.randint(1, 2 ** 62)))
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -901,16 +903,16 @@ class Engine:
             await self._vc_say(c, call, 'Кроме меня в видеочате никого нет.')
             return
         items = [f'{i} {p["name"]}{" 🔇" if p["muted"] else ""}' for i, p in enumerate(people, 1)]
-        chunks, cur = [], ''
+        head = f'👥 В видеочате {len(people)}: '
+        chunks, cur = [], head
         for it in items:
-            if cur and len(cur) + len(it) + 3 > 170:
-                chunks.append(cur); cur = ''
-            cur = (cur + ' · ' if cur else '') + it
-        if cur:
+            if len(cur) + len(it) + 3 > VC_MSG_MAX - 6:          # одно сообщение — не длиннее лимита Telegram
+                chunks.append(cur.rstrip(' ·')); cur = ''
+            cur = cur + (' · ' if cur and cur != head else '') + it
+        if cur.strip():
             chunks.append(cur)
-        chunks = chunks[:6]
-        chunks[0] = f'👥 В видеочате {len(people)}: ' + chunks[0]
-        chunks.append('Заглушить: /mute 3 2 часа · снять: /unmute 3 (номера из этого списка).')
+        chunks = chunks[:8]
+        chunks.append('Заглушить: /mute 3 2 часа · снять: /unmute 3')
         for ch in chunks:
             await self._vc_say(c, call, ch)
             await asyncio.sleep(0.6)
@@ -921,15 +923,21 @@ class Engine:
                 if not self.running or not isinstance(u, types.UpdateGroupCallMessage):
                     return
                 m = u.message
-                if not getattr(m, 'from_admin', False):                 # только то, что Telegram сам пометил «от администратора»
-                    return
+                cid = getattr(u.call, 'id', None)
+                if cid not in self.vc_seen:
+                    self.vc_seen.add(cid)
+                    self.log(f'«{s["name"]}»: Telegram присылает аккаунту сообщения из видеочата — приём команд работает.')
                 text = getattr(getattr(m, 'message', None), 'text', '') or ''
                 cmd = rules.parse_vc_command(text)
                 if not cmd:
                     return
+                if not getattr(m, 'from_admin', False):                 # только то, что Telegram сам пометил «от администратора»
+                    self.log(f'«{s["name"]}»: команда из сообщений видеочата не от администратора видеочата — пропущена.')
+                    return
                 chat, st = self._vc_state(s, getattr(u.call, 'id', None))
                 if st is None:
                     return
+                self.log(f'«{s["name"]}»: получена команда из сообщений видеочата ({cmd["cmd"]}).')
                 c = self.clients[name]
                 me = await c.get_me()
                 sender = getattr(getattr(m, 'from_id', None), 'user_id', None)

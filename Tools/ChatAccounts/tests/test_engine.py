@@ -372,6 +372,14 @@ class Rec(T):
         long = rules.bio_with_version('а' * 100, '1.15.0')
         self.assertLessEqual(len(long), 70); self.assertTrue(long.endswith('… v1.15.0'))
         self.assertLessEqual(len(rules.bio_with_version('б' * 130, '1.15.0', 140)), 140)
+    def test_voice_chat_who_messages_fit_telegram_limit(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0)
+        fc.people = [(2000 + i, 'Очень длинное имя номер %d' % i) for i in range(45)]
+        self.tick(e, s, 1_800_000_000); self.vc_say(e, fc, '/who', s=s)
+        self.assertTrue(fc.said); self.assertTrue(all(len(x) <= 128 for x in fc.said), [len(x) for x in fc.said])
+        self.assertTrue(any('1 Очень' in x for x in fc.said)); self.assertTrue(any(x.startswith('👥 В видеочате 45') for x in fc.said))
+        self.assertTrue(any('получена команда' in l for l in logs))
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))
