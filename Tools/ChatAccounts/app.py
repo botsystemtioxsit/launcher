@@ -18,6 +18,13 @@ REC_NOTE = ('Как это работает: когда в выбранном ч
             '«Сидеть в видеочате молча» — аккаунт заходит в видеочат участником и ничего не говорит (звук не слушается и не записывается у вас), '
             'видеочат не пустует, запись идёт. Экран не показывается. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 CLOUD_URL = 'https://github.com/botsystemtioxsit/launcher/settings/secrets/actions/new'
+FORK_URL = 'https://github.com/botsystemtioxsit/launcher/fork'
+OWN_STEPS = ('Пакет в буфере обмена. Это режим «свой GitHub»: всё хранится только у вас, общий сервер не используется.\n'
+             '1) Если ещё нет своей копии: откройте страницу копирования (Fork) и создайте её у себя;\n'
+             '2) в копии: вкладка Actions → включите запуск рабочих процессов (Enable);\n'
+             '3) Settings → Secrets and variables → Actions → New repository secret: имя CA_BUNDLE, вставьте пакет (Ctrl+V);\n'
+             '4) Actions → «Chat Accounts в облаке» → Run workflow. Дальше задача сама проверяет каждые 20 минут.\n'
+             'ВАЖНО: настройки скриптов лежат внутри пакета. Изменили скрипт или добавили аккаунт — снова нажмите «Скопировать пакет» и замените секрет.')
 CLOUD_NOTE = ('Облако: те же скрипты работают на сервере GitHub (проверка каждые 20 минут, одна работа держится ~5 ч 40 мин, потом сама продолжается), компьютер можно выключить. '
               'Пакет содержит вход в аккаунт — это как пароль: кладётся только в секрет репозитория, никому не показывайте. '
               'ВАЖНО: один и тот же вход нельзя держать на компьютере и в облаке одновременно — Telegram разорвёт его. '
@@ -568,20 +575,36 @@ class App(tk.Tk):
         for n in accs:
             lb.insert('end', n)
         lb.pack(fill='x', padx=12, pady=6)
+        own = tk.BooleanVar(value=False)
+        ttk.Checkbutton(win, text='Свой GitHub: всё только у меня (без общего сервера настроек; нужна своя копия репозитория)', variable=own).pack(anchor='w', padx=12)
+        ttk.Label(win, text='Ваш логин на GitHub (нужен для ссылок в режиме «свой GitHub»):').pack(anchor='w', padx=12, pady=(6, 0))
+        gh_login = tk.StringVar(value='')
+        ttk.Entry(win, textvariable=gh_login, width=30).pack(anchor='w', padx=12, pady=(0, 6))
         def go():
             import webbrowser
             import cloud
             names = [accs[i] for i in lb.curselection()]
             if not names:
                 messagebox.showinfo('Без компьютера', 'Отметьте хотя бы один аккаунт.', parent=win); return
+            login = ''.join(ch for ch in gh_login.get().strip() if ch.isalnum() or ch == '-')[:39]
+            if own.get() and not login:
+                messagebox.showinfo('Без компьютера', 'Впишите свой логин на GitHub: по нему строятся ссылки на вашу копию.', parent=win); return
             try:
-                cid = cloud.ensure_id()
+                cid = None if own.get() else cloud.ensure_id()
                 bundle = cloud.build_bundle(names, self.scripts, cid)
             except (cloud.BundleError, rules.ScriptError) as e:
                 messagebox.showerror('Без компьютера', str(e), parent=win); return
-            self._cloud_push()
+            if not own.get():
+                self._cloud_push()
             self.clipboard_clear(); self.clipboard_append(bundle); self.update()
-            if messagebox.askyesno('Скопировано', CLOUD_STEPS + '\n\nОткрыть страницу создания секрета сейчас?', parent=win):
+            if own.get():
+                if messagebox.askyesno('Скопировано', OWN_STEPS + '\n\nОткрыть страницу копирования (Fork) сейчас?', parent=win):
+                    webbrowser.open(FORK_URL)
+                    if messagebox.askyesno('Секрет', 'Когда копия готова, открыть страницу создания секрета в ней?', parent=win):
+                        webbrowser.open(f'https://github.com/{login}/launcher/settings/secrets/actions/new')
+                else:
+                    webbrowser.open(f'https://github.com/{login}/launcher/settings/secrets/actions/new')
+            elif messagebox.askyesno('Скопировано', CLOUD_STEPS + '\n\nОткрыть страницу создания секрета сейчас?', parent=win):
                 webbrowser.open(CLOUD_URL)
             win.destroy()
         ttk.Button(win, text='Скопировать пакет для облака', command=go).pack(pady=(4, 12))

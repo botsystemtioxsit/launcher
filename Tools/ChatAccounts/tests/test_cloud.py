@@ -1,4 +1,4 @@
-import base64, json, os, sys, tempfile, unittest
+import base64, json, os, sys, tempfile, types, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ['GS_ALLOW_PLAIN'] = '1'
 import cloud, rules, store
@@ -48,6 +48,30 @@ class T(unittest.TestCase):
         self.assertNotIn('Секретный', s); self.assertNotIn('1234567890', s); self.assertNotIn('5555555', s)
         self.assertLessEqual(len(cloud.safe_line('x' * 1000)), 200)
         self.assertNotIn('@nick_name', cloud.safe_line('аккаунт @nick_name в чате'))
+
+
+class OwnRepo(unittest.TestCase):
+    def tearDown(self): os.environ.pop('GITHUB_REPOSITORY', None)
+    def test_is_home_repo(self):
+        os.environ.pop('GITHUB_REPOSITORY', None); self.assertTrue(cloud.is_home_repo())             # локально
+        os.environ['GITHUB_REPOSITORY'] = 'botsystemtioxsit/Launcher'; self.assertTrue(cloud.is_home_repo())
+        os.environ['GITHUB_REPOSITORY'] = 'someone/launcher'; self.assertFalse(cloud.is_home_repo())
+    def test_fork_never_talks_to_shared_worker(self):
+        os.environ['GITHUB_REPOSITORY'] = 'someone/launcher'
+        calls = []
+        old = cloud.post_status; cloud.post_status = lambda info, *a, **k: calls.append(info)
+        try:
+            r = cloud.Reporter(types.SimpleNamespace(running=True, joined=set()), [], 'bundle'); r.send({}, [], True)
+            self.assertEqual(calls, [])                                                       # состояние форка никуда не уходит
+            os.environ['GITHUB_REPOSITORY'] = 'botsystemtioxsit/launcher'; r.send({}, [], True); self.assertEqual(len(calls), 1)
+        finally:
+            cloud.post_status = old
+    def test_bundle_without_cloud_id_holds_scripts(self):
+        mkstore()
+        b = cloud.build_bundle(['main'], [script()], None)
+        self.assertIsNone(cloud.parse_cloud_id(b))                                           # без номера облака — общий сервер не нужен
+        accounts, scripts = cloud.parse_bundle(b)
+        self.assertEqual(list(accounts), ['main']); self.assertEqual(len(scripts), 1)        # скрипты лежат внутри пакета
 
 
 class FakeResp:

@@ -31,6 +31,7 @@ MAX_BUNDLE = 600_000
 VERSION = 1
 # Настройки скриптов облако берёт не из секрета, а отсюда (Worker role-gateway, закрытый узел): по длинному случайному
 # номеру, который лежит в секрете CA_BUNDLE и в программе. Так секрет меняют только при новом входе в аккаунт.
+HOME_REPO = 'botsystemtioxsit/launcher'      # репозиторий владельца проекта: только он ходит на общий Worker; чужие копии (форки) работают целиком сами
 API = 'https://battle-role-gateway.tioxsit.workers.dev/ca-cloud'
 ID_RE = re.compile(r'^[0-9a-f]{32}$')
 SYNC_EVERY_S = 60
@@ -54,6 +55,12 @@ def current_id():
     d = store.load_json('cloud.json', {})
     cid = d.get('id') if isinstance(d, dict) else None
     return cid if isinstance(cid, str) and ID_RE.match(cid) else None
+
+
+def is_home_repo():
+    """Запущено в репозитории владельца проекта (или локально)? В чужом форке к общему Worker не обращаемся вообще."""
+    repo = os.environ.get('GITHUB_REPOSITORY', '').strip().lower()
+    return (not repo) or repo == HOME_REPO
 
 
 def build_bundle(account_names, scripts, cloud_id=None):
@@ -272,6 +279,8 @@ class Reporter:
                 'joined': len(getattr(self.e, 'joined', ()) or ()), 'running': bool(self.e.running), 'lines': list(self.recent), 'who': list(self.who)}
 
     def send(self, accounts, scripts, force=False):
+        if not is_home_repo():
+            return                                   # чужой форк: состояние никуда не отправляем
         if not force and time.time() - self.at < 60:
             return
         self.at = time.time()
@@ -421,12 +430,18 @@ async def _main(bundle_text, seconds):
     loop0 = asyncio.get_running_loop()
     mode = 'bundle'
     accounts = scripts = None
+    own_repo = not is_home_repo()
+    if own_repo:
+        print('свой GitHub: входы и скрипты берутся только из вашего секрета CA_BUNDLE, общий сервер не используется', flush=True)
     try:                                              # сначала — то, что человек подготовил в панели (без секретов)
+        if own_repo:
+            raise BundleError('режим своего GitHub')
         accounts, scripts = await loop0.run_in_executor(None, fetch_worker)
         mode = 'worker'
         print('входы и скрипты взяты из панели (секрет GitHub не нужен)', flush=True)
     except BundleError as ex:
-        print('панель: ' + str(ex), flush=True)
+        if not own_repo:
+            print('панель: ' + str(ex), flush=True)
     except Exception as ex:
         print('панель недоступна (' + type(ex).__name__ + ')', flush=True)
     if mode == 'bundle':
@@ -459,7 +474,7 @@ async def _main(bundle_text, seconds):
     if not e.running or not e.clients:
         print('ничего не запущено — проверьте пакет (аккаунт разлогинен или нет включённых скриптов)')
         return 3
-    cid = parse_cloud_id(bundle_text)
+    cid = None if own_repo else parse_cloud_id(bundle_text)
     cur = scripts_key(scripts)
     if cid:
         print('настройки скриптов берутся из облака (секрет менять при их правке не нужно)', flush=True)
