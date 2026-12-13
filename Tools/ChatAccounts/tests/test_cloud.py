@@ -63,7 +63,7 @@ class WorkerMode(unittest.TestCase):
             body = json.loads(req.data.decode())
             if seen is not None: seen.append((req.get_header('Authorization'), body))
             if body['op'] == 'accounts': return FakeResp({'ok': True, 'accounts': accounts})
-            return FakeResp({'ok': True, 'data': data})
+            return FakeResp({'ok': True, 'data': data, 'owners': getattr(self, 'owners', [])})
         return op
     def test_accounts_and_scripts_from_worker(self):
         acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
@@ -71,6 +71,14 @@ class WorkerMode(unittest.TestCase):
         a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script(), script('other', name='x')]}), seen))
         self.assertEqual(list(a), ['main']); self.assertEqual(len(sc), 1)                    # чужого аккаунта скрипт отброшен
         self.assertEqual(seen[0][0], 'Bearer JWT'); self.assertEqual(seen[0][1]['kind'], 'cloud')
+    def test_project_owners_added_to_script_commands(self):
+        acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
+        self.owners = ['7881642231', 'мусор']
+        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script()]})))
+        self.assertEqual(sc[0]['record']['owners'], ['7881642231'])
+        self.owners = []
+        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script()]})))
+        self.assertEqual(sc[0]['record']['owners'], [])
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
         with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([], None))                    # нет аккаунтов
