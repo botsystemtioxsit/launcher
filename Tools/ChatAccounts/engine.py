@@ -83,6 +83,9 @@ class Engine:
         self.pending = {}                   # вход в процессе: имя -> (client, phone)
         self.running = False
         self.state = store.load_json('state.json', {})
+        self.vc_diag = set()
+        self.vc_calls = {}          # видеочат → номер чата (из проверки записи)
+        self.vc_upd_seen = set()    # типы обновлений про видеочаты, которые уже попадали в журнал
         self.vc_seen = set()        # видеочаты, из которых уже приходили сообщения (для одной строки в журнале)
         self.vc_lists = {}          # номера из /who: видеочат → {'at', 'people'}; только в памяти, на диск и в журнал не попадает
         self.dead = set()                   # (скрипт, чат), где писать нельзя
@@ -248,7 +251,7 @@ class Engine:
         if self.running:
             return
         self.running = True
-        self.dead.clear()
+        self.dead.clear(); self.vc_seen.clear(); self.vc_upd_seen.clear(); self.vc_diag.clear(); self.vc_calls.clear()
         self.rec_dead.clear()
         self.target_at.clear(); self.target_last.clear(); self.target_warn.clear()
         by_acc = {}
@@ -351,6 +354,9 @@ class Engine:
         rec = s.get('record') or {}
         if rec.get('enabled') and rec.get('manage') and rec.get('vcmd', True):
             client.add_event_handler(self._vc_handler(name, s), events.Raw(types=types.UpdateGroupCallMessage))
+            if name not in self.vc_diag:
+                self.vc_diag.add(name)
+                client.add_event_handler(self._vc_diag_handler(s), events.Raw())
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 
@@ -748,6 +754,8 @@ class Engine:
             st.setdefault('cur', {}); st.setdefault('pend', []); st.setdefault('sent', [])
             try:
                 call = await self._chat_call(c, chat)
+                if call is not None:
+                    self.vc_calls[call.id] = chat
                 # Только что завершённый нами видеочат Telegram ещё какое-то время показывает как идущий — это не новый
                 if call is not None and st.get('dead') and call.id == st['dead']:
                     call = None
@@ -757,6 +765,8 @@ class Engine:
                 if call is None and cfg.get('manage'):
                     call = await self._create_call(c, s, chat, st)
                     self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — ' + ('создан.' if call else 'запрос на создание отправлен, жду.'))
+                if call is not None:
+                    self.vc_calls[call.id] = chat
                 # 1б) заходим в видеочат (молча), если включено
                 if call is not None and cfg.get('join'):
                     await self._join_call(name, s, chat)
@@ -873,13 +883,42 @@ class Engine:
     async def _vc_mute_one(self, c, call, peer, muted):
         await c(functions.phone.EditGroupCallParticipantRequest(call=call, participant=peer, muted=muted))
 
+    def _vc_diag_handler(self, s):
+        """Одна строка в журнал на каждый вид обновлений про видеочаты — видно, что Telegram вообще присылает аккаунту."""
+        async def h(u):
+            try:
+                n = type(u).__name__
+                if 'GroupCall' in n and n not in self.vc_upd_seen:
+                    self.vc_upd_seen.add(n)
+                    self.log(f'«{s["name"]}»: от Telegram пришло обновление видеочата: {n}.')
+            except Exception:
+                pass
+        return h
+
     def _vc_state(self, s, call_id):
-        """Состояние чата, в котором сейчас идёт этот видеочат (или None)."""
+        """Состояние чата, в котором сейчас идёт этот видеочат (или None). Не зависит от того, ведём ли запись мы."""
         for chat in s['chats']:
             st = self.state.get(f'rec|{s["name"]}|{chat}')
             if st and (st.get('cur') or {}).get('call') == call_id:
                 return chat, st
+        chat = self.vc_calls.get(call_id)
+        if chat is not None and chat in s['chats']:
+            return chat, self.state.setdefault(f'rec|{s["name"]}|{chat}', {})
         return None, None
+
+    async def _is_chat_admin(self, c, chat, uid):
+        """Администратор или создатель чата? Один запрос про одного человека, список участников не запрашиваем."""
+        if not uid:
+            return False
+        try:
+            ent = await c.get_entity(int(chat))
+            who = await c.get_input_entity(int(uid))
+            r = await c(functions.channels.GetParticipantRequest(ent, who))
+            return isinstance(r.participant, (types.ChannelParticipantAdmin, types.ChannelParticipantCreator))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return False
 
     async def _vc_roster(self, c, call, me_id):
         """Кто сейчас в видеочате (только участники этого видеочата, только сейчас). Возвращает [{id, hash, name, muted}]."""
@@ -931,12 +970,15 @@ class Engine:
                 cmd = rules.parse_vc_command(text)
                 if not cmd:
                     return
-                if not getattr(m, 'from_admin', False):                 # только то, что Telegram сам пометил «от администратора»
-                    self.log(f'«{s["name"]}»: команда из сообщений видеочата не от администратора видеочата — пропущена.')
-                    return
                 chat, st = self._vc_state(s, getattr(u.call, 'id', None))
                 if st is None:
+                    self.log(f'«{s["name"]}»: команда из сообщений видеочата пришла из видеочата, которого нет в этом скрипте — пропущена.')
                     return
+                if not getattr(m, 'from_admin', False):
+                    # Telegram не отметил «от администратора» (так бывает и у создателя чата) — проверяем сами: администратор или создатель чата
+                    if not await self._is_chat_admin(self.clients[name], chat, getattr(getattr(m, 'from_id', None), 'user_id', None)):
+                        self.log(f'«{s["name"]}»: команда из сообщений видеочата не от администратора чата — пропущена.')
+                        return
                 self.log(f'«{s["name"]}»: получена команда из сообщений видеочата ({cmd["cmd"]}).')
                 c = self.clients[name]
                 me = await c.get_me()
