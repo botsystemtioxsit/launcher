@@ -60,6 +60,7 @@ def _now():
 
 VC_MSG_MAX = 120                   # Telegram: сообщение внутри видеочата не длиннее 128 знаков (запас на разметку)
 TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
+RELOAD_COOLDOWN_S = 300             # «перезагрузить» в видеочате: не чаще раза в 5 минут
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
 
@@ -84,6 +85,8 @@ class Engine:
         self.running = False
         self.state = store.load_json('state.json', {})
         self.vc_diag = set()
+        self.tick_locks = {}
+        self.join_src = {}          # (аккаунт, чат) → source нашего участия в видеочате: если сменился, зашли с другого устройства
         self.vc_calls = {}          # видеочат → номер чата (из проверки записи)
         self.vc_upd_seen = set()    # типы обновлений про видеочаты, которые уже попадали в журнал
         self.vc_seen = set()        # видеочаты, из которых уже приходили сообщения (для одной строки в журнале)
@@ -447,10 +450,24 @@ class Engine:
                         await t.play(update.chat_id, self._silence_stream(pic, mode))
                 except Exception as ex:
                     self.log(f'тишина в видеочате не продолжилась — {type(ex).__name__}: {ex}')
+            try:
+                from pytgcalls.types import ChatUpdate
+
+                @t.on_update(filters.chat_update(ChatUpdate.Status.LEFT_CALL))
+                async def _left(_c, update):         # аккаунт выбило из видеочата — на ближайшей проверке заходит снова
+                    try:
+                        key = (name, str(update.chat_id))
+                        if key in self.joined and self.running:
+                            self.joined.discard(key); self.join_src.pop(key, None)
+                            self.log('аккаунт выпал из видеочата — зайду снова на ближайшей проверке.')
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             await t.start()
         return t
 
-    async def _join_call(self, name, s, chat):
+    async def _join_call(self, name, s, chat, call=None):
         key = (name, chat)
         if key in self.joined or self.join_fail.get((s['name'], chat), 0) >= 3:
             return
@@ -462,6 +479,15 @@ class Engine:
             await t.play(int(chat), self._silence_stream(pic, mode), GroupCallConfig(auto_start=False))
             self.pics[key] = (pic, mode)
             self.joined.add(key)
+            if call is not None:
+                try:
+                    me = await self.clients[name].get_me()
+                    ok, src = await self._my_source(self.clients[name], call, getattr(me, 'id', None))
+                    self.join_src[key] = src if ok else None
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
             self.join_fail.pop((s['name'], chat), None)
             self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с картинкой' if pic else '') + ').')
         except Exception as ex:
@@ -474,7 +500,7 @@ class Engine:
     async def _leave_call(self, name, chat):
         if (name, chat) not in self.joined:
             return
-        self.joined.discard((name, chat)); self.pics.pop((name, chat), None)
+        self.joined.discard((name, chat)); self.pics.pop((name, chat), None); self.join_src.pop((name, chat), None)
         try:
             await self.tgcs[name].leave_call(int(chat))
         except Exception:
@@ -664,7 +690,7 @@ class Engine:
             return 'missing'
         m = found[-1]                                   # самая ранняя из подходящих
         title = self.chat_titles.get(chat) or chat
-        cap = rules.clean_text(f'🎙 Запись видеочата — {title}', 200)
+        cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''))
         if await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
             sent.append(m.id)
             self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
@@ -686,6 +712,68 @@ class Engine:
                 title=cfg['title'] or None))
             st['cur'] = {'call': call.id, 'started': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
+
+    async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
+        """Завершает видеочат, которым управляем мы: выходим, закрываем, отрезок записи уходит на выкладку с причиной."""
+        await self._leave_call(name, chat)
+        await c(functions.phone.DiscardGroupCallRequest(call))
+        st['pend'].append({'started': st['cur']['started'], 'ended': now_ts, **({'why': why} if why and why != 'timer' else {})})
+        st['cur'] = {}
+        st['dead'] = call.id
+        self.join_fail.pop((s['name'], chat), None); self.join_src.pop((name, chat), None)
+        self.state[k] = st; self._save_state()           # даже если дальше сбой — старый видеочат уже помечен завершённым
+
+    async def _notify_manual_end(self, name, s, chat, now_ts):
+        """Видеочат завершили вручную: сообщение в чат с записями — когда и что делаем дальше."""
+        cfg = s['record']
+        if not cfg.get('target'):
+            return
+        title = self.chat_titles.get(str(chat)) or str(chat)
+        tz = cfg.get('tz', 3)
+        text = (f'⚠️ Видеочат в «{title}» завершили вручную (не по таймеру): {rules.fmt_dt(now_ts, tz)} {rules.tz_label(tz)}. '
+                'Запись этого отрезка выложу, как только Telegram её пришлёт.' + (' Начинаю новый видеочат.' if cfg.get('manage') else ''))
+        try:
+            await self._send(name, s, cfg['target'], rules.clean_text(text, 500), None, None, soft=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        self.log(f'«{s["name"]}»: видеочат в {chat} завершили вручную — сообщение в чат записей отправлено.')
+
+    async def _my_source(self, c, call, me_id):
+        try:
+            r = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[types.InputPeerSelf()], sources=[], offset='', limit=5))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return False, None
+        for p in (getattr(r, 'participants', None) or []):
+            if getattr(getattr(p, 'peer', None), 'user_id', None) == me_id:
+                return True, getattr(p, 'source', None)
+        return False, None
+
+    async def _check_joined(self, c, name, s, chat, call):
+        """Аккаунт числится в видеочате, но его оттуда выбило (например, вы сами зашли этим аккаунтом с телефона) — заходим снова."""
+        key = (name, chat)
+        if key not in self.joined:
+            return
+        try:
+            me = await c.get_me()
+            present, src = await self._my_source(c, call, getattr(me, 'id', None))
+            base = self.join_src.get(key)
+            if present and base is None:
+                self.join_src[key] = src
+                return
+            if present and src == base:
+                return
+            reason = 'аккаунта нет среди участников' if not present else 'в видеочат зашли с другого устройства'
+            self.log(f'«{s["name"]}»: аккаунт выпал из видеочата ({reason}) — захожу снова.')
+            await self._leave_call(name, chat)
+            self.join_src.pop(key, None); self.join_fail.pop((s['name'], chat), None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
     async def _update_title(self, c, s, chat, call, st, now_ts):
         """Пишет в название видеочата, сколько он идёт и когда перезапуск. Любой сбой — только запись в журнал, запись видеочата не страдает."""
@@ -730,6 +818,11 @@ class Engine:
         return call
 
     async def _record_tick(self, name, s, now_ts):
+        lk = self.tick_locks.setdefault((name, s['name']), asyncio.Lock())
+        async with lk:                                  # проверку делает либо цикл, либо команда «перезагрузить» — не одновременно
+            await self._record_tick_inner(name, s, now_ts)
+
+    async def _record_tick_inner(self, name, s, now_ts):
         c = self.clients[name]
         cfg = s['record']
         if cfg.get('target'):
@@ -763,15 +856,32 @@ class Engine:
                     call = None
                 elif call is not None:
                     st.pop('dead', None)
+                # «тихие часы»: в это время чат не записываем — свой видеочат завершаем, чужой не трогаем
+                quiet = rules.in_quiet(now_ts, cfg.get('tz', 3), cfg.get('quietFrom', ''), cfg.get('quietTo', ''))
+                if quiet and call is not None:
+                    cur0 = st['cur']
+                    if cfg.get('manage') and cur0.get('started') and not cur0.get('foreign') and cur0.get('call') == call.id:
+                        await self._end_call(name, c, s, chat, call, st, k, now_ts, 'quiet')
+                        self.log(f'«{s["name"]}»: начались тихие часы — видеочат в {chat} завершён, запись будет выложена.')
+                    else:
+                        await self._leave_call(name, chat)
+                    call = None
+                # видеочат исчез не по нашему решению — его завершили вручную: сразу сообщаем в канал записей
+                why = ''
+                if cfg.get('manage') and call is None and not quiet and st['cur'].get('started') and not st['cur'].get('foreign') and not st['cur'].get('ended'):
+                    why = 'manual'
+                    st['pend'].append({'started': st['cur']['started'], 'ended': now_ts, 'why': 'manual'}); st['cur'] = {}     # запись этого отрезка не теряем
+                    await self._notify_manual_end(name, s, chat, now_ts)
                 # 1) видеочата нет — создаём, если разрешено
-                if call is None and cfg.get('manage'):
+                if call is None and cfg.get('manage') and not quiet:
                     call = await self._create_call(c, s, chat, st)
                     self.log(f'«{s["name"]}»: в чате {chat} не было видеочата — ' + ('создан.' if call else 'запрос на создание отправлен, жду.'))
                 if call is not None:
                     self.vc_calls[call.id] = chat
                 # 1б) заходим в видеочат (молча), если включено
                 if call is not None and cfg.get('join'):
-                    await self._join_call(name, s, chat)
+                    await self._check_joined(c, name, s, chat, call)
+                    await self._join_call(name, s, chat, call)
                 elif call is None:
                     await self._leave_call(name, chat)
                 # 2) шаг записи
@@ -784,29 +894,27 @@ class Engine:
                     if st['cur'].get('foreign'):
                         st['cur'] = {}
                     elif action == 'wait':
-                        st['pend'].append({'started': cur['started'], 'ended': cur['ended']}); st['cur'] = {}
+                        st['pend'].append({'started': cur['started'], 'ended': cur['ended'], **({'why': why} if why else {})}); st['cur'] = {}
                     else:
                         st['cur'] = {}
                 else:
                     st['cur'] = cur
-                # 3) перезапуск видеочата раз в N минут (запись выкладывается, начинается новая)
+                # 3) перезапуск видеочата раз в N минут или по просьбе участника (запись выкладывается, начинается новая)
                 rs = cfg.get('restartMin') or 0
-                if (cfg.get('manage') and rs and call and st['cur'].get('started') and not st['cur'].get('foreign')
-                        and now_ts - st['cur']['started'] >= rs * 60):
-                    await self._leave_call(name, chat)
-                    await c(functions.phone.DiscardGroupCallRequest(call))
-                    self.log(f'«{s["name"]}»: видеочат в {chat} завершён (прошло {rs} мин.), запись будет выложена. Запускаю новый.')
-                    st['pend'].append({'started': st['cur']['started'], 'ended': now_ts}); st['cur'] = {}
-                    st['dead'] = call.id
-                    self.join_fail.pop((s['name'], chat), None)
-                    self.state[k] = st; self._save_state()           # даже если дальше сбой — старый видеочат уже помечен завершённым
+                rq = st.pop('reload', None)
+                ours = cfg.get('manage') and call and st['cur'].get('started') and not st['cur'].get('foreign') and not quiet
+                if ours and ((rs and now_ts - st['cur']['started'] >= rs * 60) or rq):
+                    reason = 'reload' if rq else 'timer'
+                    await self._end_call(name, c, s, chat, call, st, k, now_ts, reason)
+                    self.log(f'«{s["name"]}»: видеочат в {chat} завершён (' + ('по просьбе участника' if rq else f'прошло {rs} мин.') + '), запись будет выложена. Запускаю новый.')
                     # Новый видеочат сразу, не дожидаясь следующей проверки: создаём, заходим, включаем запись
                     await asyncio.sleep(RESTART_PAUSE_S)
                     call = await self._create_call(c, s, chat, st)
                     if call is not None:
+                        self.vc_calls[call.id] = chat
                         self.log(f'«{s["name"]}»: новый видеочат в {chat} создан.')
                         if cfg.get('join'):
-                            await self._join_call(name, s, chat)
+                            await self._join_call(name, s, chat, call)
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
                 # 3а) отключённые командой микрофоны: срок вышел — снять, идёт — подтвердить заново
                 await self._vc_sync(c, s, chat, call, st, now_ts)
@@ -996,6 +1104,30 @@ class Engine:
             await self._vc_say(c, call, ch)
             await asyncio.sleep(0.6)
 
+    async def _vc_reload(self, name, s, u, m):
+        """Видеочат лагает, админов рядом нет: любой участник пишет «перезагрузить» или «reloaded» — видеочат завершается и начинается новый."""
+        chat, st = self._vc_state(s, getattr(u.call, 'id', None))
+        c = self.clients.get(name)
+        if st is None or c is None:
+            return
+        me = await c.get_me()
+        sender = getattr(getattr(m, 'from_id', None), 'user_id', None)
+        if sender is None or sender == getattr(me, 'id', None):
+            return
+        cfg = s['record']; cur = st.get('cur') or {}
+        now = _now()
+        if not (cfg.get('manage') and cur.get('started') and not cur.get('foreign')):
+            await self._vc_say(c, u.call, 'Перезагрузка недоступна: этим видеочатом аккаунт не управляет.')
+            return
+        left = RELOAD_COOLDOWN_S - (now - st.get('reloadAt', 0))
+        if left > 0:
+            await self._vc_say(c, u.call, f'Видеочат только что перезагружали. Подождите ещё {max(1, int(left // 60) + 1)} мин.')
+            return
+        st['reloadAt'] = now; st['reload'] = now
+        self.log(f'«{s["name"]}»: участник попросил перезагрузить видеочат.')
+        await self._vc_say(c, u.call, '🔄 Перезагружаю видеочат: через несколько секунд он начнётся заново, зайдите снова.')
+        await self._record_tick(name, s, now)
+
     def _vc_handler(self, name, s):
         async def h(u):
             try:
@@ -1007,6 +1139,9 @@ class Engine:
                     self.vc_seen.add(cid)
                     self.log(f'«{s["name"]}»: Telegram присылает аккаунту сообщения из видеочата — приём команд работает.')
                 text = getattr(getattr(m, 'message', None), 'text', '') or ''
+                if (s.get('record') or {}).get('reloadCmd', True) and rules.is_reload_text(text):
+                    await self._vc_reload(name, s, u, m)       # «перезагрузить» может написать любой участник
+                    return
                 cmd = rules.parse_vc_command(text)
                 if not cmd:
                     return

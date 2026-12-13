@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -148,6 +148,9 @@ def validate(raw):
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
+                       'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
+                       'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')),
+                       'reloadCmd': bool(rec.get('reloadCmd', True)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -451,3 +454,58 @@ def bio_with_version(about, version, limit=BIO_MAX):
     if len(base) + len(suf) > limit:
         base = base[:max(1, limit - len(suf) - 1)].rstrip() + '…'
     return base + suf
+
+
+# ---------- время в подписях записей, «тихие часы», перезагрузка словом ----------
+def tz_label(hours):
+    """«МСК» для +3, иначе «UTC+5», «UTC-3»."""
+    h = int(hours)
+    return 'МСК' if h == 3 else ('UTC' if h == 0 else f'UTC{h:+d}')
+
+
+def fmt_dt(ts, tz=3):
+    """Дата, год и время в выбранном часовом поясе: «13.12.2026 10:02»."""
+    return datetime.fromtimestamp(float(ts), timezone(timedelta(hours=int(tz)))).strftime('%d.%m.%Y %H:%M')
+
+
+REC_WHY = {'manual': '⚠️ Видеочат был завершён вручную, не по таймеру.', 'reload': '🔄 Видеочат перезагружен по просьбе участника.',
+           'quiet': '🌙 Видеочат завершён: начались тихие часы (запись не ведётся).', 'timer': ''}
+
+
+def rec_caption(title, started, ended, tz=3, why=''):
+    """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения."""
+    lab = tz_label(tz)
+    lines = [f'🎙 Запись видеочата — {title}']
+    if started:
+        lines.append(f'▶️ Начало: {fmt_dt(started, tz)} {lab}')
+    if ended:
+        lines.append(f'⏹ Конец: {fmt_dt(ended, tz)} {lab}')
+    if REC_WHY.get(why):
+        lines.append(REC_WHY[why])
+    return clean_text('\n'.join(lines), 600)
+
+
+def _hhmm(v):
+    t = str(v or '').strip()
+    if not t:
+        return ''
+    m = re.match(r'^(\d{1,2}):(\d{2})$', t)
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ScriptError('«тихие часы»: время пишется как 03:30 (часы:минуты)')
+    return f'{int(m.group(1)):02d}:{m.group(2)}'
+
+
+def in_quiet(now_ts, tz, q_from, q_to):
+    """Сейчас «тихие часы» (запись не ведётся)? Окно по часам выбранного пояса; может переходить через полночь."""
+    if not q_from or not q_to or q_from == q_to:
+        return False
+    cur = datetime.fromtimestamp(float(now_ts), timezone(timedelta(hours=int(tz)))).strftime('%H:%M')
+    return (q_from <= cur < q_to) if q_from < q_to else (cur >= q_from or cur < q_to)
+
+
+_RELOAD = re.compile(r'^\s*/?(перезагруз\w*|reload\w*|restart)(\s+(видеочат\w*|чат))?\s*[.!]*\s*$', re.I)
+
+
+def is_reload_text(text):
+    """Сообщение «перезагрузить» / «reload» / «reloaded» (с косой чертой или без)."""
+    return bool(_RELOAD.match(str(text or '')[:60]))

@@ -100,6 +100,10 @@ class RecClient:
             req._bytes(); self.about = req.about; self.about_sets = getattr(self, 'about_sets', 0) + 1; return None
         if n == 'GetGroupParticipantsRequest':
             req._bytes()
+            if req.ids:                                                      # «я в видеочате?»: участие самого аккаунта
+                me = await self.get_me()
+                if getattr(self, 'self_absent', False): return types.SimpleNamespace(participants=[], users=[])
+                return types.SimpleNamespace(participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=me.id), muted=False, source=getattr(self, 'my_source', 111))], users=[])
             people = getattr(self, 'people', [])
             return types.SimpleNamespace(
                 participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=i), muted=(i in getattr(self, 'muted_ids', ()))) for i, _ in people],
@@ -124,6 +128,8 @@ class RecClient:
         return g()
     async def send_file(self, ent, file, caption=None, reply_to=None):
         self.sent.append((ent.id, file, caption))
+    async def send_message(self, ent, text, reply_to=None):
+        self.messages = getattr(self, 'messages', []) + [text]
 
 def msg(i, ts, media='REC'):
     from datetime import datetime, timezone
@@ -159,7 +165,8 @@ class Rec(T):
         self.assertEqual(fc.sent, [])
         fc.saved = [msg(11, t0 + 650)]
         self.tick(e, s, t0 + 700)                                 # запись пришла — выкладываем в целевой чат
-        self.assertEqual(fc.sent, [(888, 'REC', '🎙 Запись видеочата — Наш чат')])
+        cap = fc.sent[0][2]; self.assertEqual(len(fc.sent), 1)
+        self.assertTrue(cap.startswith('🎙 Запись видеочата — Наш чат\n▶️ Начало: ') and '⏹ Конец: ' in cap and cap.count('МСК') == 2, cap)   # дата, год, время по Москве
         self.tick(e, s, t0 + 760); self.assertEqual(len(fc.sent), 1)   # второй раз то же не выкладываем
     def test_old_saved_message_not_posted(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -426,6 +433,72 @@ class Rec(T):
         self.assertEqual(len(fc.edits), n)
         fc.people = []; self.vc_say(e, fc, '/mute 424242 30', s=s)               # владельца командой заглушить нельзя
         self.assertTrue(any('Владельца проекта заглушить нельзя' in x for x in fc.said)); self.assertEqual(len(fc.edits), n)
+    def test_recording_caption_has_dates_and_timezone(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(tz=5); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
+        fc.call = None; self.tick(e, s, t0 + 3600); fc.saved = [msg(11, t0 + 3700)]; self.tick(e, s, t0 + 3800)
+        cap = fc.sent[0][2]
+        self.assertIn('Начало: 15.01.2027 13:00 UTC+5', cap); self.assertIn('Конец: 15.01.2027 14:00 UTC+5', cap)
+    def test_manual_end_notifies_channel_and_starts_new_call(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.assertEqual(fc.created, 1)
+        fc.call = None                                                         # кто-то завершил видеочат вручную
+        fc.messages = []
+        self.tick(e, s, t0 + 600)
+        self.assertEqual(fc.created, 2)                                        # сразу начат новый
+        notes = [m for m in getattr(fc, 'messages', []) if '👋' not in m and 'вручную' in m]
+        self.assertEqual(len(notes), 1); self.assertIn('не по таймеру', notes[0]); self.assertIn('Начинаю новый видеочат', notes[0])
+        fc.saved = [msg(31, t0 + 700)]; self.tick(e, s, t0 + 800)
+        self.assertIn('завершён вручную, не по таймеру', fc.sent[-1][2])         # запись помечена
+    def test_own_restart_is_not_manual_end(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); t0 = 1_800_000_000
+        fc.messages = []; self.tick(e, s, t0); self.tick(e, s, t0 + 3600)
+        self.assertFalse([m for m in fc.messages if 'вручную' in m])
+    def test_quiet_hours(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        # 1_800_000_000 = 11:00 МСК; тихие часы 10:30–12:00
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, quietFrom='10:30', quietTo='12:00'); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.assertEqual(getattr(fc, 'created', 0), 0)    # тихие часы: видеочат не создаём
+        self.tick(e, s, t0 + 60); self.assertFalse(fc.toggled)
+        t_after = t0 + 3600                                                    # 12:00 — окно кончилось
+        self.tick(e, s, t_after); self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
+    def test_quiet_hours_end_our_running_call(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); t0 = 1_800_000_000                # 11:00 МСК
+        s = rscript(manage=True, restartMin=0, quietFrom='11:30', quietTo='12:00')
+        self.tick(e, s, t0); self.assertEqual(fc.created, 1)
+        self.tick(e, s, t0 + 2000)                                             # 11:33 — тихие часы: видеочат завершён
+        self.assertEqual(fc.discarded, 1); self.assertEqual(fc.created, 1)
+        fc.saved = [msg(41, t0 + 2100)]; self.tick(e, s, t0 + 2200)
+        self.assertIn('тихие часы', fc.sent[-1][2])
+        self.tick(e, s, t0 + 4000); self.assertEqual(fc.created, 2)            # 12:06 — окно кончилось, новый видеочат
+    def test_rejoin_when_kicked_or_other_device(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg; s = rscript(join=True, manage=True, restartMin=0); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.assertEqual(len(tg.played), 1)
+        self.tick(e, s, t0 + 60); self.assertEqual(len(tg.played), 1)           # всё в порядке — не перезаходим
+        fc.my_source = 222                                                     # зашли с телефона: source сменился
+        self.tick(e, s, t0 + 120); self.assertEqual(len(tg.played), 2)
+        self.assertTrue(any('зашли с другого устройства' in l for l in logs))
+        fc.self_absent = True                                                  # аккаунта нет среди участников
+        self.tick(e, s, t0 + 180); self.assertEqual(len(tg.played), 3)
+    def test_reload_word_from_any_participant(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); self.tick(e, s, 1_800_000_000)
+        self.assertEqual(fc.created, 1)
+        self.vc_say(e, fc, 'перезагрузить', admin=False, sender=9999999, s=s)   # обычный участник
+        self.assertEqual(fc.discarded, 1); self.assertEqual(fc.created, 2)     # видеочат завершён и начат заново
+        self.assertTrue(any('Перезагружаю' in x for x in fc.said))
+        self.vc_say(e, fc, 'reloaded', admin=False, sender=9999998, s=s)      # слишком рано — отказ
+        self.assertEqual(fc.created, 2); self.assertTrue(any('только что перезагружали' in x for x in fc.said))
+        clock[0] += 400; self.vc_say(e, fc, 'Reload', admin=False, sender=9999997, s=s); self.assertEqual(fc.created, 3)
+    def test_reload_word_off_and_unmanaged(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, reloadCmd=False); self.tick(e, s, 1_800_000_000)
+        self.vc_say(e, fc, 'перезагрузить', admin=False, sender=9999999, s=s); self.assertEqual(getattr(fc, 'discarded', 0), 0)
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))
