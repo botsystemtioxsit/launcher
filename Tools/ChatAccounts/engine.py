@@ -974,7 +974,8 @@ class Engine:
                 if st is None:
                     self.log(f'«{s["name"]}»: команда из сообщений видеочата пришла из видеочата, которого нет в этом скрипте — пропущена.')
                     return
-                if not getattr(m, 'from_admin', False):
+                sender_id = getattr(getattr(m, 'from_id', None), 'user_id', None)
+                if not getattr(m, 'from_admin', False) and str(sender_id) not in (s.get('record') or {}).get('owners', []):
                     # Telegram не отметил «от администратора» (так бывает и у создателя чата) — проверяем сами: администратор или создатель чата
                     if not await self._is_chat_admin(self.clients[name], chat, getattr(getattr(m, 'from_id', None), 'user_id', None)):
                         self.log(f'«{s["name"]}»: команда из сообщений видеочата не от администратора чата — пропущена.')

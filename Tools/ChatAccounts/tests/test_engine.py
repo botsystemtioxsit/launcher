@@ -402,6 +402,14 @@ class Rec(T):
         self.assertTrue(any('1 Вася' in x for x in fc.said))
         n = len(fc.said); self.vc_say(e, fc, '/who', admin=False, sender=88, s=s)   # обычный участник — игнор
         self.assertEqual(len(fc.said), n); self.assertTrue(any('не от администратора чата' in l for l in logs))
+    def test_voice_chat_owner_without_admin_rights(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, owners=['424242', 'мусор', '12', 424242]); self.tick(e, s, 1_800_000_000)
+        self.assertEqual(s['record']['owners'], ['424242'])                       # мусор и дубли отброшены
+        fc.people = [(1001, 'Вася')]; fc.admin_ids = set()
+        self.vc_say(e, fc, '/who', admin=False, sender=424242, s=s)               # владелец: не админ ни в Telegram, ни в чате
+        self.assertTrue(any('1 Вася' in x for x in fc.said))
+        n = len(fc.said); self.vc_say(e, fc, '/who', admin=False, sender=555555, s=s); self.assertEqual(len(fc.said), n)
     def test_voice_chat_who_command_words(self):
         P = rules.parse_vc_command
         self.assertEqual(P('/who'), {'cmd': 'who'}); self.assertEqual(P('/кто'), {'cmd': 'who'}); self.assertIsNone(P('кто'))
