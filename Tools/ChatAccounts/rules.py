@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'profile': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'profile': True, 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -149,6 +149,7 @@ def validate(raw):
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
                        'profile': bool(rec.get('profile', True)),
+                       'audioRec': bool(rec.get('audioRec', True)),
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')),
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
