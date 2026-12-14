@@ -907,6 +907,14 @@ class Engine:
                     st.pop('dead', None)
                 # «Тролль Тайм» (ночной тихий час): запись не ведётся, аккаунт выходит из видеочата; утром зайдёт и включит запись снова
                 quiet = rules.in_quiet(now_ts, cfg.get('tz', 3), cfg.get('quietFrom', ''), cfg.get('quietTo', ''))
+                qs = self.__dict__.setdefault('quiet_on', set())
+                qkey = (s['name'], chat)
+                if quiet and qkey not in qs:
+                    qs.add(qkey)
+                    self.log(f'«{s["name"]}»: идёт Тролль Тайм ({cfg.get("quietFrom")}–{cfg.get("quietTo")}, {rules.tz_label(cfg.get("tz", 3))}): аккаунт не заходит в видеочат и не ведёт запись. Закончится в {cfg.get("quietTo")}.')
+                elif not quiet and qkey in qs:
+                    qs.discard(qkey)
+                    self.log(f'«{s["name"]}»: Тролль Тайм закончился — аккаунт заходит в видеочат и включает запись.')
                 if quiet and call is not None:
                     cur0 = st['cur']
                     await self._leave_call(name, chat)
