@@ -176,6 +176,23 @@ class Rec(T):
         cap = fc.sent[0][2]; self.assertEqual(len(fc.sent), 1)
         self.assertTrue(cap.startswith('🎙 Запись видеочата — Наш чат\n▶️ Начало: ') and '⏹ Конец: ' in cap and cap.count('МСК') == 2, cap)   # дата, год, время по Москве
         self.tick(e, s, t0 + 760); self.assertEqual(len(fc.sent), 1)   # второй раз то же не выкладываем
+    def test_all_parts_of_one_recording_are_posted(self):
+        """Telegram может прислать длинную запись несколькими файлами: выкладываем все, по порядку, с номером части."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
+        fc.call = None; self.tick(e, s, t0 + 3 * 3600)
+        parts = [msg(21, t0 + 600), msg(22, t0 + 4000), msg(23, t0 + 3 * 3600 + 20)]
+        for m, d in zip(parts, (40, 3000, 7000)):
+            m.file = type('F', (), {'duration': d})()
+        old = msg(9, t0 + 3 * 3600 + 5 * 3600)                       # файл следующего отрезка (позже окна) — не наш
+        fc.saved = [old] + parts
+        self.tick(e, s, t0 + 3 * 3600 + 100)
+        self.assertEqual(len(fc.sent), 3, fc.sent)
+        caps = [x[2] for x in fc.sent]
+        self.assertIn('📦 Часть 1 из 3 · 0:40', caps[0]); self.assertIn('📦 Часть 3 из 3', caps[2])
+        self.assertNotIn('Всего в файлах', caps[0]); self.assertIn('Всего в файлах: 2:47:20 из', caps[2])
+        self.tick(e, s, t0 + 3 * 3600 + 200); self.assertEqual(len(fc.sent), 3)
     def test_old_saved_message_not_posted(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000

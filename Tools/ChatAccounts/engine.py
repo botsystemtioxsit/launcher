@@ -724,34 +724,53 @@ class Engine:
             full = await c(functions.messages.GetFullChatRequest(ent.id))
         return getattr(full.full_chat, 'call', None)
 
-    async def _deliver_recording(self, name, s, chat, seg, sent):
-        """Ищет запись этого отрезка в «Избранном» и выкладывает в целевой чат. True — выложена."""
+    async def _deliver_recording(self, name, s, chat, seg, sent, now_ts=None):
+        """Ищет записи этого отрезка в «Избранном» и выкладывает ВСЕ его части по порядку (Telegram может прислать
+        длинную запись несколькими файлами). 'sent' — всё выложено, 'blocked' — выложить не вышло, 'missing' — файлов пока нет."""
         c = self.clients[name]
         cfg = s['record']
-        since = float(seg.get('started', 0)) - 120
+        started, ended = float(seg.get('started', 0)), float(seg.get('ended', 0) or 0)
+        if ended and (now_ts if now_ts is not None else time.time()) - ended < 90:         # запись приходит не сразу, а длинная может прийти кусками: даём ей дойти
+            return 'missing'
+        since = started - 120
+        until = (ended + max(600, min(int(cfg.get('waitMin', 30)) * 60, 3600))) if ended else None
         found = []
-        async for m in c.iter_messages('me', limit=20):
-            if m.date.timestamp() < since:
+        async for m in c.iter_messages('me', limit=80):
+            ts = m.date.timestamp()
+            if ts < since:
                 break
+            if until and ts > until:
+                continue
             if m.media and (m.audio or m.video or m.voice or m.document) and m.id not in sent:
                 found.append(m)
         if not found:
             return 'missing'
-        m = found[-1]                                   # самая ранняя из подходящих
+        found.reverse()                                 # от ранней части к поздней
+        total = seg.setdefault('total', len(found) + int(seg.get('done', 0)))
+        durs = []
+        for m in found:
+            try:
+                durs.append(int(getattr(getattr(m, 'file', None), 'duration', 0) or 0))
+            except (TypeError, ValueError):
+                durs.append(0)
+        self.log(f'«{s["name"]}»: в «Избранном» нашёл частей записи из {chat}: {len(found)} (длины: ' + ', '.join(rules.fmt_len(d) for d in durs) + ').')
         title = self.chat_titles.get(chat) or chat
-        try:
-            dur = int(getattr(getattr(m, 'file', None), 'duration', 0) or 0)
-        except (TypeError, ValueError):
-            dur = 0
-        cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''), dur)
-        if dur and seg.get('started') and seg.get('ended'):
-            self.log(f'«{s["name"]}»: запись из {chat}: в файле {rules.fmt_len(dur)}, отрезок длился {rules.fmt_len(int(seg["ended"] - seg["started"]))}.')
-        if await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
+        for i, m in enumerate(found):
+            done = int(seg.get('done', 0))
+            total = max(total, done + len(found) - i)
+            last = (i == len(found) - 1)
+            cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''),
+                                    (int(seg.get('dur_sum', 0)) + durs[i]) if (done + 1 >= total) else None,
+                                    (done + 1, total, durs[i]) if total > 1 else None)
+            if not await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
+                seg['total'] = total
+                await self._warn_target(c, name, s, self.send_err or 'отказом отправки')
+                return 'blocked'
             sent.append(m.id)
-            self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')
-            return 'sent'
-        await self._warn_target(c, name, s, self.send_err or 'отказом отправки')
-        return 'blocked'
+            seg['done'] = done + 1
+            seg['dur_sum'] = int(seg.get('dur_sum', 0)) + durs[i]
+            self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}' + (f' (часть {done + 1} из {total}).' if total > 1 else '.'))
+        return 'sent'
 
     async def _start_recording(self, c, s, chat, call, now_ts, k, st):
         cfg = s['record']
@@ -992,7 +1011,7 @@ class Engine:
                 # 4) выкладываем записи завершённых отрезков
                 keep = []
                 for seg in st['pend']:
-                    res = await self._deliver_recording(name, s, chat, seg, st['sent'])
+                    res = await self._deliver_recording(name, s, chat, seg, st['sent'], now_ts)
                     if res == 'sent':
                         continue
                     if res == 'blocked':                # запись есть, выложить не вышло — не теряем её сутки

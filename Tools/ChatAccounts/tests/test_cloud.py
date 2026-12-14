@@ -271,6 +271,18 @@ class WorkerLoop(unittest.TestCase):
         cloud.fetch_worker = lambda **kw: (acc, [script()])
         self.run_loop(e, acc, [script()], 0.8)
         self.assertEqual([c for c in e.calls if c[0] in ('start', 'stop')], [('start', 1), ('stop',), ('start', 1), ('stop',)])   # старт, мягкий перезапуск, финальная остановка
+    def test_bot_off_in_panel_stops_and_ends(self):
+        """Кнопка «Отключить бота»: облако выходит из видеочатов и само завершает работу."""
+        e = FakeEngine()
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        flags = [False, False, True]
+        cloud.chat_requests = lambda **kw: {'names': [], 'restartAt': 0, 'off': flags.pop(0) if flags else True}
+        cloud.fetch_worker = lambda **kw: (acc, [script()])
+        import time as _t
+        t0 = _t.time()
+        rc = self.run_loop(e, acc, [script()], 5)
+        self.assertEqual(rc, 0); self.assertLess(_t.time() - t0, 2)                # не ждёт конца отведённого времени
+        self.assertEqual([c for c in e.calls if c[0] in ('start', 'stop')], [('start', 1), ('stop',)])
     def test_old_restart_mark_does_not_restart(self):
         e = FakeEngine()
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
