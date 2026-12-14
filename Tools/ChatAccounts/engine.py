@@ -739,7 +739,13 @@ class Engine:
             return 'missing'
         m = found[-1]                                   # самая ранняя из подходящих
         title = self.chat_titles.get(chat) or chat
-        cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''))
+        try:
+            dur = int(getattr(getattr(m, 'file', None), 'duration', 0) or 0)
+        except (TypeError, ValueError):
+            dur = 0
+        cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''), dur)
+        if dur and seg.get('started') and seg.get('ended'):
+            self.log(f'«{s["name"]}»: запись из {chat}: в файле {rules.fmt_len(dur)}, отрезок длился {rules.fmt_len(int(seg["ended"] - seg["started"]))}.')
         if await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
             sent.append(m.id)
             self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}.')

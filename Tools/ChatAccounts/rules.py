@@ -473,7 +473,7 @@ REC_WHY = {'manual': '⚠️ Видеочат был завершён вручн
            'quiet': '🌙 Тролль Тайм: запись остановлена, аккаунт вышел из видеочата.', 'timer': ''}
 
 
-def rec_caption(title, started, ended, tz=3, why=''):
+def rec_caption(title, started, ended, tz=3, why='', dur=None):
     """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения."""
     lab = tz_label(tz)
     lines = [f'🎙 Запись видеочата — {title}']
@@ -483,7 +483,19 @@ def rec_caption(title, started, ended, tz=3, why=''):
         lines.append(f'⏹ Конец: {fmt_dt(ended, tz)} {lab}')
     if REC_WHY.get(why):
         lines.append(REC_WHY[why])
+    if dur and started and ended and ended > started:
+        span = int(ended - started)
+        lines.append(f'⏱ В файле: {fmt_len(dur)} из {fmt_len(span)}')
+        if dur < span * 0.5 and span - dur > 120:
+            lines.append('⚠️ Запись короче отрезка: Telegram записал только часть.')
     return clean_text('\n'.join(lines), 600)
+
+
+def fmt_len(sec):
+    sec = max(0, int(sec))
+    h, r = divmod(sec, 3600)
+    m, x = divmod(r, 60)
+    return f'{h}:{m:02d}:{x:02d}' if h else f'{m}:{x:02d}'
 
 
 def _hhmm(v):

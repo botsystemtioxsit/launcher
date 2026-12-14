@@ -153,3 +153,15 @@ class Rec(unittest.TestCase):
         a, _ = rules.rec_step({}, None, 10, 30); self.assertEqual(a, 'idle')
 
 if __name__ == '__main__': unittest.main()
+
+
+class RecLenTest(unittest.TestCase):
+    def test_caption_length_and_warning(self):
+        import rules
+        c = rules.rec_caption('Чат', 1000, 1000 + 3 * 3600, 3, '', 40)
+        self.assertIn('⏱ В файле: 0:40 из 3:00:00', c)
+        self.assertIn('Telegram записал только часть', c)
+        ok = rules.rec_caption('Чат', 1000, 1000 + 3600, 3, '', 3590)
+        self.assertIn('⏱ В файле: 59:50 из 1:00:00', ok)
+        self.assertNotIn('только часть', ok)
+        self.assertNotIn('⏱', rules.rec_caption('Чат', 1000, 2000, 3, '', 0))
