@@ -1179,7 +1179,24 @@ class Engine:
                 rs = cfg.get('restartMin') or 0
                 rq = st.pop('reload', None)
                 ours = cfg.get('manage') and call and st['cur'].get('started') and not st['cur'].get('foreign') and not quiet
-                if ours and ((rs and now_ts - st['cur']['started'] >= rs * 60) or rq):
+                if (cfg.get('recOnly') and call and rs and st['cur'].get('started') and not st['cur'].get('foreign') and not st['cur'].get('ended')
+                        and st['cur'].get('call') == call.id and not quiet and now_ts - st['cur']['started'] >= rs * 60):
+                    # Простой цикл: таймер вышел — останавливаем запись (видеочат остаётся), её файл выкладывается, включаем новую запись
+                    stopped = False
+                    try:
+                        await c(functions.phone.ToggleGroupCallRecordRequest(call, start=False))
+                        stopped = True
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as ex:
+                        self.log(f'«{s["name"]}»: не удалось остановить запись по таймеру — {explain(ex)}. Попробую при следующей проверке.')
+                    if stopped:
+                        st['pend'].append({'started': st['cur']['started'], 'ended': now_ts}); st['cur'] = {}
+                        self.state[k] = st; self._save_state()
+                        self.log(f'«{s["name"]}»: прошло {rs} мин. — запись в {chat} остановлена, жду файл от Telegram и выложу его. Включаю новую запись.')
+                        await asyncio.sleep(RESTART_PAUSE_S)
+                        await self._start_recording(c, s, chat, call, now_ts, k, st)
+                elif ours and not cfg.get('recOnly') and ((rs and now_ts - st['cur']['started'] >= rs * 60) or rq):
                     reason = 'reload' if rq else 'timer'
                     await self._end_call(name, c, s, chat, call, st, k, now_ts, reason)
                     self.log(f'«{s["name"]}»: видеочат в {chat} завершён (' + ('по просьбе участника' if rq else f'прошло {rs} мин.') + '), запись будет выложена. Запускаю новый.')
