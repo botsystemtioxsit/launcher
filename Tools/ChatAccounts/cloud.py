@@ -227,6 +227,11 @@ def fetch_worker(token_fn=None, opener=None):
                 continue
             if v['account'] in accounts:
                 scripts.append(v)
+    # «Простой режим» (включён по умолчанию): только заход в чат, запись и перезапуск раз в N минут, без остальных функций
+    if sc.get('simple') is not False:
+        for v in scripts:
+            rules.simplify(v)
+        return accounts, scripts
     # Владельцы проекта (OWNER_IDS Worker'а) могут давать команды в сообщениях видеочата, даже не будучи администраторами чата
     own = rules._owner_ids(sc.get('owners'))
     for v in scripts:

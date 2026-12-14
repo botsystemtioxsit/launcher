@@ -524,3 +524,13 @@ _RELOAD = re.compile(r'^\s*/?(перезагруз\w*|reload\w*|restart)(\s+(в�
 def is_reload_text(text):
     """Сообщение «перезагрузить» / «reload» / «reloaded» (с косой чертой или без)."""
     return bool(_RELOAD.match(str(text or '')[:60]))
+
+
+def simplify(script):
+    """«Простой режим»: у скрипта записи остаётся только главное — заход в чат, запись и перезапуск раз в N минут.
+    Счётчик в названии, команды в видеочате, слово «перезагрузить», Тролль Тайм и запись версии в описание выключаются."""
+    rec = script.get('record')
+    if isinstance(rec, dict):
+        rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
+        rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []
+    return script

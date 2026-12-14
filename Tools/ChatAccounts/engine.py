@@ -1144,6 +1144,9 @@ class Engine:
                     except Exception:
                         active_ = True                                              # не смогли спросить — считаем, что идёт
                     age_ = now_ts - cur_.get('rec_at', cur_['started'])
+                    if active_ and now_ts - cur_.get('okLog', cur_['started']) >= 1800:
+                        cur_['okLog'] = now_ts
+                        self.log(f'«{s["name"]}»: запись Telegram в {chat} идёт ({int((now_ts - cur_["started"]) // 60)} мин. с начала отрезка).')
                     if not active_ and age_ >= 45:
                         n_ = int(cur_.get('rstops', 0))
                         after_title = bool(cur_.get('titleEdit') and now_ts - cur_['titleEdit'] < 150)
