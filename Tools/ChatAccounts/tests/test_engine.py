@@ -327,6 +327,33 @@ class Rec(T):
         fc.saved = [msg(31, t0 + 100 + 200)]
         self.tick(e, s, t0 + 100 + 260)
         self.assertEqual(len(fc.sent), 1); self.assertFalse(any('не появилась' in l for l in logs))
+    def test_simple_cycle_stops_recording_by_timer_delivers_and_records_again(self):
+        """Простой цикл: запись включена, по таймеру остановлена (видеочат остаётся), файл выложен, новая запись включена."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); rules.simplify(s); t0 = 1_800_000_000
+        self.assertTrue(s['record']['recOnly']); self.assertFalse(s['record']['audioRec'])
+        self.tick(e, s, t0)                                       # видеочата не было — создан, запись включена
+        self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
+        self.tick(e, s, t0 + 1800)                                # ещё рано
+        self.assertEqual(getattr(fc, 'record_stops', 0), 0)
+        self.tick(e, s, t0 + 3600)                                # таймер вышел: запись остановлена, видеочат цел, новая запись включена
+        self.assertEqual(fc.record_stops, 1); self.assertEqual(getattr(fc, 'discarded', 0), 0); self.assertEqual(fc.created, 1)
+        self.assertEqual(len(fc.toggled), 2)
+        fc.saved = [msg(31, t0 + 3650)]
+        self.tick(e, s, t0 + 3900)                                # файл пришёл — выложен в чат записей
+        self.assertEqual([x[1] for x in fc.sent], ['REC'])
+        self.tick(e, s, t0 + 7200)                                # второй час: опять останавливаем и включаем
+        self.assertEqual(fc.record_stops, 2); self.assertEqual(getattr(fc, 'discarded', 0), 0)
+    def test_simple_cycle_stop_failure_is_retried(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); rules.simplify(s); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        fc.toggle_err = errors.RPCError(request=None, message='X', code=400)
+        self.tick(e, s, t0 + 3600)
+        self.assertEqual(len(fc.toggled), 1); self.assertTrue(any('не удалось остановить запись по таймеру' in l for l in logs))
+        fc.toggle_err = None
+        self.tick(e, s, t0 + 3700)
+        self.assertEqual(fc.record_stops, 1); self.assertEqual(len(fc.toggled), 2)
     def test_manage_creates_and_restarts(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); t0 = 1_800_000_000

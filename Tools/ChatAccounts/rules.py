@@ -541,4 +541,7 @@ def simplify(script):
     if isinstance(rec, dict):
         rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
         rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []
+        # Самый простой цикл: аккаунт сидит в видеочате, включает запись, по таймеру её останавливает, ждёт файл и выкладывает, потом включает новую.
+        # Видеочат при этом не завершается и не создаётся заново (перезапуск видеочата — отдельная функция), сплошная запись звука выключена.
+        rec['recOnly'] = True; rec['audioRec'] = False
     return script
