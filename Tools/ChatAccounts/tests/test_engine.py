@@ -407,13 +407,37 @@ class Rec(T):
         self.run_(e, e._sync_bio(fc, 'a')); self.assertTrue(fc.about.endswith('v' + E.VERSION)); self.assertNotIn('0.9.1', fc.about)
         fc.about = ''; n = fc.about_sets
         self.run_(e, e._sync_bio(fc, 'a')); self.assertEqual(fc.about_sets, n)          # пустое описание не придумываем
-    def test_service_profile(self):
-        e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'старое описание'
+    def test_recording_watchdog_restarts_when_telegram_stops_it(self):
+        """Запись Telegram остановилась сама (файлы по 7 секунд вместо 3 часов) — бот замечает и включает её снова."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, timer=True); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
+        self.tick(e, s, t0 + 60); self.assertEqual(len(fc.toggled), 1)                    # запись идёт — не трогаем
+        fc.recording = False                                                              # Telegram остановил запись
+        self.tick(e, s, t0 + 70); self.assertEqual(len(fc.toggled), 2)
+        self.assertTrue(any('остановилась сама' in l and 'включаю снова (раз 1)' in l for l in logs), logs)
+        fc.recording = False; self.tick(e, s, t0 + 80); self.assertEqual(len(fc.toggled), 2)      # прошло меньше 45 секунд с последнего включения — подождём
+        self.tick(e, s, t0 + 130); self.assertEqual(len(fc.toggled), 3)
+        for k in range(2, 9):                                                             # останавливается снова и снова
+            fc.recording = False; self.tick(e, s, t0 + 130 + 100 * k)
+        self.assertEqual(len(fc.toggled), 6)                                              # не больше 5 перезапусков
+        self.assertTrue(any('останавливается сама слишком часто' in l for l in logs))
+    def test_title_timer_is_switched_off_if_recording_dies_after_title_changes(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, timer=True); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.tick(e, s, t0 + 60)
+        for k in (1, 2):
+            fc.recording = False; self.tick(e, s, t0 + 60 + 100 * k)
+        self.assertTrue(any('счётчик времени в названии для этого видеочата выключаю' in l for l in logs), logs)
+        n = len(getattr(fc, 'titles', [])); self.tick(e, s, t0 + 600); self.tick(e, s, t0 + 700)
+        self.assertEqual(len(getattr(fc, 'titles', [])), n)                              # дальше название не меняем
+    def test_profile_is_not_touched_without_panel_settings(self):
+        """Старого «стандартного оформления» больше нет: пока в панели ничего не задано, имя, описание и аватарка не меняются."""
+        e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'моё описание'; fc.first_name = 'Моё имя'
         self.run_(e, e._apply_profile(fc, 'a'))
-        self.assertEqual(fc.first_name, rules.SERVICE_NAME); self.assertTrue(fc.about.startswith('Служебный аккаунт: запись видеочата.')); self.assertTrue(fc.about.endswith('v' + E.VERSION))
-        self.assertLessEqual(len(fc.about), 70); self.assertEqual(getattr(fc, 'photos', 0), 1)
-        n = len(fc.profile_calls); self.run_(e, e._apply_profile(fc, 'a'))                 # повторный запуск: ничего не меняем и фото не плодим
-        self.assertEqual((len(fc.profile_calls), fc.photos), (n, 1))
+        self.assertEqual((fc.first_name, fc.about, getattr(fc, 'photos', 0), getattr(fc, 'profile_calls', [])), ('Моё имя', 'моё описание', 0, []))
+        self.run_(e, e.apply_profiles(['a'], None))
+        self.assertEqual((fc.first_name, fc.about, getattr(fc, 'photos', 0)), ('Моё имя', 'моё описание', 0))
     def test_profile_from_panel_applies_to_all_accounts(self):
         import base64
         e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'старое'
@@ -430,8 +454,8 @@ class Rec(T):
         bad = dict(prof, avatar='AAAA')                                                          # не JPEG — аватарку не трогаем, остальное ставим
         self.run_(e, e.apply_profiles(['a'], dict(bad, name='Ещё')))
         self.assertEqual(fc.first_name, 'Ещё')
-        self.run_(e, e.apply_profiles(['a'], None))                                               # сброс — стандартное оформление
-        self.assertEqual(fc.first_name, rules.SERVICE_NAME)
+        self.run_(e, e.apply_profiles(['a'], None))                                               # в панели оформление убрали — профиль больше не трогаем
+        self.assertEqual(fc.first_name, 'Ещё')
     def test_continuous_audio_recording_is_delivered(self):
         """Своя сплошная запись звука (с паузами): включается при заходе в видеочат и выкладывается после записи Telegram."""
         import shutil, os, tempfile
@@ -457,8 +481,6 @@ class Rec(T):
             n = len(fc.sent); self.tick(e, s, t0 + 3600 + 400); self.assertEqual(len(fc.sent), n)   # второй раз не выкладываем
         finally:
             shutil.which = saved_which
-    def test_profile_flag_default_and_off(self):
-        self.assertTrue(rscript()['record']['profile']); self.assertFalse(rscript(profile=False)['record']['profile'])
     def test_bio_text(self):
         self.assertIsNone(rules.bio_with_version('', '1.0.0'))
         self.assertEqual(rules.bio_with_version('Привет v1.2.3', '2.0.0'), 'Привет v2.0.0')

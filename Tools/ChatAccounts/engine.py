@@ -232,31 +232,23 @@ class Engine:
         self.locks[name] = [asyncio.Lock(), 0.0]
         return c
 
-    @staticmethod
-    def _avatar_path():
-        import sys
-        base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
-        p = os.path.join(base, 'assets', 'service-avatar.jpg')
-        return p if os.path.isfile(p) else None
-
     async def _apply_profile(self, c, name):
-        """Оформляет служебный аккаунт: название, описание (с версией программы), аватарка. Всё один раз за запуск и только если отличается.
-        Если владелец задал своё оформление в панели (self.profile_override) — ставится оно, иначе стандартное.
+        """Ставит на аккаунт оформление, которое владелец задал в панели (self.profile_override): название, описание (с версией программы),
+        аватарка. Всё только если отличается. Если оформление в панели не задано — профиль не трогаем совсем.
         Любой сбой — строка в журнале, работа не страдает."""
-        ov = getattr(self, 'profile_override', None) or {}
+        ov = getattr(self, 'profile_override', None)
+        if not ov:
+            return
         try:
             me = await c.get_me()
             full = await c(functions.users.GetFullUserRequest(types.InputUserSelf()))
             cur_about = getattr(getattr(full, 'full_user', None), 'about', '') or ''
             limit = 140 if len(cur_about) > rules.BIO_MAX else rules.BIO_MAX
-            want_name = (ov.get('name') or rules.SERVICE_NAME)[:64]
-            if ov:
-                base = str(ov.get('about') or '')
-                want_about = rules.bio_with_version(base, VERSION, limit) if ov.get('showVer', True) and base else base[:limit]
-                if want_about is None:
-                    want_about = base[:limit]
-            else:
-                want_about = rules.service_bio(VERSION, limit)
+            want_name = str(ov['name'])[:64]
+            base = str(ov.get('about') or '')
+            want_about = rules.bio_with_version(base, VERSION, limit) if ov.get('showVer', True) and base else base[:limit]
+            if want_about is None:
+                want_about = base[:limit]
             cur_name = ' '.join(x for x in [getattr(me, 'first_name', '') or '', getattr(me, 'last_name', '') or ''] if x)
             kw = {}
             if cur_name != want_name:
@@ -266,10 +258,8 @@ class Engine:
             if kw:
                 await c(functions.account.UpdateProfileRequest(**kw))
                 self.log(f'Аккаунт «{name}»: оформление профиля обновлено ({", ".join(sorted(kw))}).')
-            if ov and ov.get('avatar'):
-                await self._apply_avatar_bytes(c, name, ov['avatar'])           # аватарка из панели
-            else:
-                await self._apply_avatar(c, name)                                # своей нет — стандартная
+            if ov.get('avatar'):
+                await self._apply_avatar_bytes(c, name, ov['avatar'])           # аватарка из панели; своей нет — аватарку не трогаем
         except asyncio.CancelledError:
             raise
         except errors.FloodWaitError:
@@ -278,7 +268,7 @@ class Engine:
             self.log(f'Аккаунт «{name}»: не удалось оформить профиль — {explain(e)}')
 
     async def apply_profiles(self, names, prof):
-        """Своё оформление из панели — на ВСЕ подключённые аккаунты (prof=None — вернуться к стандартному)."""
+        """Оформление из панели — на ВСЕ подключённые аккаунты (prof=None — оформление в панели не задано: профиль не трогаем)."""
         import base64
         ov = None
         if isinstance(prof, dict) and str(prof.get('name') or '').strip():
@@ -346,21 +336,6 @@ class Engine:
         except Exception:
             pass
 
-    async def _apply_avatar(self, c, name):
-        """Стандартная аватарка ставится один раз (по сумме файла запоминается), чтобы не плодить фото при каждом перезапуске."""
-        path = self._avatar_path()
-        if not path:
-            return
-        import hashlib
-        h = hashlib.sha256(open(path, 'rb').read()).hexdigest()[:16]
-        key = f'prof|{name}'
-        if (self.state.get(key) or {}).get('photo') == h:
-            return
-        f = await c.upload_file(path)
-        await c(functions.photos.UploadProfilePhotoRequest(file=f))
-        self.state[key] = {'photo': h}; self._save_state()
-        self.log(f'Аккаунт «{name}»: поставлена аватарка служебного аккаунта.')
-
     async def _sync_bio(self, c, name):
         """Дописывает в конец описания аккаунта версию программы. Любой сбой — только строка в журнале, работа не страдает."""
         try:
@@ -402,7 +377,7 @@ class Engine:
                 continue
             for s in lst:
                 self._attach(c, name, s)
-            if any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('profile') for x in lst):
+            if getattr(self, 'profile_override', None):
                 await self._apply_profile(c, name)
             elif any((x.get('record') or {}).get('enabled') and (x.get('record') or {}).get('bioVersion') for x in lst):
                 await self._sync_bio(c, name)
@@ -951,7 +926,7 @@ class Engine:
             await c(functions.phone.ToggleGroupCallRecordRequest(
                 call, start=True, video=True if vid else None, video_portrait=False if vid else None,
                 title=cfg['title'] or None))
-            st['cur'] = {'call': call.id, 'started': now_ts}
+            st['cur'] = {'call': call.id, 'started': now_ts, 'rec_at': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
 
     async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
@@ -1022,6 +997,8 @@ class Engine:
         if not (cfg.get('timer') and cfg.get('manage') and call is not None and cur.get('started') and not cur.get('foreign')
                 and cur.get('call') == call.id):
             return
+        if st.get('noTitle') == call.id:
+            return
         if st.get('titleFor') != call.id:
             st['titleFor'] = call.id; st['titleText'] = ''; st['titleAt'] = 0
         if now_ts < st.get('titleAt', 0):
@@ -1042,6 +1019,7 @@ class Engine:
             self.log(f'«{s["name"]}»: не удалось написать время в название видеочата ({type(e).__name__}) — повторю через 10 минут.')
             return
         st['titleText'] = title; st['titleAt'] = now_ts + TITLE_EVERY_S
+        cur['titleEdit'] = now_ts
 
     async def _create_call(self, c, s, chat, st):
         """Создаёт видеочат и возвращает его (после завершения старого Telegram ещё пару секунд показывает прежний — ждём новый)."""
@@ -1154,6 +1132,35 @@ class Engine:
                         st['cur'] = {}
                 else:
                     st['cur'] = cur
+                # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
+                cur_ = st['cur']
+                if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
+                        and cur_.get('call') == call.id and not st.get('rgiveup')):
+                    try:
+                        info_ = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+                        active_ = bool(getattr(info_.call, 'record_start_date', None))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        active_ = True                                              # не смогли спросить — считаем, что идёт
+                    age_ = now_ts - cur_.get('rec_at', cur_['started'])
+                    if not active_ and age_ >= 45:
+                        n_ = int(cur_.get('rstops', 0))
+                        after_title = bool(cur_.get('titleEdit') and now_ts - cur_['titleEdit'] < 150)
+                        if n_ >= 5:
+                            st['rgiveup'] = True
+                            self.log(f'«{s["name"]}»: запись Telegram в {chat} останавливается сама слишком часто — больше не включаю её в этом видеочате (сплошная запись звука продолжает работать).')
+                        else:
+                            if after_title:
+                                cur_['tstops'] = int(cur_.get('tstops', 0)) + 1
+                                if cur_['tstops'] >= 2:
+                                    st['noTitle'] = call.id
+                                    self.log(f'«{s["name"]}»: запись останавливается сразу после смены названия видеочата — счётчик времени в названии для этого видеочата выключаю.')
+                            vid_ = bool(cfg['video'])
+                            await c(functions.phone.ToggleGroupCallRecordRequest(
+                                call, start=True, video=True if vid_ else None, video_portrait=False if vid_ else None, title=cfg['title'] or None))
+                            cur_['rstops'] = n_ + 1; cur_['rec_at'] = now_ts
+                            self.log(f'«{s["name"]}»: запись Telegram в {chat} остановилась сама через {age_} с' + (' (сразу после смены названия видеочата)' if after_title else '') + f' — включаю снова (раз {n_ + 1}).')
                 # 3) перезапуск видеочата раз в N минут или по просьбе участника (запись выкладывается, начинается новая)
                 rs = cfg.get('restartMin') or 0
                 rq = st.pop('reload', None)
