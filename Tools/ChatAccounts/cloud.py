@@ -386,7 +386,7 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
                 prof = await loop.run_in_executor(None, profile_get) if pat else None
                 if pat or prof_applied > 0:                      # оформления нет и не было — стандартное ставит сам движок при запуске
                     await wrap(e.submit(e.apply_profiles(list(accounts), prof)))
-                    print('оформление аккаунтов из панели применено' if prof else 'оформление из панели снято — стандартное', flush=True)
+                    print('оформление аккаунтов из панели применено' if prof else 'оформление в панели не задано — профили аккаунтов не трогаю', flush=True)
                 prof_applied = pat
             except Exception as ex:
                 print('оформление аккаунтов не применено (' + type(ex).__name__ + ')', flush=True)
