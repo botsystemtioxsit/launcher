@@ -283,6 +283,21 @@ class WorkerLoop(unittest.TestCase):
         rc = self.run_loop(e, acc, [script()], 5)
         self.assertEqual(rc, 0); self.assertLess(_t.time() - t0, 2)                # не ждёт конца отведённого времени
         self.assertEqual([c for c in e.calls if c[0] in ('start', 'stop')], [('start', 1), ('stop',)])
+    def test_profile_from_panel_is_applied_and_removed(self):
+        e = FakeEngine(); e.profiles = []
+        async def apply_profiles(names, prof): e.profiles.append((list(names), (prof or {}).get('name')))
+        e.apply_profiles = apply_profiles
+        acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}
+        seq = [0, 5, 5, 0, None]                      # нет оформления → задали → без изменений → сбросили → панель не ответила
+        def cr(**kw):
+            v = seq.pop(0) if seq else 0
+            return {'names': [], 'restartAt': 0} if v is None else {'names': [], 'restartAt': 0, 'off': False, 'profileAt': v}
+        cloud.chat_requests = cr
+        cloud.fetch_worker = lambda **kw: (acc, [script()])
+        saved = cloud.profile_get; cloud.profile_get = lambda **kw: {'name': 'Мой бот', 'about': 'x'}
+        try: self.run_loop(e, acc, [script()], 0.8)
+        finally: cloud.profile_get = saved
+        self.assertEqual(e.profiles, [(['main'], 'Мой бот'), (['main'], None)])        # поставили, потом сбросили; сбой связи ничего не сбросил
     def test_old_restart_mark_does_not_restart(self):
         e = FakeEngine()
         acc = {'main': {'apiId': 1, 'apiHash': HASH, 'phone': '', 'session': SESSION}}

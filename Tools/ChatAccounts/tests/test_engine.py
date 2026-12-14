@@ -68,7 +68,8 @@ class RecClient:
                      -100888: Channel(id=888, title='Куда', photo=None, date=None, megagroup=True, access_hash=2)}
     async def get_entity(self, i): return self.ents[i]
     async def get_me(self): return User(id=1, is_self=True, first_name=getattr(self, 'first_name', 'Другое имя'))
-    async def upload_file(self, path): return 'f:' + path
+    async def upload_file(self, path, **kw):
+        self.uploaded = getattr(self, 'uploaded', []) + [path]; return 'f:' + str(path)[:20]
     async def get_input_entity(self, t):
         from telethon.tl.types import InputPeerUser
         if t == '@ghost': raise ValueError('нет такого')
@@ -411,6 +412,24 @@ class Rec(T):
         self.assertLessEqual(len(fc.about), 70); self.assertEqual(getattr(fc, 'photos', 0), 1)
         n = len(fc.profile_calls); self.run_(e, e._apply_profile(fc, 'a'))                 # повторный запуск: ничего не меняем и фото не плодим
         self.assertEqual((len(fc.profile_calls), fc.photos), (n, 1))
+    def test_profile_from_panel_applies_to_all_accounts(self):
+        import base64
+        e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'старое'
+        jpg = b'\xff\xd8\xff' + b'\x01' * 500
+        prof = {'name': 'Мой бот', 'about': 'Я автомат', 'showVer': True, 'avatar': base64.b64encode(jpg).decode()}
+        self.run_(e, e.apply_profiles(['a'], prof))
+        self.assertEqual(fc.first_name, 'Мой бот'); self.assertTrue(fc.about.startswith('Я автомат') and 'v' in fc.about and len(fc.about) <= 70, fc.about)
+        self.assertEqual(fc.photos, 1); self.assertEqual(fc.uploaded[-1], jpg)
+        n = len(fc.profile_calls); self.run_(e, e.apply_profiles(['a'], prof))                  # то же самое второй раз — ничего не меняем
+        self.assertEqual((len(fc.profile_calls), fc.photos), (n, 1))
+        prof2 = dict(prof, showVer=False, about='Без версии', avatar=base64.b64encode(jpg + b'2').decode())
+        self.run_(e, e.apply_profiles(['a'], prof2))
+        self.assertEqual(fc.about, 'Без версии'); self.assertEqual(fc.photos, 2)                 # новая аватарка поставлена
+        bad = dict(prof, avatar='AAAA')                                                          # не JPEG — аватарку не трогаем, остальное ставим
+        self.run_(e, e.apply_profiles(['a'], dict(bad, name='Ещё')))
+        self.assertEqual(fc.first_name, 'Ещё')
+        self.run_(e, e.apply_profiles(['a'], None))                                               # сброс — стандартное оформление
+        self.assertEqual(fc.first_name, rules.SERVICE_NAME)
     def test_profile_flag_default_and_off(self):
         self.assertTrue(rscript()['record']['profile']); self.assertFalse(rscript(profile=False)['record']['profile'])
     def test_bio_text(self):
