@@ -45,7 +45,10 @@ jobs:
         run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - name: Install
         if: steps.gate.outputs.go == '1'
-        run: pip install telethon==1.45.0 py-tgcalls==3.0.1 pillow==11.1.0
+        run: |
+          pip install telethon==1.45.0 py-tgcalls==3.0.1 pillow==11.1.0
+          # ffmpeg нужен для сплошной записи звука; без него она молча выключена
+          which ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || echo "ffmpeg не установился — сплошная запись звука не включится"
       - name: Restore state
         if: steps.gate.outputs.go == '1'
         uses: actions/cache/restore@v4

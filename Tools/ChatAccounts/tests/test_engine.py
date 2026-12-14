@@ -314,7 +314,19 @@ class Rec(T):
         fc = RecClient(); self.setup_(e, fc); s = rscript(waitMin=5); t0 = 1_800_000_000
         fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
         fc.call = None; self.tick(e, s, t0 + 100); self.tick(e, s, t0 + 100 + 6 * 60)
+        self.assertFalse(any('не появилась' in l for l in logs))            # даже при waitMin=5 меньше 15 минут не ждём — Telegram присылает запись не сразу
+        self.tick(e, s, t0 + 100 + 16 * 60)
         self.assertTrue(any('не появилась' in l for l in logs)); self.assertEqual(fc.sent, [])
+    def test_short_wait_setting_does_not_lose_late_recording(self):
+        """Владелец поставил «ждать запись» 1 минуту, а Telegram присылает файл через несколько минут: запись не теряется."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(waitMin=1); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=5, access_hash=9); self.tick(e, s, t0)
+        fc.call = None; self.tick(e, s, t0 + 100)
+        self.tick(e, s, t0 + 100 + 180); self.assertEqual(fc.sent, [])         # файла ещё нет
+        fc.saved = [msg(31, t0 + 100 + 200)]
+        self.tick(e, s, t0 + 100 + 260)
+        self.assertEqual(len(fc.sent), 1); self.assertFalse(any('не появилась' in l for l in logs))
     def test_manage_creates_and_restarts(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); t0 = 1_800_000_000
