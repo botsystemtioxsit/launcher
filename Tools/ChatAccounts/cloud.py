@@ -244,7 +244,18 @@ def chat_requests(token_fn=None, opener=None):
         restart = int(r.get('restartAt') or 0)
     except (TypeError, ValueError):
         restart = 0
-    return {'names': names, 'restartAt': restart, 'off': bool(r.get('off'))}
+    try:
+        prof_at = int(r.get('profileAt') or 0)
+    except (TypeError, ValueError):
+        prof_at = 0
+    return {'names': names, 'restartAt': restart, 'off': bool(r.get('off')), 'profileAt': prof_at}
+
+
+def profile_get(token_fn=None, opener=None):
+    """Оформление всех аккаунтов, заданное в панели (название, описание, аватарка), или None."""
+    r = worker_call('profile', token_fn, opener)
+    p = r.get('profile') if isinstance(r, dict) else None
+    return p if isinstance(p, dict) and str(p.get('name') or '').strip() else None
 
 
 def post_chats(name, chats, err='', token_fn=None, opener=None):
@@ -357,6 +368,7 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
         except Exception:
             rep.who = []
         await loop.run_in_executor(None, rep.send, accounts, scripts, True)
+    prof_applied = -1                                            # метка оформления, которое уже поставлено на аккаунты (-1 — ещё не ставили)
     while time.time() < end and not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), min(POLL_S, max(1, end - time.time())))
@@ -368,6 +380,17 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
             r = await loop.run_in_executor(None, chat_requests)
         except Exception:
             r = {'names': [], 'restartAt': handled}
+        pat = int(r.get('profileAt') or 0) if isinstance(r, dict) else 0
+        if isinstance(r, dict) and 'profileAt' in r and not r.get('off') and pat != prof_applied:
+            try:
+                prof = await loop.run_in_executor(None, profile_get) if pat else None
+                if pat or prof_applied > 0:                      # оформления нет и не было — стандартное ставит сам движок при запуске
+                    await wrap(e.submit(e.apply_profiles(list(accounts), prof)))
+                    print('оформление аккаунтов из панели применено' if prof else 'оформление из панели снято — стандартное', flush=True)
+                prof_applied = pat
+            except Exception as ex:
+                print('оформление аккаунтов не применено (' + type(ex).__name__ + ')', flush=True)
+                prof_applied = pat
         if isinstance(r, dict) and r.get('off'):
             print('бот отключён в панели — выхожу из видеочатов и завершаю работу', flush=True)
             await wrap(e.submit(e.stop()))

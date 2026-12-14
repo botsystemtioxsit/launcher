@@ -240,23 +240,36 @@ class Engine:
         return p if os.path.isfile(p) else None
 
     async def _apply_profile(self, c, name):
-        """Оформляет служебный аккаунт: название, описание с версией программы, аватарка. Всё один раз за запуск и только если отличается.
+        """Оформляет служебный аккаунт: название, описание (с версией программы), аватарка. Всё один раз за запуск и только если отличается.
+        Если владелец задал своё оформление в панели (self.profile_override) — ставится оно, иначе стандартное.
         Любой сбой — строка в журнале, работа не страдает."""
+        ov = getattr(self, 'profile_override', None) or {}
         try:
             me = await c.get_me()
             full = await c(functions.users.GetFullUserRequest(types.InputUserSelf()))
             cur_about = getattr(getattr(full, 'full_user', None), 'about', '') or ''
-            want_about = rules.service_bio(VERSION, 140 if len(cur_about) > rules.BIO_MAX else rules.BIO_MAX)
+            limit = 140 if len(cur_about) > rules.BIO_MAX else rules.BIO_MAX
+            want_name = (ov.get('name') or rules.SERVICE_NAME)[:64]
+            if ov:
+                base = str(ov.get('about') or '')
+                want_about = rules.bio_with_version(base, VERSION, limit) if ov.get('showVer', True) and base else base[:limit]
+                if want_about is None:
+                    want_about = base[:limit]
+            else:
+                want_about = rules.service_bio(VERSION, limit)
             cur_name = ' '.join(x for x in [getattr(me, 'first_name', '') or '', getattr(me, 'last_name', '') or ''] if x)
             kw = {}
-            if cur_name != rules.SERVICE_NAME:
-                kw['first_name'] = rules.SERVICE_NAME; kw['last_name'] = ''
+            if cur_name != want_name:
+                kw['first_name'] = want_name; kw['last_name'] = ''
             if cur_about != want_about:
                 kw['about'] = want_about
             if kw:
                 await c(functions.account.UpdateProfileRequest(**kw))
                 self.log(f'Аккаунт «{name}»: оформление профиля обновлено ({", ".join(sorted(kw))}).')
-            await self._apply_avatar(c, name)
+            if ov and ov.get('avatar'):
+                await self._apply_avatar_bytes(c, name, ov['avatar'])           # аватарка из панели
+            else:
+                await self._apply_avatar(c, name)                                # своей нет — стандартная
         except asyncio.CancelledError:
             raise
         except errors.FloodWaitError:
@@ -264,8 +277,77 @@ class Engine:
         except Exception as e:
             self.log(f'Аккаунт «{name}»: не удалось оформить профиль — {explain(e)}')
 
+    async def apply_profiles(self, names, prof):
+        """Своё оформление из панели — на ВСЕ подключённые аккаунты (prof=None — вернуться к стандартному)."""
+        import base64
+        ov = None
+        if isinstance(prof, dict) and str(prof.get('name') or '').strip():
+            av = None
+            raw = str(prof.get('avatar') or '')
+            if raw:
+                try:
+                    av = base64.b64decode(raw, validate=True)
+                    if not av.startswith(b'\xff\xd8\xff') or len(av) > 200000:
+                        av = None
+                except Exception:
+                    av = None
+            ov = {'name': str(prof['name']), 'about': str(prof.get('about') or ''), 'showVer': prof.get('showVer', True) is not False,
+                  'avatar': av}                                     # None — своей аватарки нет
+        self.profile_override = ov
+        for n in names:
+            try:
+                c = await self._client(n)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'Аккаунт «{n}»: не удалось подключиться для оформления — {explain(e)}')
+                continue
+            await self._apply_profile(c, n)
+
+    async def _apply_avatar_bytes(self, c, name, data):
+        """Аватарка из панели: ставится, только если отличается от уже поставленной нами (по сумме); прежнюю нашу удаляем,
+        чтобы в профиле не копились старые фото. Пустые данные — убрать нашу аватарку."""
+        import hashlib, io
+        key = f'prof|{name}'
+        st = dict(self.state.get(key) or {})
+        if not data:
+            if st.get('photo') == 'none':
+                return
+            await self._drop_photo(c, st)
+            self.state[key] = {'photo': 'none'}; self._save_state()
+            self.log(f'Аккаунт «{name}»: аватарка убрана.')
+            return
+        h = hashlib.sha256(data).hexdigest()[:16]
+        if st.get('photo') == h:
+            return
+        f = await c.upload_file(data, file_name='avatar.jpg')
+        r = await c(functions.photos.UploadProfilePhotoRequest(file=f))
+        await self._drop_photo(c, st)
+        new = {'photo': h}
+        ph = getattr(r, 'photo', None)
+        if ph is not None and getattr(ph, 'id', None) is not None:
+            try:
+                import base64
+                new['pid'] = int(ph.id); new['ph'] = int(ph.access_hash); new['pf'] = base64.b64encode(bytes(ph.file_reference)).decode()
+            except Exception:
+                pass
+        self.state[key] = new; self._save_state()
+        self.log(f'Аккаунт «{name}»: поставлена аватарка из панели.')
+
+    async def _drop_photo(self, c, st):
+        """Удаляет прежнюю аватарку, поставленную нами (если запомнили её номер). Сбой не страшен."""
+        if not st.get('pid'):
+            return
+        try:
+            import base64
+            await c(functions.photos.DeletePhotosRequest(id=[types.InputPhoto(id=int(st['pid']), access_hash=int(st['ph']), file_reference=base64.b64decode(st['pf']))]))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
     async def _apply_avatar(self, c, name):
-        """Аватарка ставится один раз (по сумме файла запоминается), чтобы не плодить фото при каждом перезапуске."""
+        """Стандартная аватарка ставится один раз (по сумме файла запоминается), чтобы не плодить фото при каждом перезапуске."""
         path = self._avatar_path()
         if not path:
             return
