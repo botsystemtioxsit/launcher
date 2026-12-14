@@ -244,7 +244,7 @@ def chat_requests(token_fn=None, opener=None):
         restart = int(r.get('restartAt') or 0)
     except (TypeError, ValueError):
         restart = 0
-    return {'names': names, 'restartAt': restart}
+    return {'names': names, 'restartAt': restart, 'off': bool(r.get('off'))}
 
 
 def post_chats(name, chats, err='', token_fn=None, opener=None):
@@ -368,6 +368,10 @@ async def _worker_loop(e, accounts, scripts, end, stop, loop, rep=None):
             r = await loop.run_in_executor(None, chat_requests)
         except Exception:
             r = {'names': [], 'restartAt': handled}
+        if isinstance(r, dict) and r.get('off'):
+            print('бот отключён в панели — выхожу из видеочатов и завершаю работу', flush=True)
+            await wrap(e.submit(e.stop()))
+            return 0
         names = r['names'] if isinstance(r, dict) else r
         restart = int(r.get('restartAt') or 0) if isinstance(r, dict) else 0
         if handled is None:
@@ -449,6 +453,13 @@ async def _main(bundle_text, seconds):
             print('Нет ни подключённых в панели аккаунтов, ни секрета CA_BUNDLE — нечего запускать.', flush=True)
             return 0
         accounts, scripts = parse_bundle(bundle_text)
+    if mode == 'worker':
+        try:
+            if chat_requests().get('off'):
+                print('Бот отключён в панели (кнопка «Включить бота»). Ничего не запускаю.', flush=True)
+                return 0
+        except Exception:
+            pass                                          # панель не ответила — работаем как обычно
     install(accounts)
     sha = (os.environ.get('GITHUB_SHA') or '')[:7]
     recent = collections.deque(maxlen=10)
