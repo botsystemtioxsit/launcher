@@ -259,6 +259,14 @@ def parse_chat_link(text):
     return None
 
 
+WAIT_FLOOR_S = 900            # Telegram присылает запись через 2–5 минут после конца: меньше 15 минут ждать нельзя, иначе запись потеряется
+
+
+def wait_seconds(wait_min):
+    """Сколько ждать запись в «Избранном»: то, что задано в скрипте, но не меньше 15 минут."""
+    return max(int(wait_min) * 60, WAIT_FLOOR_S)
+
+
 def rec_step(state, call_id, now_ts, wait_min):
     """Один шаг записи для одного чата. call_id — номер идущего видеочата или None.
     state: {'call': id, 'started': ts, 'ended': ts}. Возвращает (действие, новое_state):
@@ -271,7 +279,7 @@ def rec_step(state, call_id, now_ts, wait_min):
     if st.get('started') and not st.get('ended'):
         st['ended'] = now_ts
     if st.get('ended'):
-        if now_ts - st['ended'] > wait_min * 60:
+        if now_ts - st['ended'] > wait_seconds(wait_min):
             return 'give_up', {}
         return 'wait', st
     return 'idle', st

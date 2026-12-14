@@ -845,7 +845,7 @@ class Engine:
         if ended and (now_ts if now_ts is not None else time.time()) - ended < 90:         # запись приходит не сразу, а длинная может прийти кусками: даём ей дойти
             return 'missing'
         since = started - 120
-        until = (ended + max(600, min(int(cfg.get('waitMin', 30)) * 60, 3600))) if ended else None
+        until = (ended + max(rules.wait_seconds(cfg.get('waitMin', 30)), 1800)) if ended else None
         found = []
         async for m in c.iter_messages('me', limit=80):
             ts = m.date.timestamp()
@@ -1197,8 +1197,8 @@ class Engine:
                             continue
                         keep.append(seg)
                         continue
-                    if now_ts - seg['ended'] > cfg['waitMin'] * 60:
-                        self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {cfg["waitMin"]} мин.')
+                    if now_ts - seg['ended'] > rules.wait_seconds(cfg['waitMin']):
+                        self.log(f'«{s["name"]}»: запись видеочата из {chat} не появилась в «Избранном» за {rules.wait_seconds(cfg["waitMin"]) // 60} мин.')
                         continue
                     keep.append(seg)
                 st['pend'] = keep; st['sent'] = st['sent'][-20:]
