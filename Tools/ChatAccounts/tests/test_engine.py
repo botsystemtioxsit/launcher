@@ -158,7 +158,7 @@ class FakeTgc:
     async def leave_call(self, chat_id): self.left.append(chat_id)
 
 class Rec(T):
-    def setUp(self): E.RECORD_CHAT_GAP = (0, 0); E.RESTART_PAUSE_S = 0; E.Engine.SILENCE_SECONDS = 1
+    def setUp(self): E.RECORD_CHAT_GAP = (0, 0); E.RESTART_PAUSE_S = 0; E.Engine.SILENCE_SECONDS = 1; E.FIRST_DELIVERY_S = 60
     def tick(self, e, s, ts): return self.run_(e, e._record_tick('a', s, ts))
     def test_full_cycle(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -443,6 +443,35 @@ class Rec(T):
         self.assertTrue(any('счётчик времени в названии для этого видеочата выключаю' in l for l in logs), logs)
         n = len(getattr(fc, 'titles', [])); self.tick(e, s, t0 + 600); self.tick(e, s, t0 + 700)
         self.assertEqual(len(getattr(fc, 'titles', [])), n)                              # дальше название не меняем
+    def test_long_run_with_restart_delivers_every_segment_once(self):
+        """Сквозная проверка на 9,5 часов: перезапуск видеочата каждые 3 часа, посреди первого отрезка аккаунт перезапускают
+        (запись Telegram из-за этого останавливается и выкладывается отдельной частью). Каждый отрезок выложен целиком и один раз."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; E.RESTART_PAUSE_S = 0; E.FIRST_DELIVERY_S = 240           # боевое значение: ждём конец пачки файлов
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180, timer=False, waitMin=30)
+        t0 = 1_800_000_000; clk = [t0]; E._now = lambda: clk[0]
+        ids = iter(range(100, 200)); pending = []; last_disc = 0; restarted = False
+        for t in range(t0, t0 + int(9.5 * 3600), 60):
+            clk[0] = t
+            if not restarted and t >= t0 + 100 * 60:                          # перезапуск облака на 100-й минуте
+                restarted = True
+                fc.recording = False
+                i_ = next(ids); m = msg(i_, t + 150, media=f'M{i_}'); m.file = type('F', (), {'duration': 100 * 60 - 20})(); pending.append(m)     # Telegram выложил то, что успел
+                st = e.state; e = mk()[0]; e.state = st; self.setup_(e, fc)
+                for entry in list(e.state.values()): pass
+            for m in [x for x in pending if x.date.timestamp() <= t]:
+                fc.saved.append(m); pending.remove(m)
+            before = fc.discarded if hasattr(fc, 'discarded') else 0
+            self.tick(e, s, t)
+            if getattr(fc, 'discarded', 0) > last_disc:                       # видеочат завершён — Telegram пришлёт файл через 150 с
+                last_disc = fc.discarded
+                i_ = next(ids); m = msg(i_, t + 150, media=f'M{i_}'); m.file = type('F', (), {'duration': 3 * 3600 - 15})(); pending.append(m)
+        caps = [x[2] for x in fc.sent]
+        starts = [c.split('Начало: ')[1].split(' МСК')[0] for c in caps]
+        self.assertEqual(len(caps), 4, caps)                                  # отрезок 1: две части (до и после перезапуска), отрезки 2 и 3: по файлу
+        self.assertEqual(len(set(x[1] for x in fc.sent)), 4)                  # ни один файл не выложен дважды
+        self.assertEqual(len(set(starts)), 3, starts)                         # три разных отрезка
+        self.assertIn('Часть 1 из 2', caps[0]); self.assertIn('Часть 2 из 2', caps[1])
+        self.assertFalse(any('не появилась' in l for l in logs))
     def test_profile_is_not_touched_without_panel_settings(self):
         """Старого «стандартного оформления» больше нет: пока в панели ничего не задано, имя, описание и аватарка не меняются."""
         e, logs = mk(); fc = RecClient(); self.setup_(e, fc); fc.about = 'моё описание'; fc.first_name = 'Моё имя'
@@ -698,9 +727,13 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); tg.fail = RuntimeError('нет'); e.tgcs['a'] = tg
         s = rscript(join=True); fc.call = InputGroupCall(id=5, access_hash=9)
-        for i in range(5): self.tick(e, s, 1_800_000_000 + i * 60)
+        clk = [1_800_000_000]; E._now = lambda: clk[0]
+        for i in range(5): clk[0] = 1_800_000_000 + i * 60; self.tick(e, s, clk[0])
         self.assertEqual(e.join_fail[('r', '-100777')], 3)        # дальше не долбим
-        self.assertTrue(any('больше не пробую' in l for l in logs)); self.assertEqual(len(fc.toggled), 1)   # запись при этом идёт
+        self.assertTrue(any('следующая попытка через 5 минут' in l for l in logs)); self.assertEqual(len(fc.toggled), 1)   # запись при этом идёт
+        tg.fail = None; clk[0] = 1_800_000_000 + 4 * 60 + 400                                   # через 5 минут пробуем снова — и заходим
+        self.tick(e, s, clk[0])
+        self.assertEqual(len(tg.played), 1); self.assertNotIn(('r', '-100777'), e.join_fail)
     def test_silence_stream_is_valid(self):
         e, logs = mk(); import os
         st = e._silence_stream(); p = st.microphone.path

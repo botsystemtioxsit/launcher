@@ -60,6 +60,9 @@ def _now():
 
 VC_MSG_MAX = 120                   # Telegram: сообщение внутри видеочата не длиннее 128 знаков (запас на разметку)
 TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
+FIRST_DELIVERY_S = 240          # запись приходит из Telegram через 2–4 минуты после конца: раньше не выкладываем, чтобы не отправить только часть
+LATE_PARTS_S = 900              # после выкладки ещё столько секунд проверяем, не пришли ли запоздавшие части
+
 RELOAD_COOLDOWN_S = 300             # «перезагрузить» в видеочате: не чаще раза в 5 минут
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
 ACCOUNT_GAP_S = 4          # минимум между двумя сообщениями одного аккаунта
@@ -97,6 +100,7 @@ class Engine:
         self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате
         self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
+        self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
         self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
         self.target_at = {}                 # когда последний раз проверяли права в чате, куда выкладываем записи
@@ -575,8 +579,13 @@ class Engine:
 
     async def _join_call(self, name, s, chat, call=None):
         key = (name, chat)
-        if key in self.joined or self.join_fail.get((s['name'], chat), 0) >= 3:
+        if key in self.joined:
             return
+        if self.join_fail.get((s['name'], chat), 0) >= 3:
+            # после трёх неудач не сдаёмся навсегда: пробуем снова через 5 минут (раньше аккаунт мог остаться вне видеочата до перезапуска)
+            if _now() - self.join_fail_at.get((s['name'], chat), 0) < 300:
+                return
+            self.join_fail.pop((s['name'], chat), None)
         try:
             from pytgcalls.types import GroupCallConfig
             t = await self._tgc(name)
@@ -601,9 +610,10 @@ class Engine:
         except Exception as ex:
             n = self.join_fail.get((s['name'], chat), 0) + 1
             self.join_fail[(s['name'], chat)] = n
+            self.join_fail_at[(s['name'], chat)] = _now()
             self.log(f'«{s["name"]}»: не удалось зайти в видеочат {chat} ({n} из 3) — {type(ex).__name__}: {ex}')
             if n >= 3:
-                self.log(f'«{s["name"]}»: больше не пробую заходить в {chat} до перезапуска. Запись всё равно идёт, но аккаунт в видеочате не сидит.')
+                self.log(f'«{s["name"]}»: следующая попытка через 5 минут. Запись всё равно идёт, но аккаунт в видеочате не сидит.')
 
     ARECS_MAX_BYTES = 1_900_000_000
 
@@ -842,10 +852,11 @@ class Engine:
         c = self.clients[name]
         cfg = s['record']
         started, ended = float(seg.get('started', 0)), float(seg.get('ended', 0) or 0)
-        if ended and (now_ts if now_ts is not None else time.time()) - ended < 90:         # запись приходит не сразу, а длинная может прийти кусками: даём ей дойти
+        if ended and (now_ts if now_ts is not None else time.time()) - ended < FIRST_DELIVERY_S:         # запись приходит не сразу, а длинная может прийти кусками: даём ей дойти
             return 'missing'
         since = started - 120
-        until = (ended + max(rules.wait_seconds(cfg.get('waitMin', 30)), 1800)) if ended else None
+        # окно, куда попадают файлы этого отрезка: Telegram присылает их через 2–5 минут после конца; короткие отрезки — окно короче, чтобы не забрать файлы следующего
+        until = (ended + max(300, min(900, int(ended - started)))) if ended else None
         found = []
         async for m in c.iter_messages('me', limit=80):
             ts = m.date.timestamp()
@@ -1190,7 +1201,13 @@ class Engine:
                 for seg in st['pend']:
                     res = await self._deliver_recording(name, s, chat, seg, st['sent'], now_ts)
                     if res == 'sent':
+                        if now_ts - seg['ended'] <= LATE_PARTS_S:
+                            keep.append(seg)                # запоздавшие части ещё могут прийти — смотрим дальше
                         continue
+                    if res == 'missing' and seg.get('done'):
+                        if now_ts - seg['ended'] <= LATE_PARTS_S:
+                            keep.append(seg)
+                        continue                            # всё, что пришло, выложено; новых частей нет
                     if res == 'blocked':                # запись есть, выложить не вышло — не теряем её сутки
                         if now_ts - seg['ended'] > 86400:
                             self.log(f'«{s["name"]}»: запись видеочата из {chat} так и не удалось выложить за сутки — убираю.')
