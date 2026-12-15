@@ -451,6 +451,20 @@ class Rec(T):
         fc.admin_ids = set(); clock[0] += 120; n = len(getattr(fc, 'messages', []))
         self.run_(e, e._report_chat_handler('a', s)(Ev()))
         self.assertEqual(len(getattr(fc, 'messages', [])), n)                                                                # не администратор — молчим
+    def test_troll_time_toggle_off_keeps_recording_inside_the_window(self):
+        """Тумблер Тролль Тайма выключен: время в скрипте остаётся, но аккаунт не выходит из видеочата и запись идёт."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); t0 = 1_800_000_000
+        import datetime as _dt
+        h = (_dt.datetime.fromtimestamp(t0, _dt.timezone.utc).hour + 3) % 24                         # МСК (tz=3)
+        qf, qt = f'{(h - 1) % 24:02d}:00', f'{(h + 1) % 24:02d}:00'                                    # окно, в которое попадает «сейчас»
+        s = rscript(manage=True, quietFrom=qf, quietTo=qt, tz=3); s['record']['quietEnabled'] = False
+        self.tick(e, s, t0)
+        self.assertEqual(len(fc.toggled), 1); self.assertFalse(any('Тролль Тайм' in l for l in logs))
+        s2 = rscript(manage=True, quietFrom=qf, quietTo=qt, tz=3)                                     # тумблер включён — окно действует
+        e2, logs2 = mk(); E.ACCOUNT_GAP_S = 0; fc2 = RecClient(); self.setup_(e2, fc2)
+        self.tick(e2, s2, t0)
+        self.assertTrue(any('Тролль Тайм' in l for l in logs2)); self.assertEqual(len(fc2.toggled), 0)
     def test_report_text_recognized(self):
         for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
             self.assertTrue(rules.is_report_text(t), t)

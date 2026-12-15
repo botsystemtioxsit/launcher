@@ -1212,7 +1212,7 @@ class Engine:
                 elif call is not None:
                     st.pop('dead', None)
                 # «Тролль Тайм» (ночной тихий час): запись не ведётся, аккаунт выходит из видеочата; утром зайдёт и включит запись снова
-                quiet = rules.in_quiet(now_ts, cfg.get('tz', 3), cfg.get('quietFrom', ''), cfg.get('quietTo', ''))
+                quiet = cfg.get('quietEnabled', True) is not False and rules.in_quiet(now_ts, cfg.get('tz', 3), cfg.get('quietFrom', ''), cfg.get('quietTo', ''))   # тумблер в панели
                 qs = self.__dict__.setdefault('quiet_on', set())
                 qkey = (s['name'], chat)
                 if quiet and qkey not in qs:
