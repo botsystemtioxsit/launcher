@@ -97,26 +97,18 @@ class WorkerMode(unittest.TestCase):
         a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script(), script('other', name='x')]}), seen))
         self.assertEqual(list(a), ['main']); self.assertEqual(len(sc), 1)                    # чужого аккаунта скрипт отброшен
         self.assertEqual(seen[0][0], 'Bearer JWT'); self.assertEqual(seen[0][1]['kind'], 'cloud')
-    def test_project_owners_added_to_script_commands(self):
+    def test_hard_mode_is_always_on_whatever_the_script_and_the_panel_flag_say(self):
+        """Жёсткий режим: раз в 180 минут облако само завершает видеочат и создаёт новый, запись включается; остальные функции выключены; кнопка в панели ничего не меняет."""
         acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
-        self.owners = ['7881642231', 'мусор']; self.simple = False
-        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script()]})))
-        self.assertEqual(sc[0]['record']['owners'], ['7881642231'])
-        self.owners = []
-        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script()]})))
-        self.assertEqual(sc[0]['record']['owners'], [])
-    def test_simple_mode_is_default_and_strips_extras(self):
-        """Простой режим (по умолчанию): остаются заход, запись и перезапуск; остальные функции выключены."""
-        acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
-        sc_in = script(); sc_in['record'].update(timer=True, vcmd=True, reloadCmd=True, quietFrom='03:00', quietTo='08:00', bioVersion=True, owners=['7881642231'], manage=True, restartMin=180)
-        self.owners = ['7881642231']
-        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
-        r = sc[0]['record']
-        self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners']), (False, False, False, '', '', False, []))
-        self.assertEqual((r['manage'], r['restartMin'], r['join']), (True, 180, True))     # главное сохранено
-        self.simple = False                                                                  # владелец выключил простой режим — всё как в скрипте
-        a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
-        r = sc[0]['record']; self.assertEqual((r['timer'], r['vcmd'], r['quietFrom']), (True, True, '03:00'))
+        sc_in = script(); sc_in['record'].update(timer=True, vcmd=True, reloadCmd=True, quietFrom='03:00', quietTo='08:00', bioVersion=True, owners=['7881642231'],
+                                                 manage=False, restartMin=1, audioRec=True)
+        for flag in (True, False):
+            self.owners = ['7881642231']; self.simple = flag
+            a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
+            r = sc[0]['record']
+            self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners'], r['audioRec']),
+                             (False, False, False, '', '', False, [], False))
+            self.assertEqual((r['manage'], r['restartMin'], r['join']), (True, 180, True))
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
         with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([], None))                    # нет аккаунтов

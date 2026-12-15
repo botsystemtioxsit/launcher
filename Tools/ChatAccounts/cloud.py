@@ -230,23 +230,14 @@ def fetch_worker(token_fn=None, opener=None):
                 continue
             if v['account'] in accounts:
                 scripts.append(v)
-    # «Простой режим» (включён по умолчанию): только заход в чат, запись и перезапуск раз в N минут, без остальных функций
-    is_simple = sc.get('simple') is not False
+    # Жёсткий режим: только заход в чат, запись и перезапуск раз в 180 минут, без остальных функций (rules.simplify)
     global _LAST_SIMPLE
-    if _LAST_SIMPLE != is_simple:                         # в журнале видно, какой режим на самом деле работает (кнопка в панели, «Облако»)
-        _LAST_SIMPLE = is_simple
-        print('Простой режим: ' + ('ВКЛЮЧЁН (запись по таймеру, видеочат не завершается, без счётчика, команд и сплошной записи звука)' if is_simple
-                                    else 'ВЫКЛЮЧЕН (работают перезапуск видеочата, счётчик в названии, команды и остальное) — включается кнопкой в панели'), flush=True)
-    if is_simple:
-        for v in scripts:
-            rules.simplify(v)
-        return accounts, scripts
-    # Владельцы проекта (OWNER_IDS Worker'а) могут давать команды в сообщениях видеочата, даже не будучи администраторами чата
-    own = rules._owner_ids(sc.get('owners'))
+    if not _LAST_SIMPLE:                                  # в журнале видно, какой режим работает (он один и не переключается)
+        _LAST_SIMPLE = True
+        print(f'Режим облака: аккаунт сидит в видеочате, раз в {rules.SIMPLE_RESTART_MIN} минут сам завершает видеочат, создаёт новый и включает запись; '
+              'всё, что прислал Telegram, выкладывается в канал записей.', flush=True)
     for v in scripts:
-        rec = v.get('record') or {}
-        if rec.get('enabled') and own:
-            rec['owners'] = rules._owner_ids(list(rec.get('owners') or []) + own)
+        rules.simplify(v)
     return accounts, scripts          # скриптов может ещё не быть: облако тогда ждёт и отвечает на запросы списка чатов
 
 
