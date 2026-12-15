@@ -465,6 +465,17 @@ class Rec(T):
         e2, logs2 = mk(); E.ACCOUNT_GAP_S = 0; fc2 = RecClient(); self.setup_(e2, fc2)
         self.tick(e2, s2, t0)
         self.assertTrue(any('Тролль Тайм' in l for l in logs2)); self.assertEqual(len(fc2.toggled), 0)
+    def test_send_report_allowed_for_script_owners_who_are_not_chat_admins(self):
+        """Владелец из списка скрипта (не администратор чата) может прислать /сент-репорт даже в жёстком режиме, где остальные команды выключены."""
+        from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; E._now = lambda: 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, owners=['7777777']); rules.simplify(s)
+        self.assertEqual(s['record']['owners'], []); self.assertEqual(s['record']['reportOwners'], ['7777777'])
+        self.tick(e, s, 1_800_000_000)
+        u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(7777777), date=datetime.now(timezone.utc),
+                                   message=TextWithEntities(text='/сент-репорт', entities=[]), from_admin=False))
+        self.run_(e, e._report_vc_handler('a', s)(u))
+        self.assertTrue(any('ЗАПРОС ПРОВЕРКИ' in l for l in logs))
     def test_report_text_recognized(self):
         for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
             self.assertTrue(rules.is_report_text(t), t)

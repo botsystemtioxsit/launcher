@@ -558,7 +558,8 @@ class Engine:
                 me = await c.get_me()
                 if sender is None or sender == getattr(me, 'id', None):
                     return
-                if not getattr(m, 'from_admin', False) and not await self._is_chat_admin(c, chat, sender):
+                if (not getattr(m, 'from_admin', False) and str(sender) not in (s['record'].get('reportOwners') or [])
+                        and not await self._is_chat_admin(c, chat, sender)):
                     self.log(f'«{s["name"]}»: /сент-репорт из сообщений видеочата не от администратора — пропущено.')
                     return
 
@@ -578,8 +579,9 @@ class Engine:
                     return
                 chat = getattr(event, 'chat_id', None)
                 c = self.clients[name]
-                if not await self._is_chat_admin(c, chat, getattr(event, 'sender_id', None)):
-                    return                                              # не администратор — молчим
+                sender = getattr(event, 'sender_id', None)
+                if str(sender) not in (s['record'].get('reportOwners') or []) and not await self._is_chat_admin(c, chat, sender):
+                    return                                              # не администратор и не из списка владельцев — молчим
                 async def say(t):
                     await c.send_message(int(chat), rules.clean_text(t, 900), reply_to=getattr(event, 'id', None))
                 await self._answer_report(name, s, chat, 'чат', say)
