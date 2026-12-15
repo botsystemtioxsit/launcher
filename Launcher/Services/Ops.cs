@@ -140,6 +140,23 @@ sealed class OpQueue
         return true;
     }
 
+    // Поднимает ожидающую операцию в начало очереди (она станет следующей после той, что идёт сейчас). Идущую и законченные не трогаем.
+    public bool MoveToFront(int seqNo)
+    {
+        lock (gate)
+        {
+            var it = items.FirstOrDefault(i => i.Seq == seqNo && i.State == OpState.Queued);
+            if (it == null) return false;
+            var first = items.FindIndex(i => i.State == OpState.Queued);
+            var now = items.IndexOf(it);
+            if (first < 0 || now == first) return false;
+            items.RemoveAt(now);
+            items.Insert(first, it);
+        }
+        Raise();
+        return true;
+    }
+
     public int CancelQueued()
     {
         List<OpItem> hit;
@@ -315,6 +332,22 @@ static class OpsSelfTest
         check("«Отменить очередь» отменяет ждущих, но не идущую", n == 2 && q.Snapshot().First(v => v.Key == "x").State == OpState.Running, "отменено " + n);
         gateRelease.Set();
         check("идущая спокойно дорабатывает", first.Wait(5000) && first.Result && second.Wait(2000) && !second.Result && third.Wait(2000) && !third.Result);
+
+        // «Поднять в очереди»: ожидающая операция становится следующей, идущую не трогаем
+        var gate2 = new ManualResetEventSlim(false);
+        var runOrder = new List<string>();
+        Func<string, Func<OpItem, CancellationToken, Task<bool>>> Rec = name => async (it, ct) => { lock (runOrder) runOrder.Add(name); await Task.Run(() => gate2.Wait(10000)); return true; };
+        var m1 = q.Enqueue("m1", "М1", "Обновление", Rec("m1"));
+        var m2 = q.Enqueue("m2", "М2", "Обновление", Rec("m2"));
+        var m3 = q.Enqueue("m3", "М3", "Обновление", Rec("m3"));
+        for (var w = 0; w < 200 && q.Snapshot().First(v => v.Key == "m1").State != OpState.Running; w++) Thread.Sleep(10);
+        var up = q.MoveToFront(q.Snapshot().First(v => v.Key == "m3").Seq);
+        var upRunning = q.MoveToFront(q.Snapshot().First(v => v.Key == "m1").Seq);
+        check("ожидающую можно поднять, идущую нельзя", up && !upRunning);
+        gate2.Set();
+        m1.Wait(5000); m2.Wait(5000); m3.Wait(5000);
+        check("после «Поднять» третья идёт раньше второй", string.Join(",", runOrder) == "m1,m3,m2", string.Join(",", runOrder));
+        q.ClearFinished();
 
         // ограничение длины истории
         for (var k = 0; k < OpQueue.KeepFinished + 10; k++) q.Record("Запуск", "П" + k, true, "Запущено");

@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         public bool Allowed;
         public InstalledApp? Installed;
         public string? Latest;
+        public string? LatestUrl;       // адрес установщика в последнем релизе (для размера в плитке)
         public bool UpdateAvailable;
         public string? Error;
         public NativeInfo? Native;          // установленная EXE-версия (если есть)
@@ -69,7 +70,16 @@ public partial class MainWindow : Window
 
     async Task StartAsync()
     {
-        if (App.ScreenshotDir != null) { await ScreenshotRun(App.ScreenshotDir); return; }
+        if (App.ScreenshotDir != null)
+        {
+            try { await ScreenshotRun(App.ScreenshotDir); }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(Path.Combine(App.ScreenshotDir, "screenshot-error.txt"), ex.ToString()); } catch { }
+                Application.Current.Shutdown(3);
+            }
+            return;
+        }
         await RefreshActiveProfile();
         Render();
         _ = CheckSelfUpdateLoop();
@@ -487,20 +497,18 @@ public partial class MainWindow : Window
         }
         var mine = pluginInfos.Where(p => Catalog.CategoryOf(p.Def) == pluginsCategory).ToList();
         if (mine.Count == 0) { PluginList.Children.Add(new TextBlock { Text = "В этом разделе пока пусто.", Foreground = Res("Muted") }); return; }
-        foreach (var p in mine) PluginList.Children.Add(PluginCard(p));
+        var tilesP = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var p in mine) tilesP.Children.Add(PluginCard(p));
+        PluginList.Children.Add(tilesP);
     }
 
     UIElement PluginCard(AppInfo p)
     {
         var key = p.Def.Id + ":plugin";
-        var card = new Border { Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(22), Margin = new Thickness(0, 0, 0, 14) }.WithSkin();
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel();
-        left.Children.Add(TitleRow(p.Def.Name, IconOfPlugin(p.Def)));
-        left.Children.Add(new TextBlock { Text = p.Def.Desc, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 12, 8) });
-        var badges = new StackPanel { Orientation = Orientation.Horizontal };
+        left.Children.Add(DescText(p.Def.Desc));
+        left.Children.Add(MetaLine(p.NativeLatest?.Url, p.Native?.Version ?? p.NativeLatest?.Tag));
+        var badges = new WrapPanel { Orientation = Orientation.Horizontal };
         badges.Children.Add(Badge(Catalog.CategoryOf(p.Def) == "game" ? "Игра" : "Плагин", Res("Muted"), null));
         if (p.Native != null)
         {
@@ -509,14 +517,12 @@ public partial class MainWindow : Window
         }
         else badges.Children.Add(Badge("Не установлен", Res("Muted"), null));
         left.Children.Add(badges);
-        grid.Children.Add(left);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(actions, 1);
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         if (busy.TryGetValue(key, out var b))
         {
             actions.Children.Add(new TextBlock { Text = BusyText(key, b), Foreground = Res("Muted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = b.Percent ?? 0, IsIndeterminate = b.Installing });
+            actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = b.Percent ?? 0, IsIndeterminate = b.Installing, Width = 140, Height = 6 });
         }
         else if (p.Native != null)
         {
@@ -529,9 +535,7 @@ public partial class MainWindow : Window
             // Кнопка всегда включена: если проверка релиза не удалась, нажатие пробует ещё раз и показывает настоящую причину
             actions.Children.Add(MakeButton("Скачать и установить", "Primary", () => InstallPlugin(p, "Установлено")));
         }
-        grid.Children.Add(actions);
-        card.Child = grid;
-        return card;
+        return Tile(IconOfPlugin(p.Def), p.Def.Name, left, actions);
     }
 
     async Task<bool> InstallPlugin(AppInfo p, string okText)
@@ -658,18 +662,19 @@ public partial class MainWindow : Window
             BrowserPluginList.Children.Add(new TextBlock { Text = "Загружаю список плагинов…", Foreground = Res("Muted") });
             return;
         }
-        foreach (var p in browserInfos) BrowserPluginList.Children.Add(BrowserPluginCard(p));
+        var tilesB = new WrapPanel { Orientation = Orientation.Horizontal };
+        BrowserPluginList.Children.Add(tilesB);
+        foreach (var p in browserInfos) tilesB.Children.Add(BrowserPluginCard(p));
         // Расширения, которые лаунчер сам не ставит (zip по ссылке), лежат здесь же, а не среди приложений
-        foreach (var d in Catalog.Downloads.Where(x => x.Os.Contains("windows") && Catalog.IsExtension(x))) BrowserPluginList.Children.Add(DownloadCard(d));
+        foreach (var d in Catalog.Downloads.Where(x => x.Os.Contains("windows") && Catalog.IsExtension(x))) tilesB.Children.Add(DownloadCard(d));
     }
 
     UIElement BrowserPluginCard(BrowserPluginInfo p)
     {
         var key = p.Def.Id + ":browser";
-        var card = new Border { Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(22), Margin = new Thickness(0, 0, 0, 14) }.WithSkin();
         var col = new StackPanel();
-        col.Children.Add(TitleRow(p.Def.Name, "ext"));
-        col.Children.Add(new TextBlock { Text = p.Def.Desc, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) });
+        col.Children.Add(DescText(p.Def.Desc));
+        col.Children.Add(MetaLine(p.Latest?.Url, p.Installed?.Version ?? p.Latest?.Tag));
         var badges = new WrapPanel { Orientation = Orientation.Horizontal };
         badges.Children.Add(Badge("Для браузера", Res("Muted"), null));
         if (p.Def.Browsers.Length > 0) badges.Children.Add(Badge(p.Def.Browsers, Res("Muted"), null));
@@ -681,7 +686,7 @@ public partial class MainWindow : Window
         else badges.Children.Add(Badge("Не скачан", Res("Muted"), null));
         col.Children.Add(badges);
 
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         if (busy.TryGetValue(key, out var b))
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -711,9 +716,7 @@ public partial class MainWindow : Window
             col.Children.Add(new TextBlock { Text = why + (p.Installed == null ? " Нажмите «Скачать», чтобы попробовать ещё раз, или «Скачать файл вручную» — тогда распакуйте архив в любую папку и подключите её в браузере." : ""),
                 Foreground = Res("Red"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) });
         }
-        col.Children.Add(actions);
-        card.Child = col;
-        return card;
+        return Tile("ext", p.Def.Name, col, actions);
     }
 
     static Button FirstButton(Button b) { b.Margin = new Thickness(0, 0, 0, 0); return b; }
@@ -845,7 +848,7 @@ public partial class MainWindow : Window
     {
         var info = new AppInfo { Def = def, Allowed = def.IsAllowed(role) };
         info.Installed = await Task.Run(() => Installer.FindInstalled(def.ProductName));
-        try { info.Latest = (await Releases.Latest(def.Repo, force)).Version; }
+        try { var rel = await Releases.Latest(def.Repo, force); info.Latest = rel.Version; info.LatestUrl = rel.Url; }
         catch { info.Error = "Не удалось узнать последнюю версию (нет связи с GitHub?)"; }
         if (info.Installed?.Version != null && info.Latest != null)
             info.UpdateAvailable = Net.CompareVersions(info.Latest, info.Installed.Version) > 0;
@@ -862,51 +865,43 @@ public partial class MainWindow : Window
     {
         AppList.Children.Clear();
         // приложения, на которые у роли нет доступа (админ-панель без входа администратора), не показываем совсем
-        foreach (var a in apps.Where(x => x.Allowed)) AppList.Children.Add(AppCard(a));
+        var tilesA = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var a in apps.Where(x => x.Allowed)) tilesA.Children.Add(AppCard(a));
+        AppList.Children.Add(tilesA);
         var downloads = Catalog.Downloads.Where(d => d.Os.Contains("windows") && !Catalog.IsExtension(d)).ToArray();
         if (downloads.Length > 0)
         {
             AppList.Children.Add(new TextBlock { Text = "ДОПОЛНИТЕЛЬНО", FontFamily = (FontFamily)FindResource("Mono"), FontWeight = FontWeights.Bold, Foreground = Res("Accent2"), Margin = new Thickness(0, 14, 0, 4) });
             AppList.Children.Add(new TextBlock { Text = "Эти программы лаунчер сам не ставит — он даёт файл для скачивания.", Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 10) });
-            foreach (var d in downloads) AppList.Children.Add(DownloadCard(d));
+            var tilesD = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (var d in downloads) tilesD.Children.Add(DownloadCard(d));
+            AppList.Children.Add(tilesD);
         }
     }
 
     UIElement DownloadCard(DownloadDef d)
     {
-        var card = new Border { Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(22), Margin = new Thickness(0, 0, 0, 14) }.WithSkin();
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var left = new StackPanel();
-        left.Children.Add(TitleRow(d.Name, d.Platform.Contains("Android", StringComparison.OrdinalIgnoreCase) ? "phone" : "update"));
-        left.Children.Add(new TextBlock { Text = d.Desc, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 12, 8) });
+        left.Children.Add(DescText(d.Desc));
+        left.Children.Add(MetaLine(d.Url, null));
         left.Children.Add(Badge(d.Platform, Res("Muted"), null));
-        grid.Children.Add(left);
         var btn = MakeButton("Скачать", "Primary", () =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(d.Url) { UseShellExecute = true }); }
             catch { Toast("Не удалось открыть браузер"); }
             return Task.CompletedTask;
         });
-        btn.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(btn, 1);
-        grid.Children.Add(btn);
-        card.Child = grid;
-        return card;
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(btn);
+        return Tile(d.Platform.Contains("Android", StringComparison.OrdinalIgnoreCase) ? "phone" : "update", d.Name, left, row);
     }
 
     UIElement AppCard(AppInfo a)
     {
-        var card = new Border { Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(22), Margin = new Thickness(0, 0, 0, 14) }.WithSkin();
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
         var left = new StackPanel();
-        left.Children.Add(TitleRow(a.Def.Name, IconOfApp(a.Def.Id)));
-        left.Children.Add(new TextBlock { Text = a.Def.Desc, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 12, 8) });
-        var badges = new StackPanel { Orientation = Orientation.Horizontal };
+        left.Children.Add(DescText(a.Def.Desc));
+        left.Children.Add(MetaLine(a.LatestUrl, a.Installed?.Version ?? a.Latest));
+        var badges = new WrapPanel { Orientation = Orientation.Horizontal };
         if (!a.Allowed) badges.Children.Add(Badge("Нет доступа для твоей роли", Res("Muted"), null));
         else
         {
@@ -920,14 +915,12 @@ public partial class MainWindow : Window
             badges.Children.Add(Badge("Desktop установлен " + a.Native.Version + (a.NativeUpdate ? " · есть обновление" : ""), Res("Green"), null));
         left.Children.Add(badges);
         if (a.Error != null) left.Children.Add(new TextBlock { Text = a.Error, Foreground = Res("Red"), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
-        grid.Children.Add(left);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(actions, 1);
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         if (busy.TryGetValue(a.Def.Id, out var b))
         {
             actions.Children.Add(new TextBlock { Text = BusyText(a.Def.Id, b), Foreground = Res("Muted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-            actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = b.Percent ?? 0, IsIndeterminate = b.Installing });
+            actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = b.Percent ?? 0, IsIndeterminate = b.Installing, Width = 140, Height = 6 });
         }
         else if (a.Allowed)
         {
@@ -946,13 +939,11 @@ public partial class MainWindow : Window
         }
         // Справа: кнопки браузерной версии, под ними — кнопки EXE-версии (настоящая программа без браузера).
         // EXE-версия пока есть только у админ-панели («Терминал»); у остальных кнопка заблокирована.
-        var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-        Grid.SetColumn(right, 1);
-        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        var right = new StackPanel();
         right.Children.Add(actions);
         if (a.Allowed)
         {
-            var exeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+            var exeRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             var exeKey = a.Def.Id + ":exe";
             Button Small(string text, string? style, Func<Task> click)
             {
@@ -972,7 +963,7 @@ public partial class MainWindow : Window
             else if (busy.TryGetValue(exeKey, out var eb))
             {
                 exeRow.Children.Add(new TextBlock { Text = BusyText(exeKey, eb), Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-                exeRow.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = eb.Percent ?? 0, IsIndeterminate = eb.Installing });
+                exeRow.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = eb.Percent ?? 0, IsIndeterminate = eb.Installing, Width = 140, Height = 6 });
             }
             else if (a.Native != null)
             {
@@ -993,9 +984,7 @@ public partial class MainWindow : Window
             }
             right.Children.Add(exeRow);
         }
-        grid.Children.Add(right);
-        card.Child = grid;
-        return card;
+        return Tile(IconOfApp(a.Def.Id), a.Def.Name, left, right);
     }
 
     // Плашка со срезанными углами: с заливкой (bg) — заметная неоновая (обновление и т. п.), без заливки — тонкий контур цвета текста.
@@ -1164,12 +1153,12 @@ public partial class MainWindow : Window
         await Capture(Path.Combine(dir, "launcher-2-apps.png"), () =>
         {
             store.Upsert(new Profile("100200300", "Alex", "superadmin", "active", "PLR-7K3M9Q"));
-            apps = new List<AppInfo>
+            apps = Catalog.Apps.Take(3).Select((d, i) => i switch
             {
-                new() { Def = Catalog.Apps[0], Allowed = true, Installed = new InstalledApp("1.0.4", "demo.exe", null), Latest = "1.0.5", UpdateAvailable = true },
-                new() { Def = Catalog.Apps[1], Allowed = true, Latest = "1.0.6", NativeLatest = new NativeRelease("1.6.0", "", "") },
-                new() { Def = Catalog.Apps[2], Allowed = true, Latest = "1.0.2" },
-            };
+                0 => new AppInfo { Def = d, Allowed = true, Installed = new InstalledApp("1.0.4", "demo.exe", null), Latest = "1.0.5", UpdateAvailable = true },
+                1 => new AppInfo { Def = d, Allowed = true, Latest = "1.0.6", NativeLatest = new NativeRelease("1.6.0", "", "") },
+                _ => new AppInfo { Def = d, Allowed = true, Latest = "1.0.2" },
+            }).ToList();
             Render();
             ShowView("apps");
             RenderApps();
@@ -1228,9 +1217,39 @@ public partial class MainWindow : Window
             RenderPlugins();
             await OpsDemo();
             await Capture(Path.Combine(dir, "launcher-9-ops.png"), () => RenderOps());
+            {   // окно загрузок — отдельное окно, как в Steam: то, что скачивается, график скорости, очередь
+                var dw = new DownloadsWindow(ops, IconOfOp) { WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, Width = 820, Height = 680, ShowInTaskbar = false };
+                dw.FeedDemo(new double[] { 0.2e6, 1.1e6, 2.4e6, 3.9e6, 4.6e6, 4.1e6, 3.2e6, 4.8e6, 5.2e6, 4.4e6, 3.8e6, 4.2e6, 4.9e6, 5.1e6, 4.3e6, 4.2e6 }, 4.2e6);
+                dw.Show();
+                await Task.Delay(1500);
+                await SnapWindow(dw, Path.Combine(dir, "launcher-10-downloads.png"));
+                dw.Close();
+            }
         }
         Loc.WriteAudit(dir);
         Application.Current.Shutdown();
+    }
+
+    // Снимок отдельного окна (окно загрузок): в натуральном размере, с удвоенным разрешением
+    static async Task SnapWindow(Window w, string path)
+    {
+        Loc.ApplyTree(w);
+        await Task.Delay(150);
+        w.UpdateLayout();
+        var vis = (FrameworkElement)w.Content;
+        double W = vis.ActualWidth, H = vis.ActualHeight;
+        const double k = 2;
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(w.Background, null, new Rect(0, 0, W, H));
+            dc.DrawRectangle(new VisualBrush(vis) { Viewbox = new Rect(0, 0, W, H), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill }, null, new Rect(0, 0, W, H));
+        }
+        var bmp = new RenderTargetBitmap((int)(W * k), (int)(H * k), 96 * k, 96 * k, PixelFormats.Pbgra32);
+        bmp.Render(dv);
+        var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(bmp));
+        await using var fs = File.Create(path);
+        enc.Save(fs);
     }
 
     async Task Capture(string path, Action prepare)

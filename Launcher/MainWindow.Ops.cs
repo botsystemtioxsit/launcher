@@ -21,6 +21,8 @@ public partial class MainWindow
         // Сигналы приходят очень часто (процент скачивания) — перерисовываем не чаще раза в 150 мс
         ops.Changed += () => { opsDirty = true; if (!opsTimer.IsEnabled) opsTimer.Start(); };
         opsTimer.Tick += (_, _) => OpsTick();
+        OpsDock.MouseLeftButtonUp += (_, _) => OpenDownloads();   // нажатие на плашку внизу тоже открывает окно загрузок
+        SizeProbe.Updated += SizeUpdated;
     }
 
     void OpsTick()
@@ -89,12 +91,27 @@ public partial class MainWindow
         opsHideAt = DateTime.Now.AddSeconds(12);
     }
 
-    void OpsToggleBtn_Click(object sender, RoutedEventArgs e)
+    // Кнопка «Очередь» открывает отдельное окно загрузок (как в Steam): что скачивается, скорость, очередь с кнопкой «Поднять»
+    void OpsToggleBtn_Click(object sender, RoutedEventArgs e) => OpenDownloads();
+
+    DownloadsWindow? dlWin;
+
+    internal void OpenDownloads()
     {
-        opsPinned = !opsPinned;
-        opsDismissed = !opsPinned;
-        if (opsPinned) opsExpanded = true;
-        RenderOps();
+        if (dlWin != null) { if (dlWin.WindowState == WindowState.Minimized) dlWin.WindowState = WindowState.Normal; dlWin.Activate(); return; }
+        dlWin = new DownloadsWindow(ops, IconOfOp);
+        dlWin.Closed += (_, _) => dlWin = null;
+        dlWin.Show();
+    }
+
+    // Значок у операции в окне загрузок: по ключу (код приложения, :plugin, :browser, :exe)
+    string IconOfOp(OpView v)
+    {
+        var id = v.Key.Split(':')[0];
+        if (v.Key.EndsWith(":browser", StringComparison.Ordinal)) return "ext";
+        var plugin = Catalog.Plugins.FirstOrDefault(x => x.Id == id);
+        if (plugin != null) return IconOfPlugin(plugin);
+        return IconOfApp(id);
     }
 
     void OpsExpandBtn_Click(object sender, RoutedEventArgs e) { opsExpanded = !opsExpanded; RenderOps(); }
@@ -243,7 +260,7 @@ public partial class MainWindow
         var hold = new TaskCompletionSource<bool>();
         _ = ops.Enqueue("demo:1", "Color Plus", "Обновление", (it, ct) => { it.SetPhase("Останавливаю плагин…"); it.SetNote("запущен снова"); return Task.FromResult(true); });
         _ = ops.Enqueue("demo:2", "Gateway Plus", "Обновление", (it, ct) => { it.Fail("нет связи с GitHub — проверьте интернет"); return Task.FromResult(false); });
-        _ = ops.Enqueue("demo:3", "Taskbar Plus", "Обновление", async (it, ct) => { it.SetPhase("Останавливаю плагин…"); await hold.Task; return true; });
+        _ = ops.Enqueue("demo:3", "Taskbar Plus", "Обновление", async (it, ct) => { DownloadMeter.Begin(120_000_000); DownloadMeter.Add(46_000_000); it.SetPercent(38); await hold.Task; return true; });
         _ = ops.Enqueue("demo:4", "Wallpaper Plus", "Обновление", (it, ct) => Task.FromResult(true));
         _ = ops.Enqueue("demo:5", "Mask Plus (расширение)", "Обновление", (it, ct) => Task.FromResult(true));
         opsPinned = true; opsExpanded = true;

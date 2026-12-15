@@ -338,3 +338,14 @@ Chrome не найден на этом компьютере ⇒ Chrome was not f
 Без прозрачности ⇒ No transparency ⇒ Keine Transparenz
 Плотность окна ⇒ Window density ⇒ Fensterdichte
 Чем меньше плотность, тем сильнее виден фон. Ghost Style подхватит настройку при следующем запуске. ⇒ The lower the density, the more of the background shows. Ghost Style picks this up on its next start. ⇒ Je geringer die Dichte, desto stärker ist der Hintergrund sichtbar. Ghost Style übernimmt die Einstellung beim nächsten Start.
+Загрузки — Ghost Shell Launcher ⇒ Downloads — Ghost Shell Launcher ⇒ Downloads — Ghost Shell Launcher
+Осталось: {} ⇒ Left: {0} ⇒ Verbleibend: {0}
+Скорость: {} ⇒ Speed: {0} ⇒ Geschwindigkeit: {0}
+В очереди · {} ⇒ Queued · {0} ⇒ In der Warteschlange · {0}
+▲ Поднять ⇒ ▲ Move up ⇒ ▲ Nach oben
+Очистить список ⇒ Clear list ⇒ Liste leeren
+Сейчас ничего не скачивается и не обновляется. ⇒ Nothing is downloading or updating right now. ⇒ Gerade wird nichts heruntergeladen oder aktualisiert.
+{} · следующая ⇒ {0} · next ⇒ {0} · als Nächstes
+{} · ждёт ⇒ {0} · waiting ⇒ {0} · wartet
+Размер {} ⇒ Size {0} ⇒ Größe {0}
+Версия {} ⇒ Version {0} ⇒ Version {0}
