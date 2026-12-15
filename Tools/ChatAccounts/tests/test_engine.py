@@ -421,6 +421,41 @@ class Rec(T):
         u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(sender), date=datetime.now(timezone.utc),
                                    message=TextWithEntities(text=text, entities=[]), from_admin=admin))
         return self.run_(e, e._vc_handler('a', s)(u))
+    def test_send_report_command_in_voice_chat_and_in_chat(self):
+        """«/сент-репорт» от администратора: отчёт в ответ и строка «ЗАПРОС ПРОВЕРКИ» в журнале; от не-администратора — тишина; не чаще раза в минуту."""
+        from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); rules.simplify(s); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        def say(text, admin=True):
+            u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(77), date=datetime.now(timezone.utc),
+                                       message=TextWithEntities(text=text, entities=[]), from_admin=admin))
+            return self.run_(e, e._report_vc_handler('a', s)(u))
+        n0 = len(getattr(fc, 'vc_msgs', []))
+        say('/сент-репорт')
+        self.assertTrue(any('ЗАПРОС ПРОВЕРКИ' in l for l in logs)); self.assertTrue(any('ОТЧЁТ по запросу' in l and 'запись ИДЁТ' in l for l in logs))
+        k = len([l for l in logs if 'ЗАПРОС ПРОВЕРКИ' in l])
+        say('/sent-report'); self.assertEqual(len([l for l in logs if 'ЗАПРОС ПРОВЕРКИ' in l]), k)      # слишком часто — не повторяем
+        clock[0] += 120
+        say('/sendreport', admin=False)                                                                  # не администратор — пропущено
+        self.assertEqual(len([l for l in logs if 'ЗАПРОС ПРОВЕРКИ' in l]), k)
+        say('привет')
+        self.assertEqual(len([l for l in logs if 'ЗАПРОС ПРОВЕРКИ' in l]), k)
+        # в обычном чате
+        class Ev:
+            raw_text = '/сент-репорт'; chat_id = -100777; sender_id = 77; id = 5
+        fc.admin_ids = {77}; clock[0] += 120
+        self.run_(e, e._report_chat_handler('a', s)(Ev()))
+        self.assertTrue(any(str(t).startswith('📋 Отчёт') for t in getattr(fc, 'messages', [])), logs[-4:])
+        self.assertEqual(len([l for l in logs if 'ЗАПРОС ПРОВЕРКИ' in l]), k + 1)
+        fc.admin_ids = set(); clock[0] += 120; n = len(getattr(fc, 'messages', []))
+        self.run_(e, e._report_chat_handler('a', s)(Ev()))
+        self.assertEqual(len(getattr(fc, 'messages', [])), n)                                                                # не администратор — молчим
+    def test_report_text_recognized(self):
+        for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
+            self.assertTrue(rules.is_report_text(t), t)
+        for t in ('сент-репорт', 'отчёт', '/reportx', '/mute'):
+            self.assertFalse(rules.is_report_text(t), t)
     def test_voice_chat_mute_commands(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); t0 = 1_800_000_000

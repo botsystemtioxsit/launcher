@@ -534,6 +534,14 @@ def is_reload_text(text):
     return bool(_RELOAD.match(str(text or '')[:60]))
 
 
+_REPORT = re.compile(r'^\s*/(sendreport|send_report|send-report|sentreport|sent_report|sent-report|report|сент[-_ ]?репорт|сенд[-_ ]?репорт|отч[её]т)(@\w+)?\s*[.!]*\s*$', re.I)
+
+
+def is_report_text(text):
+    """Команда админа «/сент-репорт» (или /sentreport, /sendreport, /report, /отчёт): прислать отчёт о записи и попросить проверку."""
+    return bool(_REPORT.match(str(text or '')[:60]))
+
+
 SIMPLE_RESTART_MIN = 180
 
 
