@@ -101,6 +101,7 @@ class Engine:
         self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
+        self.rec_checked = set()            # (скрипт, видеочат): после запуска облака один раз проверили, что запись идёт
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
         self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
         self.target_at = {}                 # когда последний раз проверяли права в чате, куда выкладываем записи
@@ -927,6 +928,7 @@ class Engine:
 
     async def _start_recording(self, c, s, chat, call, now_ts, k, st):
         cfg = s['record']
+        self.rec_checked.add((s['name'], call.id))              # в этом запуске запись по этому видеочату уже решена — проверка после перезапуска не нужна
         info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
         mine = st.get('rtry') == call.id                       # запись в этом видеочате мы уже пытались включить (ответ Telegram мог потеряться)
         if getattr(info.call, 'record_start_date', None):
@@ -1153,6 +1155,26 @@ class Engine:
                         st['cur'] = {}
                 else:
                     st['cur'] = cur
+                # 2б) После перезапуска облака аккаунт мог выйти из видеочата, а Telegram — остановить запись; в сохранённом состоянии она «включена».
+                # Проверяем один раз на видеочат за запуск: не идёт — включаем заново (прежний отрезок уходит на выкладку). Дальше кнопку не трогаем.
+                if (call is not None and action == 'idle' and not quiet and st['cur'].get('started') and not st['cur'].get('foreign')
+                        and st['cur'].get('call') == call.id and (s['name'], call.id) not in self.rec_checked):
+                    self.rec_checked.add((s['name'], call.id))
+                    try:
+                        info0 = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+                        active0 = bool(getattr(info0.call, 'record_start_date', None))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        active0 = True                                              # не смогли спросить — считаем, что идёт
+                    if not active0:
+                        self.log(f'«{s["name"]}»: после перезапуска облака запись в {chat} не идёт — включаю заново (один раз). Отрезок остаётся прежним: все части записи за него выложу вместе.')
+                        began = st['cur']['started']
+                        st['cur'] = {}
+                        st.pop('rtry', None)
+                        await self._start_recording(c, s, chat, call, now_ts, k, st)
+                        if st['cur'].get('call') == call.id:
+                            st['cur']['started'] = began                          # время отрезка и срок перезапуска видеочата (180 мин) не сдвигаем
                 # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
                 cur_ = st['cur']
                 if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
