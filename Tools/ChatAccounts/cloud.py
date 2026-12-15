@@ -196,6 +196,9 @@ def worker_call(op, token_fn=None, opener=None):
         return json.loads(f.read().decode('utf-8'))
 
 
+_LAST_SIMPLE = None
+
+
 def fetch_worker(token_fn=None, opener=None):
     """Облако → задача: входы аккаунтов и скрипты, которые человек подготовил в панели (Worker, токен GitHub).
     Всё проходит ту же проверку, что и пакет. Бросает BundleError, если пока нечего запускать."""
@@ -228,7 +231,13 @@ def fetch_worker(token_fn=None, opener=None):
             if v['account'] in accounts:
                 scripts.append(v)
     # «Простой режим» (включён по умолчанию): только заход в чат, запись и перезапуск раз в N минут, без остальных функций
-    if sc.get('simple') is not False:
+    is_simple = sc.get('simple') is not False
+    global _LAST_SIMPLE
+    if _LAST_SIMPLE != is_simple:                         # в журнале видно, какой режим на самом деле работает (кнопка в панели, «Облако»)
+        _LAST_SIMPLE = is_simple
+        print('Простой режим: ' + ('ВКЛЮЧЁН (запись по таймеру, видеочат не завершается, без счётчика, команд и сплошной записи звука)' if is_simple
+                                    else 'ВЫКЛЮЧЕН (работают перезапуск видеочата, счётчик в названии, команды и остальное) — включается кнопкой в панели'), flush=True)
+    if is_simple:
         for v in scripts:
             rules.simplify(v)
         return accounts, scripts
