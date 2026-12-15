@@ -552,6 +552,7 @@ def simplify(script):
     rec = script.get('record')
     if isinstance(rec, dict):
         rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
+        rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['bioVersion'] = False; rec['owners'] = []          # Тролль Тайм (quietFrom/quietTo/tz) НЕ трогаем: его время задаёт сам владелец
         rec['audioRec'] = False; rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
         rec['noWatch'] = True                        # сторож записи выключен: после включения запись больше никто не трогает до конца отрезка
