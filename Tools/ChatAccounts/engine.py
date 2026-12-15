@@ -473,8 +473,121 @@ class Engine:
             if name not in self.vc_diag:
                 self.vc_diag.add(name)
                 client.add_event_handler(self._vc_diag_handler(s), events.Raw())
+        if rec.get('enabled'):                                  # «/сент-репорт» работает всегда, даже в жёстком режиме
+            client.add_event_handler(self._report_vc_handler(name, s), events.Raw(types=types.UpdateGroupCallMessage))
+            client.add_event_handler(self._report_chat_handler(name, s), events.NewMessage(chats=chats, incoming=True))
+            self.tasks.append(self.loop.create_task(self._report_loop(name, s)))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
+
+    # ---------- отчёт о записи: раз в час в журнал и по команде «/сент-репорт» от администратора ----------
+    async def _report_lines(self, name, s, chat_filter=None, titles=True):
+        """Короткий отчёт: есть ли видеочат, идёт ли запись (спрашиваем Telegram), с какого времени отрезок, когда перезапуск."""
+        cfg = s['record']; c = self.clients[name]; now = _now(); tz = cfg.get('tz', 3)
+        restart = int(cfg.get('restartMin') or 180)
+        out = []
+        for chat in s['chats']:
+            if chat_filter is not None and str(chat) != str(chat_filter):
+                continue
+            st = self.state.get(f'rec|{s["name"]}|{chat}', {}) or {}
+            cur = st.get('cur') or {}
+            who = (f'«{self.chat_titles.get(str(chat)) or chat}»: ' if titles else '')
+            try:
+                call = await self._chat_call(c, chat)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                out.append(f'{who}не смог узнать про видеочат ({type(e).__name__}).'); continue
+            if call is None:
+                out.append(f'{who}видеочата нет.'); continue
+            try:
+                info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+                active = bool(getattr(info.call, 'record_start_date', None))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                active = None
+            txt = who + 'видеочат идёт, ' + ('запись ИДЁТ' if active else ('запись НЕ идёт' if active is False else 'запись: Telegram не ответил'))
+            if cur.get('started') and cur.get('call') == call.id:
+                left = max(0, int((restart * 60 - (now - cur['started'])) // 60))
+                txt += f'; отрезок с {rules.fmt_dt(cur["started"], tz)} {rules.tz_label(tz)}, до перезапуска {left} мин'
+            if st.get('pend'):
+                txt += f'; ждёт выкладки отрезков: {len(st["pend"])}'
+            out.append(txt)
+        return out
+
+    async def _report_loop(self, name, s):
+        await asyncio.sleep(150)                                # даём аккаунту зайти в видеочат и включить запись
+        while self.running:
+            try:
+                for ln in await self._report_lines(name, s):
+                    self.log(f'ОТЧЁТ (раз в час, версия {VERSION}): {ln}')
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'ОТЧЁТ: не удалось собрать ({type(e).__name__}: {e}).')
+            await asyncio.sleep(3600)
+
+    async def _answer_report(self, name, s, chat, via, say):
+        """Общая часть команды «/сент-репорт»: не чаще раза в минуту на чат; отчёт — в ответ, строка про запрос — в журнал (её прочитает плановая проверка)."""
+        key = (name, str(chat))
+        now = _now()
+        if now - self.__dict__.setdefault('report_at', {}).get(key, 0) < 60:
+            return
+        self.report_at[key] = now
+        self.log(f'ЗАПРОС ПРОВЕРКИ: администратор прислал /сент-репорт ({via}). Отчёт отправлен в ответ; плановая проверка (раз в час) прочитает журнал.')
+        lines = await self._report_lines(name, s, chat_filter=chat, titles=(via != 'видеочат'))
+        text = '📋 Отчёт · ' + (' · '.join(lines) if via == 'видеочат' else '\n' + '\n'.join(lines)) + ('' if via == 'видеочат' else '\nЗапрос на проверку принят.')
+        for ln in lines:
+            self.log(f'ОТЧЁТ по запросу: {ln}')
+        await say(text)
+
+    def _report_vc_handler(self, name, s):
+        async def h(u):
+            try:
+                if not self.running or not isinstance(u, types.UpdateGroupCallMessage):
+                    return
+                m = u.message
+                if not rules.is_report_text(getattr(getattr(m, 'message', None), 'text', '') or ''):
+                    return
+                chat, st = self._vc_state(s, getattr(u.call, 'id', None)) or (None, None)
+                if st is None:
+                    return
+                c = self.clients[name]
+                sender = getattr(getattr(m, 'from_id', None), 'user_id', None)
+                me = await c.get_me()
+                if sender is None or sender == getattr(me, 'id', None):
+                    return
+                if not getattr(m, 'from_admin', False) and not await self._is_chat_admin(c, chat, sender):
+                    self.log(f'«{s["name"]}»: /сент-репорт из сообщений видеочата не от администратора — пропущено.')
+                    return
+
+                async def say(t):
+                    await self._vc_say(c, u.call, t)
+                await self._answer_report(name, s, chat, 'видеочат', say)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: /сент-репорт в видеочате: ошибка {type(e).__name__}: {e}')
+        return h
+
+    def _report_chat_handler(self, name, s):
+        async def h(event):
+            try:
+                if not self.running or not rules.is_report_text(getattr(event, 'raw_text', '') or ''):
+                    return
+                chat = getattr(event, 'chat_id', None)
+                c = self.clients[name]
+                if not await self._is_chat_admin(c, chat, getattr(event, 'sender_id', None)):
+                    return                                              # не администратор — молчим
+                async def say(t):
+                    await c.send_message(int(chat), rules.clean_text(t, 900), reply_to=getattr(event, 'id', None))
+                await self._answer_report(name, s, chat, 'чат', say)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: /сент-репорт в чате: ошибка {type(e).__name__}: {e}')
+        return h
 
     async def _post_loop(self, name, s):
         cfg = s['post']
