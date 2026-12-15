@@ -70,7 +70,16 @@ public partial class MainWindow : Window
 
     async Task StartAsync()
     {
-        if (App.ScreenshotDir != null) { await ScreenshotRun(App.ScreenshotDir); return; }
+        if (App.ScreenshotDir != null)
+        {
+            try { await ScreenshotRun(App.ScreenshotDir); }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(Path.Combine(App.ScreenshotDir, "screenshot-error.txt"), ex.ToString()); } catch { }
+                Application.Current.Shutdown(3);
+            }
+            return;
+        }
         await RefreshActiveProfile();
         Render();
         _ = CheckSelfUpdateLoop();
