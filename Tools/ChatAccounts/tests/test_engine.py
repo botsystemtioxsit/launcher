@@ -343,6 +343,36 @@ class Rec(T):
         self.tick(e, s, t0 + 11100)                               # создан новый, запись №1 выложена, запись №2 включена
         self.assertEqual(fc.created, 2); self.assertEqual(len(fc.toggled), 2)
         self.assertEqual([x[1] for x in fc.sent], ['REC'])
+    def test_record_button_is_pressed_once_per_call_in_hard_mode(self):
+        """Кнопка записи нажимается один раз на видеочат. Даже если Telegram сам «потерял» запись, сторож её не включает повторно (жёсткий режим)."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
+        fc.recording = False                                      # Telegram показывает «запись не идёт»
+        for dt in (10, 20, 60, 120, 600): self.tick(e, s, t0 + dt)
+        self.assertEqual(len(fc.toggled), 1)
+        self.assertFalse(any('остановилась сама' in l for l in logs))
+    def test_retry_after_telegram_error_is_our_recording_not_foreign(self):
+        """Telegram ответил ошибкой на «включить запись», но запись включилась: повтор не считает её чужой и не нажимает кнопку второй раз."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.toggle_err = errors.RPCError(request=None, message='X', code=500)
+        self.tick(e, s, t0)                                       # видеочат создан, «включить запись» вернуло ошибку
+        fc.toggle_err = None; fc.recording = True; n = len(fc.toggled)
+        self.tick(e, s, t0 + 40)
+        self.assertEqual(len(fc.toggled), n)                      # второй раз не нажимали
+        self.assertTrue(any('это наша' in l for l in logs)); self.assertFalse(any('другой админ' in l for l in logs))
+        self.tick(e, s, t0 + 10800); fc.saved = [msg(51, t0 + 10850)]
+        self.tick(e, s, t0 + 11100)
+        self.assertEqual([x[1] for x in fc.sent], ['REC'])        # запись этого видеочата выложена, не потеряна как «чужая»
+    def test_not_modified_means_recording_already_on(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.toggle_err = errors.GroupcallNotModifiedError(request=None)
+        self.tick(e, s, t0)
+        self.assertTrue(any('уже включена' in l for l in logs))
+        fc.toggle_err = None; self.tick(e, s, t0 + 40)
+        self.assertEqual(len(fc.toggled), 0)
     def test_manage_creates_and_restarts(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=60); t0 = 1_800_000_000
