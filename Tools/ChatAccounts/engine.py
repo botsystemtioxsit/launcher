@@ -1167,6 +1167,7 @@ class Engine:
                         raise
                     except Exception:
                         active0 = True                                              # не смогли спросить — считаем, что идёт
+                    self.log(f'«{s["name"]}»: после запуска облака проверил запись в {chat}: Telegram сообщает, что она ' + ('ИДЁТ.' if active0 else 'НЕ идёт.'))
                     if not active0:
                         self.log(f'«{s["name"]}»: после перезапуска облака запись в {chat} не идёт — включаю заново (один раз). Отрезок остаётся прежним: все части записи за него выложу вместе.')
                         began = st['cur']['started']
@@ -1178,7 +1179,7 @@ class Engine:
                 # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
                 cur_ = st['cur']
                 if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
-                        and cur_.get('call') == call.id and not st.get('rgiveup') and not cfg.get('noWatch')):
+                        and cur_.get('call') == call.id and not st.get('rgiveup')):
                     try:
                         info_ = await c(functions.phone.GetGroupCallRequest(call, limit=1))
                         active_ = bool(getattr(info_.call, 'record_start_date', None))
@@ -1187,13 +1188,14 @@ class Engine:
                     except Exception:
                         active_ = True                                              # не смогли спросить — считаем, что идёт
                     age_ = now_ts - cur_.get('rec_at', cur_['started'])
-                    if active_ and now_ts - cur_.get('okLog', cur_['started']) >= 1800:
+                    if now_ts - cur_.get('okLog', 0) >= 600:
                         cur_['okLog'] = now_ts
-                        self.log(f'«{s["name"]}»: запись Telegram в {chat} идёт ({int((now_ts - cur_["started"]) // 60)} мин. с начала отрезка).')
-                    if not active_ and age_ >= 45:
+                        self.log(f'«{s["name"]}»: проверка записи в {chat}: Telegram сообщает, что запись ' + ('ИДЁТ' if active_ else 'НЕ идёт') + f' ({int((now_ts - cur_["started"]) // 60)} мин. с начала отрезка, включали раз: {1 + int(cur_.get("rstops", 0))}).')
+                    hard_ = bool(cfg.get('noWatch'))                                # жёсткий режим: включаем заново не чаще, чем через 2 минуты, и не больше 3 раз на видеочат
+                    if not active_ and age_ >= (120 if hard_ else 45):
                         n_ = int(cur_.get('rstops', 0))
                         after_title = bool(cur_.get('titleEdit') and now_ts - cur_['titleEdit'] < 150)
-                        if n_ >= 5:
+                        if n_ >= (3 if hard_ else 5):
                             st['rgiveup'] = True
                             self.log(f'«{s["name"]}»: запись Telegram в {chat} останавливается сама слишком часто — больше не включаю её в этом видеочате (сплошная запись звука продолжает работать).')
                         else:
