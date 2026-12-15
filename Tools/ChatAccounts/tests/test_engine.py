@@ -368,6 +368,17 @@ class Rec(T):
         fc.recording = False
         for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
         self.assertEqual(len(fc.toggled), 3)                      # дальше — только сторож: не раньше чем через 2 минуты после включения
+    def test_foreign_flag_with_dead_recording_is_restored_after_restart(self):
+        """В состоянии запись помечена «чужая» (включил другой админ), потом она остановилась: после перезапуска облака бот включает свою."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=555, access_hash=9); fc.recording = True       # видеочат уже идёт, запись включил не бот
+        self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 0)
+        self.assertTrue(any('другой админ' in l for l in logs))
+        fc.recording = False; e.rec_checked.clear()                                  # чужая запись остановлена, облако перезапущено
+        self.tick(e, s, t0 + 600)
+        self.assertEqual(len(fc.toggled), 1)
+        self.assertTrue(any('не идёт — включаю заново' in l for l in logs))
     def test_retry_after_telegram_error_is_our_recording_not_foreign(self):
         """Telegram ответил ошибкой на «включить запись», но запись включилась: повтор не считает её чужой и не нажимает кнопку второй раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0

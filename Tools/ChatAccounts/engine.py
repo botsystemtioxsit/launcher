@@ -1157,7 +1157,7 @@ class Engine:
                     st['cur'] = cur
                 # 2б) После перезапуска облака аккаунт мог выйти из видеочата, а Telegram — остановить запись; в сохранённом состоянии она «включена».
                 # Проверяем один раз на видеочат за запуск: не идёт — включаем заново (прежний отрезок уходит на выкладку). Дальше кнопку не трогаем.
-                if (call is not None and action == 'idle' and not quiet and st['cur'].get('started') and not st['cur'].get('foreign')
+                if (call is not None and action == 'idle' and not quiet and st['cur'].get('started')
                         and st['cur'].get('call') == call.id and (s['name'], call.id) not in self.rec_checked):
                     self.rec_checked.add((s['name'], call.id))
                     try:
@@ -1168,6 +1168,8 @@ class Engine:
                     except Exception:
                         active0 = True                                              # не смогли спросить — считаем, что идёт
                     self.log(f'«{s["name"]}»: после запуска облака проверил запись в {chat}: Telegram сообщает, что она ' + ('ИДЁТ.' if active0 else 'НЕ идёт.'))
+                    if active0 and st['cur'].get('foreign'):
+                        self.log(f'«{s["name"]}»: запись в {chat} идёт, но включил её не бот (другой администратор) — файл придёт не нам. Чтобы записывала программа, остановите эту запись: бот включит свою.')
                     if not active0:
                         self.log(f'«{s["name"]}»: после перезапуска облака запись в {chat} не идёт — включаю заново (один раз). Отрезок остаётся прежним: все части записи за него выложу вместе.')
                         began = st['cur']['started']
