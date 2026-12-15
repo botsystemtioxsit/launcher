@@ -107,7 +107,7 @@ class WorkerMode(unittest.TestCase):
             a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
             r = sc[0]['record']
             self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners'], r['audioRec']),
-                             (False, False, False, '', '', False, [], False))
+                             (False, False, False, '03:00', '08:00', False, [], False))        # Тролль Тайм владельца сохраняется
             self.assertEqual((r['manage'], r['restartMin'], r['join']), (True, 180, True))
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
