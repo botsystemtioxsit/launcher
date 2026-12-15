@@ -166,6 +166,7 @@ static class BrowserInstaller
         using var res = await Net.Http.GetAsync(rel.Url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
         var total = res.Content.Headers.ContentLength ?? 0;
+        DownloadMeter.Begin(total);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await using var src = await res.Content.ReadAsStreamAsync(ct);
         await using var dst = File.Create(toFile);
@@ -176,6 +177,7 @@ static class BrowserInstaller
             await dst.WriteAsync(buf.AsMemory(0, n), ct);
             hash.AppendData(buf, 0, n);
             got += n;
+            DownloadMeter.Add(n);
             if (got > MaxTotal) throw new InvalidDataException("Архив слишком большой");
             if (total > 0) progress.Report((int)Math.Min(99, got * 100 / total));
         }
