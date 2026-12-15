@@ -1153,12 +1153,12 @@ public partial class MainWindow : Window
         await Capture(Path.Combine(dir, "launcher-2-apps.png"), () =>
         {
             store.Upsert(new Profile("100200300", "Alex", "superadmin", "active", "PLR-7K3M9Q"));
-            apps = new List<AppInfo>
+            apps = Catalog.Apps.Take(3).Select((d, i) => i switch
             {
-                new() { Def = Catalog.Apps[0], Allowed = true, Installed = new InstalledApp("1.0.4", "demo.exe", null), Latest = "1.0.5", UpdateAvailable = true },
-                new() { Def = Catalog.Apps[1], Allowed = true, Latest = "1.0.6", NativeLatest = new NativeRelease("1.6.0", "", "") },
-                new() { Def = Catalog.Apps[2], Allowed = true, Latest = "1.0.2" },
-            };
+                0 => new AppInfo { Def = d, Allowed = true, Installed = new InstalledApp("1.0.4", "demo.exe", null), Latest = "1.0.5", UpdateAvailable = true },
+                1 => new AppInfo { Def = d, Allowed = true, Latest = "1.0.6", NativeLatest = new NativeRelease("1.6.0", "", "") },
+                _ => new AppInfo { Def = d, Allowed = true, Latest = "1.0.2" },
+            }).ToList();
             Render();
             ShowView("apps");
             RenderApps();
