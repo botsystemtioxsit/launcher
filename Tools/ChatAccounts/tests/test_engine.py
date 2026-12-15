@@ -349,9 +349,12 @@ class Rec(T):
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
         self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
         fc.recording = False                                      # Telegram показывает «запись не идёт»
-        for dt in (10, 20, 60, 120, 600): self.tick(e, s, t0 + dt)
-        self.assertEqual(len(fc.toggled), 1)
-        self.assertFalse(any('остановилась сама' in l for l in logs))
+        for dt in (10, 20, 60): self.tick(e, s, t0 + dt)
+        self.assertEqual(len(fc.toggled), 1)                      # раньше 2 минут кнопку не трогаем
+        self.tick(e, s, t0 + 130)
+        self.assertEqual(len(fc.toggled), 2)                      # запись правда остановилась — включена один раз заново
+        for k in range(6): fc.recording = False; self.tick(e, s, t0 + 300 + 200 * k)
+        self.assertEqual(len(fc.toggled), 4)                      # не больше 3 повторов на видеочат
     def test_recording_is_restored_once_after_cloud_restart(self):
         """Облако перезапустили: видеочат жив, а запись в нём остановилась (аккаунт выходил). В состоянии она «включена» — проверяем и включаем заново, один раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -364,7 +367,7 @@ class Rec(T):
         self.assertTrue(any('после перезапуска облака' in l for l in logs))
         fc.recording = False
         for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
-        self.assertEqual(len(fc.toggled), 2)                      # дальше кнопку не трогаем
+        self.assertEqual(len(fc.toggled), 3)                      # дальше — только сторож: не раньше чем через 2 минуты после включения
     def test_retry_after_telegram_error_is_our_recording_not_foreign(self):
         """Telegram ответил ошибкой на «включить запись», но запись включилась: повтор не считает её чужой и не нажимает кнопку второй раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
