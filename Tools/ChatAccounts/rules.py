@@ -546,4 +546,5 @@ def simplify(script):
         rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
         rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []
         rec['audioRec'] = False; rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
+        rec['noWatch'] = True                        # сторож записи выключен: после включения запись больше никто не трогает до конца отрезка
     return script

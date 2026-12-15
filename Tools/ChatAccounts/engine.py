@@ -928,17 +928,27 @@ class Engine:
     async def _start_recording(self, c, s, chat, call, now_ts, k, st):
         cfg = s['record']
         info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+        mine = st.get('rtry') == call.id                       # запись в этом видеочате мы уже пытались включить (ответ Telegram мог потеряться)
         if getattr(info.call, 'record_start_date', None):
-            self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
-            st['cur'] = {'call': call.id, 'started': now_ts, 'foreign': True}
+            if mine:
+                self.log(f'«{s["name"]}»: запись в {chat} уже идёт — это наша (Telegram ответил ошибкой, но запись включилась). Повторно не включаю.')
+                st['cur'] = {'call': call.id, 'started': st.get('rtry_at', now_ts), 'rec_at': st.get('rtry_at', now_ts)}
+            else:
+                self.log(f'«{s["name"]}»: в {chat} запись уже идёт (её включил другой админ) — к нам она не придёт.')
+                st['cur'] = {'call': call.id, 'started': now_ts, 'foreign': True}
         else:
             # video и video_portrait Telegram принимает только парой: оба заданы или оба пусты
             vid = bool(cfg['video'])
-            await c(functions.phone.ToggleGroupCallRecordRequest(
-                call, start=True, video=True if vid else None, video_portrait=False if vid else None,
-                title=cfg['title'] or None))
+            st['rtry'] = call.id; st['rtry_at'] = now_ts
+            self.state[k] = st                                    # попытка запомнена, даже если Telegram ответит ошибкой
+            try:
+                await c(functions.phone.ToggleGroupCallRecordRequest(
+                    call, start=True, video=True if vid else None, video_portrait=False if vid else None,
+                    title=cfg['title'] or None))
+            except errors.GroupcallNotModifiedError:
+                self.log(f'«{s["name"]}»: Telegram ответил, что запись в {chat} уже включена — повторно не включаю.')
             st['cur'] = {'call': call.id, 'started': now_ts, 'rec_at': now_ts}
-            self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена.')
+            self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена (одно нажатие на этот видеочат).')
 
     async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
         """Завершает видеочат, которым управляем мы: выходим, закрываем, отрезок записи уходит на выкладку с причиной."""
@@ -1146,7 +1156,7 @@ class Engine:
                 # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
                 cur_ = st['cur']
                 if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
-                        and cur_.get('call') == call.id and not st.get('rgiveup')):
+                        and cur_.get('call') == call.id and not st.get('rgiveup') and not cfg.get('noWatch')):
                     try:
                         info_ = await c(functions.phone.GetGroupCallRequest(call, limit=1))
                         active_ = bool(getattr(info_.call, 'record_start_date', None))
