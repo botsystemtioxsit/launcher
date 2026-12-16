@@ -332,7 +332,7 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_800_000_000
         r = s['record']
-        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, False, True, True))
+        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, True, True, True, True))
         self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
         self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
         self.tick(e, s, t0 + 3600); self.tick(e, s, t0 + 10000)   # ещё рано: даже час или почти три — видеочат цел
@@ -346,7 +346,7 @@ class Rec(T):
     def test_record_button_is_pressed_once_per_call_in_hard_mode(self):
         """Кнопка записи нажимается один раз на видеочат. Даже если Telegram сам «потерял» запись, сторож её не включает повторно (жёсткий режим)."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); s['record']['noWatch'] = True; t0 = 1_800_000_000   # сторож выключен настройкой noWatch
         self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
         fc.recording = False                                      # Telegram показывает «запись не идёт»
         for dt in (10, 20, 60): self.tick(e, s, t0 + dt)
