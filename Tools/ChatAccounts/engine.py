@@ -546,13 +546,36 @@ class Engine:
             self.log(f'ОТЧЁТ по запросу: {ln}')
         await say(text)
 
+    async def _answer_top(self, name, s, chat, short, say):
+        """«/топ»: рейтинг «кто сколько просидел» из учёта. Доступно всем участникам; не чаще раза в 30 секунд на чат."""
+        key = (name, str(chat), 'top')
+        now = _now()
+        if now - self.__dict__.setdefault('report_at', {}).get(key, 0) < 30:
+            return
+        self.report_at[key] = now
+        st = self.state.get(f'rec|{s["name"]}|{chat}', {}) or {}
+        text = rules.vt_text(st.get('vt') or {}, now, s['record'].get('tz', 3), short=short)
+        self.log(f'ТОП: участник попросил рейтинг ({"видеочат" if short else "чат"}).')
+        await say(text)
+
     def _report_vc_handler(self, name, s):
         async def h(u):
             try:
                 if not self.running or not isinstance(u, types.UpdateGroupCallMessage):
                     return
                 m = u.message
-                if not rules.is_report_text(getattr(getattr(m, 'message', None), 'text', '') or ''):
+                txt0 = getattr(getattr(m, 'message', None), 'text', '') or ''
+                if rules.is_top_text(txt0):
+                    chat0, st0 = self._vc_state(s, getattr(u.call, 'id', None)) or (None, None)
+                    sender0 = getattr(getattr(m, 'from_id', None), 'user_id', None)
+                    c0 = self.clients[name]
+                    me0 = await c0.get_me()
+                    if st0 is not None and sender0 is not None and sender0 != getattr(me0, 'id', None):
+                        async def say0(t):
+                            await self._vc_say(c0, u.call, t)
+                        await self._answer_top(name, s, chat0, True, say0)
+                    return
+                if not rules.is_report_text(txt0):
                     return
                 chat, st = self._vc_state(s, getattr(u.call, 'id', None)) or (None, None)
                 if st is None:
@@ -579,7 +602,12 @@ class Engine:
     def _report_chat_handler(self, name, s):
         async def h(event):
             try:
-                if not self.running or not rules.is_report_text(getattr(event, 'raw_text', '') or ''):
+                raw = getattr(event, 'raw_text', '') or ''
+                if self.running and rules.is_top_text(raw):
+                    await self._answer_top(name, s, getattr(event, 'chat_id', None), False,
+                                           lambda t: self.clients[name].send_message(int(getattr(event, 'chat_id', None)), rules.clean_text(t, 1200), reply_to=getattr(event, 'id', None)))
+                    return
+                if not self.running or not rules.is_report_text(raw):
                     return
                 chat = getattr(event, 'chat_id', None)
                 c = self.clients[name]

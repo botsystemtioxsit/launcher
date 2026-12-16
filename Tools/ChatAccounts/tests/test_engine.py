@@ -509,6 +509,27 @@ class Rec(T):
         # долгий разрыв (облако перезапускали) время не выдумывает
         vt = rules.vt_add({}, {1: 'a'}, base, 0); vt = rules.vt_add(vt, {1: 'a'}, base + 1000, 0)
         self.assertEqual(rules.vt_top(vt, base + 1000, 0, 1), [])
+    def test_top_command_shows_voice_time_to_everyone(self):
+        """«/топ» в чате и в видеочате: любой участник видит, кто сколько просидел; без данных — понятная фраза."""
+        from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); self.tick(e, s, clock[0])
+        class Ev:
+            raw_text = '/топ'; chat_id = -100777; sender_id = 4242; id = 9
+        self.run_(e, e._report_chat_handler('a', s)(Ev()))
+        self.assertTrue(any('только начался' in str(t) for t in getattr(fc, 'messages', [])), getattr(fc, 'messages', None))
+        st = e.state['rec|r|-100777']
+        vt = {}
+        for dt in (0, 60, 120):
+            vt = rules.vt_add(vt, {7: 'Лев', 8: 'Анна'}, clock[0] + dt, 3)
+        st['vt'] = vt; clock[0] += 130; fc.messages = []
+        self.run_(e, e._report_chat_handler('a', s)(Ev()))
+        txt = fc.messages[-1]; self.assertIn('Лев', txt); self.assertIn('Анна', txt); self.assertIn('Кто сколько просидел', txt)
+        u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(4242), date=datetime.now(timezone.utc),
+                                   message=TextWithEntities(text='/top', entities=[]), from_admin=False))
+        clock[0] += 60; self.run_(e, e._report_vc_handler('a', s)(u))
+        self.assertTrue(any('Топ дня' in x for x in getattr(fc, 'said', [])), getattr(fc, 'said', None))
+        self.assertTrue(rules.is_top_text('/Топ@bot')); self.assertFalse(rules.is_top_text('топ'))
     def test_report_text_recognized(self):
         for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
             self.assertTrue(rules.is_report_text(t), t)
