@@ -658,6 +658,22 @@ class Rec(T):
         # отчёт знает про табло
         txt = self.run_(e2, e2._report_lines('a', s2))
         self.assertTrue(any('табло' in x for x in txt), txt)
+    def test_companion_only_sits_in_the_call(self):
+        """Второй аккаунт-«попутчик»: заходит в видеочат молча и больше ничего не делает — не создаёт видеочат, не включает запись, не отвечает на команды."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(companion=True, join=True, manage=True, board=True); rules.simplify(s)
+        r = s['record']
+        self.assertTrue(r['companion']); self.assertFalse(r['board'])
+        self.tick(e, s, 1_800_000_000)                                       # видеочата нет — попутчик его не создаёт
+        self.assertIsNone(fc.call); self.assertEqual(getattr(fc, 'created', 0), 0); self.assertEqual(tg.played, [])
+        fc.call = InputGroupCall(id=5, access_hash=9); fc.recording = True
+        self.tick(e, s, 1_800_000_060)
+        self.assertEqual(len(tg.played), 1); self.assertIsNone(tg.played[0][1].screen); self.assertIsNone(tg.played[0][1].camera)
+        self.assertEqual(fc.toggled, []); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
+        self.assertEqual(e.rec_calls, {})
+        fc.call = None; self.tick(e, s, 1_800_000_120)                       # видеочат закончился — выходит
+        self.assertEqual(len(tg.left), 1)
     def test_board_is_camera_by_default(self):
         """По умолчанию табло идёт как камера: оно сразу на главной плитке участника, а не за значком демонстрации экрана."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
