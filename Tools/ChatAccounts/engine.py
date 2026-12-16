@@ -1415,7 +1415,7 @@ class Engine:
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
                         if st['cur'].get('call') == call.id:
                             st['cur']['started'] = began                          # время отрезка и срок перезапуска видеочата (180 мин) не сдвигаем
-                # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
+                # 2а) Только смотрим и пишем в журнал, идёт ли запись (чтобы это было видно в отчёте). Кнопку «Начать запись» здесь больше не нажимаем: сторож удалён. Старый текст: замечаем и включаем снова
                 cur_ = st['cur']
                 if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
                         and cur_.get('call') == call.id and not st.get('rgiveup')):
@@ -1430,24 +1430,6 @@ class Engine:
                     if now_ts - cur_.get('okLog', 0) >= 600:
                         cur_['okLog'] = now_ts
                         self.log(f'«{s["name"]}»: проверка записи в {chat}: Telegram сообщает, что запись ' + ('ИДЁТ' if active_ else 'НЕ идёт') + f' ({int((now_ts - cur_["started"]) // 60)} мин. с начала отрезка, включали раз: {1 + int(cur_.get("rstops", 0))}).')
-                    hard_ = bool(cfg.get('noWatch'))                                # жёсткий режим: включаем заново не чаще, чем через 2 минуты, и не больше 3 раз на видеочат
-                    if not active_ and age_ >= (120 if hard_ else 45):
-                        n_ = int(cur_.get('rstops', 0))
-                        after_title = bool(cur_.get('titleEdit') and now_ts - cur_['titleEdit'] < 150)
-                        if n_ >= (3 if hard_ else 5):
-                            st['rgiveup'] = True
-                            self.log(f'«{s["name"]}»: запись Telegram в {chat} останавливается сама слишком часто — больше не включаю её в этом видеочате (сплошная запись звука продолжает работать).')
-                        else:
-                            if after_title:
-                                cur_['tstops'] = int(cur_.get('tstops', 0)) + 1
-                                if cur_['tstops'] >= 2:
-                                    st['noTitle'] = call.id
-                                    self.log(f'«{s["name"]}»: запись останавливается сразу после смены названия видеочата — счётчик времени в названии для этого видеочата выключаю.')
-                            vid_ = bool(cfg['video'])
-                            await c(functions.phone.ToggleGroupCallRecordRequest(
-                                call, start=True, video=True if vid_ else None, video_portrait=False if vid_ else None, title=cfg['title'] or None))
-                            cur_['rstops'] = n_ + 1; cur_['rec_at'] = now_ts
-                            self.log(f'«{s["name"]}»: запись Telegram в {chat} остановилась сама через {age_} с' + (' (сразу после смены названия видеочата)' if after_title else '') + f' — включаю снова (раз {n_ + 1}).')
                 # 3) перезапуск видеочата раз в N минут или по просьбе участника (запись выкладывается, начинается новая)
                 rs = cfg.get('restartMin') or 0
                 rq = st.pop('reload', None)

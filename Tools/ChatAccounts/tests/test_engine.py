@@ -351,18 +351,15 @@ class Rec(T):
         self.tick(e, s, t0 + 11100)                               # создан новый, запись №1 выложена, запись №2 включена
         self.assertEqual(fc.created, 2); self.assertEqual(len(fc.toggled), 2)
         self.assertEqual([x[1] for x in fc.sent], ['REC'])
-    def test_record_button_is_pressed_once_per_call_in_hard_mode(self):
-        """Кнопка записи нажимается один раз на видеочат. Даже если Telegram сам «потерял» запись, сторож её не включает повторно (жёсткий режим)."""
+    def test_record_button_is_pressed_once_per_call(self):
+        """Кнопка «Начать запись» нажимается один раз на видеочат. Что бы ни показывал Telegram потом, бот её не трогает: сторож удалён."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); s['record']['noWatch'] = True; t0 = 1_800_000_000   # сторож выключен настройкой noWatch
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_799_992_800
         self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
         fc.recording = False                                      # Telegram показывает «запись не идёт»
-        for dt in (10, 20, 60): self.tick(e, s, t0 + dt)
-        self.assertEqual(len(fc.toggled), 1)                      # раньше 2 минут кнопку не трогаем
-        self.tick(e, s, t0 + 130)
-        self.assertEqual(len(fc.toggled), 2)                      # запись правда остановилась — включена один раз заново
-        for k in range(6): fc.recording = False; self.tick(e, s, t0 + 300 + 200 * k)
-        self.assertEqual(len(fc.toggled), 4)                      # не больше 3 повторов на видеочат
+        for dt in (10, 60, 130, 400, 1000, 3000, 6000): self.tick(e, s, t0 + dt)
+        self.assertEqual(len(fc.toggled), 1)                      # ни одного нового нажатия
+        self.assertEqual(getattr(fc, 'record_stops', 0), 0)
     def test_recording_is_restored_once_after_cloud_restart(self):
         """Облако перезапустили: видеочат жив, а запись в нём остановилась (аккаунт выходил). В состоянии она «включена» — проверяем и включаем заново, один раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -375,7 +372,7 @@ class Rec(T):
         self.assertTrue(any('после перезапуска облака' in l for l in logs))
         fc.recording = False
         for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
-        self.assertEqual(len(fc.toggled), 3)                      # дальше — только сторож: не раньше чем через 2 минуты после включения
+        self.assertEqual(len(fc.toggled), 2)                      # дальше бот кнопку не трогаетя
     def test_stop_never_touches_the_recording(self):
         """Выключение облака (слияние кода, отмена) запись не трогает: она идёт в Telegram дальше, отрезок кончается только на границе по мировому времени."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -783,30 +780,6 @@ class Rec(T):
         self.run_(e, e._sync_bio(fc, 'a')); self.assertTrue(fc.about.endswith('v' + E.VERSION)); self.assertNotIn('0.9.1', fc.about)
         fc.about = ''; n = fc.about_sets
         self.run_(e, e._sync_bio(fc, 'a')); self.assertEqual(fc.about_sets, n)          # пустое описание не придумываем
-    def test_recording_watchdog_restarts_when_telegram_stops_it(self):
-        """Запись Telegram остановилась сама (файлы по 7 секунд вместо 3 часов) — бот замечает и включает её снова."""
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, timer=True); t0 = 1_800_000_000
-        self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
-        self.tick(e, s, t0 + 60); self.assertEqual(len(fc.toggled), 1)                    # запись идёт — не трогаем
-        fc.recording = False                                                              # Telegram остановил запись
-        self.tick(e, s, t0 + 70); self.assertEqual(len(fc.toggled), 2)
-        self.assertTrue(any('остановилась сама' in l and 'включаю снова (раз 1)' in l for l in logs), logs)
-        fc.recording = False; self.tick(e, s, t0 + 80); self.assertEqual(len(fc.toggled), 2)      # прошло меньше 45 секунд с последнего включения — подождём
-        self.tick(e, s, t0 + 130); self.assertEqual(len(fc.toggled), 3)
-        for k in range(2, 9):                                                             # останавливается снова и снова
-            fc.recording = False; self.tick(e, s, t0 + 130 + 100 * k)
-        self.assertEqual(len(fc.toggled), 6)                                              # не больше 5 перезапусков
-        self.assertTrue(any('останавливается сама слишком часто' in l for l in logs))
-    def test_title_timer_is_switched_off_if_recording_dies_after_title_changes(self):
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, timer=True); t0 = 1_800_000_000
-        self.tick(e, s, t0); self.tick(e, s, t0 + 60)
-        for k in (1, 2):
-            fc.recording = False; self.tick(e, s, t0 + 60 + 100 * k)
-        self.assertTrue(any('счётчик времени в названии для этого видеочата выключаю' in l for l in logs), logs)
-        n = len(getattr(fc, 'titles', [])); self.tick(e, s, t0 + 600); self.tick(e, s, t0 + 700)
-        self.assertEqual(len(getattr(fc, 'titles', [])), n)                              # дальше название не меняем
     def test_long_run_with_restart_delivers_every_segment_once(self):
         """Сквозная проверка на 9,5 часов: перезапуск видеочата каждые 3 часа, посреди первого отрезка аккаунт перезапускают
         (запись Telegram из-за этого останавливается и выкладывается отдельной частью). Каждый отрезок выложен целиком и один раз."""
