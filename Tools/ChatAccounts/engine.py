@@ -106,6 +106,8 @@ class Engine:
         self.board_state = {}               # (имя аккаунта, чат) → {'at', 'tries', 'ok'}: проверка, что табло видно
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
+        self.rec_calls = {}                 # (скрипт, видеочат) → (клиент, видеочат): где наша запись идёт — её надо остановить при выключении, иначе Telegram теряет файл
+        self.title_checked = set()          # (скрипт, видеочат): старое «⏳»-название уже проверяли в этом запуске
         self.rec_checked = set()            # (скрипт, видеочат): после запуска облака один раз проверили, что запись идёт
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
         self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
@@ -398,6 +400,7 @@ class Engine:
         for t in self.tasks:
             t.cancel()
         self.tasks = []
+        await self._stop_recordings()
         for (n, ch) in list(self.joined):               # выходим из видеочатов, пока соединение ещё живо
             await self._leave_call(n, ch)
         for c in self.clients.values():
@@ -414,6 +417,44 @@ class Engine:
         self.clients.clear()
         self.locks.clear()
         self.log('Остановлено.')
+
+    async def _stop_recordings(self):
+        """Перед выключением останавливаем нашу запись видеочата: Telegram сохраняет и присылает файл только у остановленной записи.
+        Если убить запуск посреди записи, файл за отрезок теряется. Успеть нужно за считанные секунды (GitHub даёт ~10 с после сигнала)."""
+        items = list(self.rec_calls.items())
+        self.rec_calls.clear()
+        if not items:
+            return
+
+        async def one(key, c, call):
+            try:
+                await asyncio.wait_for(c(functions.phone.ToggleGroupCallRecordRequest(call, start=False)), 5)
+                self.log(f'«{key[0]}»: перед выключением остановил запись в {key[1]} — Telegram пришлёт файл.')
+            except asyncio.CancelledError:
+                raise
+            except errors.GroupcallNotModifiedError:
+                pass
+            except Exception as e:
+                self.log(f'«{key[0]}»: не удалось остановить запись перед выключением ({type(e).__name__}).')
+
+        await asyncio.gather(*(one(k, c, call) for k, (c, call) in items), return_exceptions=True)
+
+    async def _clear_stale_title(self, c, s, chat, call):
+        """Счётчик «⏳ До перезапуска…» в названии больше не ведём. Если от прежних версий в видеочате остался этот текст — убираем один раз."""
+        key = (s['name'], call.id)
+        if key in self.title_checked:
+            return
+        self.title_checked.add(key)
+        try:
+            info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+            title = getattr(info.call, 'title', '') or ''
+            if title.startswith('⏳'):
+                await c(functions.phone.EditGroupCallTitleRequest(call=call, title=''))
+                self.log(f'«{s["name"]}»: убрал старый счётчик из названия видеочата в {chat}.')
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'«{s["name"]}»: не смог убрать старое название видеочата ({type(e).__name__}).')
 
     # ---------- общая отправка с предохранителями ----------
     async def _send(self, name, s, chat_id, text, reply_to=None, file=None, soft=False):
@@ -1439,6 +1480,13 @@ class Engine:
                         st['cur'] = {}
                 else:
                     st['cur'] = cur
+                cur2 = st.get('cur') or {}
+                if call is not None and cur2.get('started') and not cur2.get('foreign') and cur2.get('call') == call.id:
+                    self.rec_calls[(s['name'], chat)] = (c, call)
+                    if not cfg.get('timer') and cfg.get('manage'):
+                        await self._clear_stale_title(c, s, chat, call)
+                else:
+                    self.rec_calls.pop((s['name'], chat), None)
                 # 2б) После перезапуска облака аккаунт мог выйти из видеочата, а Telegram — остановить запись; в сохранённом состоянии она «включена».
                 # Проверяем один раз на видеочат за запуск: не идёт — включаем заново (прежний отрезок уходит на выкладку). Дальше кнопку не трогаем.
                 if (call is not None and action == 'idle' and not quiet and st['cur'].get('started')
