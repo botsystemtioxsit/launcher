@@ -102,6 +102,8 @@ class Engine:
         self.boards = {}                    # (имя аккаунта, чат) → скрипт: в этом видеочате показываем табло «кто сколько просидел»
         self.board_next = {}                # (имя аккаунта, чат) → задача: файл со следующей минутой табло
         self.board_files = {}               # (имя аккаунта, чат) → путь прежнего файла (удаляем после смены)
+        self.board_mode = {}                # (имя аккаунта, чат) → 'screen'|'camera': как реально показываем табло (экран не включился — камера)
+        self.board_state = {}               # (имя аккаунта, чат) → {'at', 'tries', 'ok'}: проверка, что табло видно
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
         self.rec_checked = set()            # (скрипт, видеочат): после запуска облака один раз проверили, что запись идёт
@@ -514,6 +516,9 @@ class Engine:
             if cur.get('started') and cur.get('call') == call.id:
                 left = max(0, int((restart * 60 - (now - cur['started'])) // 60))
                 txt += f'; отрезок с {rules.fmt_dt(cur["started"], tz)} {rules.tz_label(tz)}, до перезапуска {left} мин'
+            bst = self.board_state.get((name, str(chat))) or {}
+            if (name, str(chat)) in self.boards and bst.get('ok') is not None:
+                txt += '; табло ' + ('видно' if bst['ok'] else 'НЕ видно') + ' (' + ('камера' if self.board_mode.get((name, str(chat))) == 'camera' else 'экран') + ')'
             if st.get('pend'):
                 txt += f'; ждёт выкладки отрезков: {len(st["pend"])}'
             vt = st.get('vt') or {}
@@ -748,7 +753,60 @@ class Engine:
                 os.remove(old)
             except OSError:
                 pass
-        return self._silence_stream(None, s['record'].get('boardMode', 'screen'), video_path=path)
+        return self._silence_stream(None, self.board_mode.get(key) or s['record'].get('boardMode', 'screen'), video_path=path)
+
+    async def _board_ensure(self, c, name, s, chat, call, now_ts):
+        """Табло должно быть видно: аккаунт «нажимает» показ экрана. Раз в минуту смотрим свою запись среди участников видеочата:
+        есть ли у неё демонстрация экрана (или камера). Нет — просим Telegram включить показ и заново подключаем экран; после трёх неудач
+        переключаемся на камеру (она включается проще)."""
+        key = (name, str(chat))
+        if key not in self.boards or (name, chat) not in self.joined:
+            return
+        bs = self.board_state.setdefault(key, {'at': 0, 'tries': 0, 'ok': None})
+        if now_ts - bs['at'] < 50:
+            return
+        bs['at'] = now_ts
+        mode = self.board_mode.get(key) or s['record'].get('boardMode', 'screen')
+        try:
+            me = await c.get_me()
+            r = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[types.InputPeerSelf()], sources=[], offset='', limit=5))
+            mine = next((p for p in (getattr(r, 'participants', None) or []) if getattr(getattr(p, 'peer', None), 'user_id', None) == getattr(me, 'id', None)), None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'«{s["name"]}»: табло: не смог проверить, видно ли его ({type(e).__name__}).')
+            return
+        if mine is None:
+            return
+        shown = bool(getattr(mine, 'presentation' if mode == 'screen' else 'video', None))
+        if shown:
+            if bs['ok'] is not True:
+                self.log(f'«{s["name"]}»: табло показывается в видеочате ({"экран" if mode == "screen" else "камера"}).')
+            bs['ok'] = True; bs['tries'] = 0
+            return
+        bs['ok'] = False; bs['tries'] += 1
+        what = 'демонстрация экрана' if mode == 'screen' else 'камера'
+        self.log(f'«{s["name"]}»: табло не видно ({what} не включена, попытка {bs["tries"]}) — нажимаю «показать».')
+        t = self.tgcs.get(name)
+        try:
+            if mode == 'screen' and t is not None and hasattr(t, '_join_presentation'):
+                await t._join_presentation(int(chat), True)                  # заново подключаем демонстрацию экрана
+            await c(functions.phone.EditGroupCallParticipantRequest(call=call, participant=types.InputPeerSelf(),
+                                                                    video_stopped=False, video_paused=False, presentation_paused=False))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'«{s["name"]}»: табло: «показать» не сработало ({type(e).__name__}: {e}).')
+        if bs['tries'] >= 3 and mode == 'screen':
+            self.board_mode[key] = 'camera'; bs['tries'] = 0
+            self.log(f'«{s["name"]}»: демонстрация экрана не включается — показываю табло через камеру.')
+            try:
+                if t is not None:
+                    await t.play(int(chat), await self._board_stream(name, s, chat))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: табло через камеру не запустилось ({type(e).__name__}: {e}).')
 
     async def _tgc(self, name):
         t = self.tgcs.get(name)
@@ -893,7 +951,7 @@ class Engine:
         if (name, chat) not in self.joined:
             return
         self.joined.discard((name, chat)); self.pics.pop((name, chat), None); self.join_src.pop((name, chat), None)
-        self.boards.pop((name, str(chat)), None)
+        self.boards.pop((name, str(chat)), None); self.board_state.pop((name, str(chat)), None); self.board_mode.pop((name, str(chat)), None)
         tk = self.board_next.pop((name, str(chat)), None)
         if tk is not None:
             tk.cancel()
@@ -1364,6 +1422,8 @@ class Engine:
                     await self._join_call(name, s, chat, call)
                 elif call is None:
                     await self._leave_call(name, chat)
+                if call is not None and cfg.get('join'):
+                    await self._board_ensure(c, name, s, chat, call, now_ts)
                 # 2) шаг записи
                 action, cur = rules.rec_step(st['cur'], call.id if call else None, now_ts, cfg['waitMin'])
                 if action == 'start':
