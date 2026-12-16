@@ -286,6 +286,22 @@ def rec_step(state, call_id, now_ts, wait_min):
     return 'idle', st
 
 
+SEG_MIN_S = 600                       # отрезок короче 10 минут не делаем: такой край границы пропускаем и берём следующую
+
+
+def seg_end(started, restart_min):
+    """Когда кончается отрезок записи. Отрезки привязаны к мировому времени (UTC): при 180 минутах границы 00:00, 03:00, 06:00… UTC,
+    сколько бы ни работало облако и когда бы ни началась запись. Первый отрезок после запуска может быть короче; если до границы меньше
+    10 минут — берём следующую, чтобы не получить файл на секунды. 0 — перезапуска нет."""
+    step = int(restart_min or 0) * 60
+    if step <= 0 or not started:
+        return 0
+    end = (int(started) // step + 1) * step
+    if end - int(started) < SEG_MIN_S:
+        end += step
+    return end
+
+
 def jitter(seconds):
     """Случайная добавка к паузе, чтобы действия не шли по линейке."""
     return seconds + random.uniform(0, seconds * 0.3)

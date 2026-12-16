@@ -338,7 +338,7 @@ class Rec(T):
     def test_hard_mode_restarts_every_180_minutes_whatever_the_script_says(self):
         """Жёсткий режим облака: что бы ни стояло в скрипте, видеочат завершается и создаётся заново раз в 180 минут, запись включается, файлы выкладываются."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_799_992_800
         r = s['record']
         self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, True, False, True, True))
         self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
@@ -415,6 +415,36 @@ class Rec(T):
         fc.call_title = 'Наша комната'
         self.tick(e, s, t0); self.tick(e, s, t0 + 40)
         self.assertEqual(getattr(fc, 'titles', []), [])
+    def test_segments_follow_world_clock(self):
+        """Границы отрезков — по мировому времени (каждые 3 часа от 00:00 UTC), а не «через 3 часа после старта»."""
+        B = 1_799_992_800                                         # граница по UTC (кратна 3 часам)
+        self.assertEqual(B % 10800, 0)
+        self.assertEqual(rules.seg_end(B, 180), B + 10800)                      # начался ровно на границе — полные 3 часа
+        self.assertEqual(rules.seg_end(B + 4000, 180), B + 10800)               # начался посреди — кончится на ближайшей границе
+        self.assertEqual(rules.seg_end(B + 10800 - 300, 180), B + 21600)        # до границы меньше 10 минут — берём следующую
+        self.assertEqual(rules.seg_end(B + 10800 - 700, 180), B + 10800)
+        self.assertEqual(rules.seg_end(B, 0), 0)
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s)
+        t0 = B + 4000                                            # запись началась через 4000 с после границы
+        self.tick(e, s, t0)
+        self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
+        self.tick(e, s, B + 10799)                               # до границы секунда — видеочат цел
+        self.assertEqual(getattr(fc, 'discarded', 0), 0)
+        self.tick(e, s, B + 10800 + 5)                           # перешли границу — видеочат пересоздан
+        self.assertEqual(fc.discarded, 1); self.assertEqual(fc.created, 2); self.assertEqual(len(fc.toggled), 2)
+        self.tick(e, s, B + 10800 + 600); self.tick(e, s, B + 21599)
+        self.assertEqual(fc.discarded, 1)                        # второй отрезок — полные 3 часа, до следующей границы не трогаем
+        self.tick(e, s, B + 21600 + 5)
+        self.assertEqual(fc.discarded, 2)
+    def test_running_recording_is_not_touched_between_boundaries(self):
+        """Пока запись идёт и граница не пройдена, бот не нажимает ни «включить», ни «выключить» запись."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); B = 1_799_992_800
+        self.tick(e, s, B + 100); n = len(fc.toggled)
+        for dt in (400, 900, 1800, 3600, 7200, 10000):
+            self.tick(e, s, B + dt)
+        self.assertEqual(len(fc.toggled), n); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
     def test_foreign_flag_with_dead_recording_is_restored_after_restart(self):
         """В состоянии запись помечена «чужая» (включил другой админ), потом она остановилась: после перезапуска облака бот включает свою."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -758,7 +788,7 @@ class Rec(T):
         (запись Telegram из-за этого останавливается и выкладывается отдельной частью). Каждый отрезок выложен целиком и один раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; E.RESTART_PAUSE_S = 0; E.FIRST_DELIVERY_S = 240           # боевое значение: ждём конец пачки файлов
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180, timer=False, waitMin=30)
-        t0 = 1_800_000_000; clk = [t0]; E._now = lambda: clk[0]
+        t0 = 1_799_992_800; clk = [t0]; E._now = lambda: clk[0]
         ids = iter(range(100, 200)); pending = []; last_disc = 0; restarted = False
         for t in range(t0, t0 + int(9.5 * 3600), 60):
             clk[0] = t
@@ -971,7 +1001,7 @@ class Rec(T):
         self.assertEqual(fc.edits[-1], (3333333, True))
     def test_title_timer(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=180); t0 = 1_799_992_800
         self.tick(e, s, t0)                                       # создан: в названии «идёт 0:00»
         self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00'])
         self.tick(e, s, t0 + 30); self.assertEqual(len(fc.titles), 1)       # то же самое — второй раз не пишем
@@ -980,7 +1010,7 @@ class Rec(T):
         n = len(fc.titles); self.tick(e, s, t0 + 3710); self.assertEqual(len(fc.titles), n)   # не чаще раза в минуту
     def test_title_timer_keeps_own_title(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); self.tick(e, rscript(manage=True, title='Эфир'), 1_800_000_000)
+        fc = RecClient(); self.setup_(e, fc); self.tick(e, rscript(manage=True, title='Эфир'), 1_799_992_800)
         self.assertEqual(fc.titles, ['⏳ До перезапуска 3:00 · Эфир'])
     def test_title_timer_off_and_failure(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0

@@ -555,7 +555,7 @@ class Engine:
                 active = None
             txt = who + 'видеочат идёт, ' + ('запись ИДЁТ' if active else ('запись НЕ идёт' if active is False else 'запись: Telegram не ответил'))
             if cur.get('started') and cur.get('call') == call.id:
-                left = max(0, int((restart * 60 - (now - cur['started'])) // 60))
+                left = max(0, int((rules.seg_end(cur['started'], restart) - now) // 60))
                 txt += f'; отрезок с {rules.fmt_dt(cur["started"], tz)} {rules.tz_label(tz)}, до перезапуска {left} мин'
             bst = self.board_state.get((name, str(chat))) or {}
             if (name, str(chat)) in self.boards and bst.get('ok') is not None:
@@ -758,7 +758,8 @@ class Engine:
                 'week': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 7, 5)],
                 'month': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 30, 5)],
                 'rec': {'on': bool(cur.get('started') and not cur.get('foreign')), 'started': cur.get('started') or int(ts),
-                        'restart_min': int(cfg.get('restartMin') or 180)}}
+                        'restart_min': int(cfg.get('restartMin') or 180),
+                        'end': rules.seg_end(cur.get('started') or int(ts), int(cfg.get('restartMin') or 180))}}
 
     async def _board_file(self, name, s, chat, start_ts):
         """Файл со следующей минутой табло. Рисуем в отдельной нити, чтобы не задерживать запись и команды."""
@@ -1350,7 +1351,7 @@ class Engine:
         if now_ts < st.get('titleAt', 0):
             return
         base = cfg['title'] or ''          # название чата не подставляем: в заголовке видеочата должен быть виден только счётчик
-        title = rules.timer_title(base, now_ts - cur['started'], (cfg.get('restartMin') or 0) * 60)
+        title = rules.timer_title(base, now_ts - cur['started'], max(0, rules.seg_end(cur['started'], cfg.get('restartMin') or 0) - cur['started']))
         if title == st.get('titleText'):
             return
         try:
@@ -1547,10 +1548,10 @@ class Engine:
                 rs = cfg.get('restartMin') or 0
                 rq = st.pop('reload', None)
                 ours = cfg.get('manage') and call and st['cur'].get('started') and not st['cur'].get('foreign') and not quiet
-                if ours and ((rs and now_ts - st['cur']['started'] >= rs * 60) or rq):
+                if ours and ((rs and now_ts >= rules.seg_end(st['cur']['started'], rs)) or rq):
                     reason = 'reload' if rq else 'timer'
                     await self._end_call(name, c, s, chat, call, st, k, now_ts, reason)
-                    self.log(f'«{s["name"]}»: видеочат в {chat} завершён (' + ('по просьбе участника' if rq else f'прошло {rs} мин.') + '), запись будет выложена. Запускаю новый.')
+                    self.log(f'«{s["name"]}»: видеочат в {chat} завершён (' + ('по просьбе участника' if rq else f'граница отрезка по мировому времени, {rs} мин.') + '), запись будет выложена. Запускаю новый.')
                     # Новый видеочат сразу, не дожидаясь следующей проверки: создаём, заходим, включаем запись
                     await asyncio.sleep(RESTART_PAUSE_S)
                     call = await self._create_call(c, s, chat, st)
