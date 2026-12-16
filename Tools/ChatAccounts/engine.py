@@ -99,6 +99,9 @@ class Engine:
         self.tgcs = {}                      # имя аккаунта -> PyTgCalls (заход в видеочат)
         self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате
         self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
+        self.boards = {}                    # (имя аккаунта, чат) → скрипт: в этом видеочате показываем табло «кто сколько просидел»
+        self.board_next = {}                # (имя аккаунта, чат) → задача: файл со следующей минутой табло
+        self.board_files = {}               # (имя аккаунта, чат) → путь прежнего файла (удаляем после смены)
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
         self.rec_checked = set()            # (скрипт, видеочат): после запуска облака один раз проверили, что запись идёт
@@ -682,16 +685,70 @@ class Engine:
             picture.write_video(b64, path)
         return path
 
-    def _silence_stream(self, pic=None, mode='camera'):
-        """Поток для видеочата: тишина в микрофоне и, если задана картинка, неподвижное видео (камера или экран)."""
+    def _silence_stream(self, pic=None, mode='camera', video_path=None):
+        """Поток для видеочата: тишина в микрофоне и, если задана картинка, неподвижное видео (камера или экран). video_path — готовый файл табло."""
         from ntgcalls import MediaSource
         from pytgcalls.types.raw import AudioParameters, AudioStream, Stream, VideoParameters, VideoStream
         mic = AudioStream(MediaSource.FILE, self._silence_path(), AudioParameters(self.SILENCE_RATE, 1))
+        if video_path:
+            import board
+            vid = VideoStream(MediaSource.FILE, video_path, VideoParameters(board.W, board.H, board.FPS))
+            return Stream(microphone=mic, screen=vid) if mode == 'screen' else Stream(microphone=mic, camera=vid)
         if not pic:
             return Stream(microphone=mic)
         import picture
         vid = VideoStream(MediaSource.FILE, self._picture_path(pic), VideoParameters(picture.W, picture.H, picture.FPS))
         return Stream(microphone=mic, screen=vid) if mode == 'screen' else Stream(microphone=mic, camera=vid)
+
+    # ---------- табло «кто сколько просидел» в видеочате ----------
+    def _board_data(self, name, s, chat, ts):
+        cfg = s['record']; tz = cfg.get('tz', 3)
+        st = self.state.get(f'rec|{s["name"]}|{chat}', {}) or {}
+        vt = st.get('vt') or {}
+        today = rules.vt_top(vt, ts, tz, 1, 100)
+        rows = [{'id': r['id'], 'name': r['name'], 'sec': r['sec'], 'on': r['on']} for r in today[:10]]
+        cur = st.get('cur') or {}
+        return {'now': int(ts), 'tz': tz, 'rows': rows, 'online': len(vt.get('on') or []) + 1, 'day_total': len(today),
+                'week': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 7, 5)],
+                'month': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 30, 5)],
+                'rec': {'on': bool(cur.get('started') and not cur.get('foreign')), 'started': cur.get('started') or int(ts),
+                        'restart_min': int(cfg.get('restartMin') or 180)}}
+
+    async def _board_file(self, name, s, chat, start_ts):
+        """Файл со следующей минутой табло. Рисуем в отдельной нити, чтобы не задерживать запись и команды."""
+        import hashlib, board
+        data = self._board_data(name, s, chat, start_ts)
+        key = hashlib.sha256(f'{name}|{chat}'.encode()).hexdigest()[:10]
+        path = os.path.join(store.DIR, f'board-{key}-{int(start_ts)}.yuv')
+        os.makedirs(store.DIR, exist_ok=True)
+        await asyncio.get_running_loop().run_in_executor(None, board.write_video, path, data)
+        return path
+
+    async def _board_stream(self, name, s, chat):
+        """Поток с табло на ближайшую минуту; следующую минуту начинаем рисовать заранее, чтобы картинка не пропадала при смене."""
+        key = (name, str(chat))
+        task = self.board_next.pop(key, None)
+        path = None
+        if task is not None:
+            try:
+                path = await task
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                path = None
+        if path is None:
+            path = await self._board_file(name, s, chat, _now())
+        import board
+        nxt = _now() + board.N_FRAMES
+        self.board_next[key] = asyncio.ensure_future(self._board_file(name, s, chat, nxt))
+        old = self.board_files.get(key)
+        self.board_files[key] = path
+        if old and old != path:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        return self._silence_stream(None, s['record'].get('boardMode', 'screen'), video_path=path)
 
     async def _tgc(self, name):
         t = self.tgcs.get(name)
@@ -704,6 +761,10 @@ class Engine:
             async def _again(_c, update):            # тишина закончилась (10 минут) — запускаем снова
                 try:
                     if (name, str(update.chat_id)) in self.joined and self.running:
+                        bs = self.boards.get((name, str(update.chat_id)))
+                        if bs is not None:
+                            await t.play(update.chat_id, await self._board_stream(name, bs, update.chat_id))       # табло: новая минута кадров
+                            return
                         pic, mode = self.pics.get((name, str(update.chat_id)), ('', 'camera'))
                         await t.play(update.chat_id, self._silence_stream(pic, mode))
                 except Exception as ex:
@@ -739,7 +800,19 @@ class Engine:
             t = await self._tgc(name)
             cfg = s.get('record') or {}
             pic, mode = cfg.get('picture') or '', cfg.get('picMode') or 'camera'
-            await t.play(int(chat), self._silence_stream(pic, mode), GroupCallConfig(auto_start=False))
+            stream = None
+            if cfg.get('board', True) is not False:
+                try:
+                    self.boards[key] = s
+                    stream = await self._board_stream(name, s, chat)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as bx:
+                    self.boards.pop(key, None)
+                    self.log(f'«{s["name"]}»: табло для видеочата не собралось ({type(bx).__name__}: {bx}) — захожу без картинки.')
+            if stream is None:
+                stream = self._silence_stream(pic, mode)
+            await t.play(int(chat), stream, GroupCallConfig(auto_start=False))
             self.pics[key] = (pic, mode)
             self.joined.add(key)
             if cfg.get('audioRec', True):
@@ -754,7 +827,7 @@ class Engine:
                 except Exception:
                     pass
             self.join_fail.pop((s['name'], chat), None)
-            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с картинкой' if pic else '') + ').')
+            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с табло «кто сколько просидел»' if key in self.boards else (', с картинкой' if pic else '')) + ').')
         except Exception as ex:
             n = self.join_fail.get((s['name'], chat), 0) + 1
             self.join_fail[(s['name'], chat)] = n
@@ -820,6 +893,10 @@ class Engine:
         if (name, chat) not in self.joined:
             return
         self.joined.discard((name, chat)); self.pics.pop((name, chat), None); self.join_src.pop((name, chat), None)
+        self.boards.pop((name, str(chat)), None)
+        tk = self.board_next.pop((name, str(chat)), None)
+        if tk is not None:
+            tk.cancel()
         try:
             await self.tgcs[name].leave_call(int(chat))
         except Exception:
