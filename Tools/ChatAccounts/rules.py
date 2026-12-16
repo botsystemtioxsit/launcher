@@ -654,4 +654,6 @@ def simplify(script):
         rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
         rec['timer'] = False                                         # название видеочата не трогаем: время до перезапуска теперь на экране-табло
+        rec['audioRec'] = False          # «сплошная запись звука» (t.record) выключена: пока она работала, запись Telegram получалась в минуты вместо 3 часов;
+                                         # когда её не было (1.30–1.32), файлы шли по 3:00:55. Свою запись ведёт только Telegram.
     return script

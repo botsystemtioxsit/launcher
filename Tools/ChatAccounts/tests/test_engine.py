@@ -340,7 +340,7 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_799_992_800
         r = s['record']
-        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, True, False, True, True))
+        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, False, True, True))
         self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
         self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
         self.tick(e, s, t0 + 3600); self.tick(e, s, t0 + 10000)   # ещё рано: даже час или почти три — видеочат цел
