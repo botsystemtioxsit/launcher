@@ -65,7 +65,7 @@ jobs:
           CA_BUNDLE: ${{ secrets.CA_BUNDLE }}
           CA_DATA_DIR: ${{ runner.temp }}/ca-data
           RUN_SECONDS: ${{ inputs.seconds || '20400' }}
-        run: python cloud.py
+        run: exec python cloud.py          # exec: Python сам получает сигнал отмены (через оболочку он мог не дойти, и запись обрывалась без остановки)
       - name: Save state
         if: always() && steps.gate.outputs.go == '1'
         uses: actions/cache/save@v4
