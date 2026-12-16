@@ -596,6 +596,35 @@ def vt_top(vt, ts, tz, days=1, limit=10):
     return rows[:limit]
 
 
+_TOP = re.compile(r'^\s*/(top|топ|rating|рейтинг)(@\w+)?\s*[.!]*\s*$', re.I)
+
+
+def is_top_text(text):
+    """Команда «/топ» (или /top, /рейтинг): показать, кто сколько просидел в видеочате."""
+    return bool(_TOP.match(str(text or '')[:40]))
+
+
+def vt_hm(sec):
+    sec = int(sec)
+    return f'{sec // 3600}ч {sec % 3600 // 60:02d}м'
+
+
+def vt_text(vt, ts, tz, short=False):
+    """Текст рейтинга для ответа на «/топ»: сегодня топ-10, неделя и месяц — по 3 (short — одна строка для сообщений видеочата, до ~120 знаков)."""
+    day = vt_top(vt, ts, tz, 1, 10)
+    if not day:
+        return 'Учёт времени в видеочате только начался: пока данных нет.'
+    if short:
+        return ('Топ дня: ' + ' · '.join(f'{i + 1} {r["name"][:12]} {vt_hm(r["sec"])}' for i, r in enumerate(day[:3])))[:120]
+    lines = ['🏆 Кто сколько просидел в видеочате']
+    lines += [f'{i + 1}. {r["name"]} — {vt_hm(r["sec"])}' + (' 🟢' if r['on'] else '') for i, r in enumerate(day)]
+    for label, n in (('Неделя', 7), ('Месяц', 30)):
+        top = vt_top(vt, ts, tz, n, 3)
+        if top:
+            lines.append(f'{label}: ' + ' · '.join(f'{r["name"]} {vt_hm(r["sec"])}' for r in top))
+    return '\n'.join(lines)
+
+
 SIMPLE_RESTART_MIN = 180
 
 
