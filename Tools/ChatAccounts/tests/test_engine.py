@@ -82,7 +82,7 @@ class RecClient:
                 self.stale -= 1; return types.SimpleNamespace(full_chat=types.SimpleNamespace(call=self.stale_call))
             return types.SimpleNamespace(full_chat=types.SimpleNamespace(call=self.call))
         if n == 'GetGroupCallRequest':
-            return types.SimpleNamespace(call=types.SimpleNamespace(record_start_date=1 if self.recording else None))
+            return types.SimpleNamespace(call=types.SimpleNamespace(record_start_date=1 if self.recording else None, title=getattr(self, 'call_title', '')))
         if n == 'CreateGroupCallRequest':
             self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
         if n == 'DiscardGroupCallRequest':
@@ -376,6 +376,45 @@ class Rec(T):
         fc.recording = False
         for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
         self.assertEqual(len(fc.toggled), 3)                      # дальше — только сторож: не раньше чем через 2 минуты после включения
+    def test_stop_ends_our_recording_so_telegram_sends_the_file(self):
+        """Выключение облака (отмена запуска) сначала останавливает запись: у неостановленной Telegram файл теряет."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        self.assertTrue(fc.recording); self.assertEqual(len(e.rec_calls), 1)
+        asyncio.run(e.stop())
+        self.assertFalse(fc.recording); self.assertEqual(getattr(fc, 'record_stops', 0), 1)
+        self.assertTrue(any('перед выключением остановил запись' in l for l in logs))
+        asyncio.run(e.stop())                                     # второй раз — тишина, повторно не нажимает
+        self.assertEqual(fc.record_stops, 1)
+    def test_stop_does_not_touch_foreign_recording(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=555, access_hash=9); fc.recording = True       # запись включил другой админ
+        self.tick(e, s, t0)
+        asyncio.run(e.stop())
+        self.assertTrue(fc.recording); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
+    def test_stop_survives_telegram_error(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        self.tick(e, s, t0)
+        fc.toggle_err = errors.RPCError(request=None, message='X', code=500)
+        asyncio.run(e.stop())
+        self.assertTrue(any('не удалось остановить запись' in l for l in logs)); self.assertEqual(e.clients, {})
+    def test_stale_timer_title_is_cleared_once(self):
+        """Счётчик в названии больше не ведём; «⏳ До перезапуска…» от прежних версий убираем один раз."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.call_title = '⏳ До перезапуска 0:49'
+        self.tick(e, s, t0); self.tick(e, s, t0 + 40)
+        self.assertEqual(getattr(fc, 'titles', []), [''])
+        self.assertTrue(any('убрал старый счётчик' in l for l in logs))
+    def test_normal_title_is_left_alone(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc.call_title = 'Наша комната'
+        self.tick(e, s, t0); self.tick(e, s, t0 + 40)
+        self.assertEqual(getattr(fc, 'titles', []), [])
     def test_foreign_flag_with_dead_recording_is_restored_after_restart(self):
         """В состоянии запись помечена «чужая» (включил другой админ), потом она остановилась: после перезапуска облака бот включает свою."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
