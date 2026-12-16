@@ -87,6 +87,10 @@ class RecClient:
             self.created = getattr(self, 'created', 0) + 1; self.call = InputGroupCall(id=100 + self.created, access_hash=9); self.recording = False; return None
         if n == 'DiscardGroupCallRequest':
             self.discarded = getattr(self, 'discarded', 0) + 1; self.stale = getattr(self, 'stale_reads', 0); self.stale_call = self.call; self.call = None; self.recording = False; return None
+        if n == 'EditGroupCallParticipantRequest' and type(req.participant).__name__ == 'InputPeerSelf':
+            req._bytes(); self.self_edits = getattr(self, 'self_edits', 0) + 1
+            if self.self_edits >= getattr(self, 'show_after', 99): self.board_shown = True       # Telegram включил показ после нужного числа «нажатий»
+            return None
         if n == 'EditGroupCallParticipantRequest':
             req._bytes(); self.edits = getattr(self, 'edits', []) + [(req.participant.user_id, req.muted)]
             if getattr(self, 'absent', None) == req.participant.user_id: raise errors.RPCError(request=req, message='GROUPCALL_PARTICIPANT_MISSING', code=400)
@@ -111,7 +115,10 @@ class RecClient:
             if req.ids:                                                      # «я в видеочате?»: участие самого аккаунта
                 me = await self.get_me()
                 if getattr(self, 'self_absent', False): return types.SimpleNamespace(participants=[], users=[])
-                return types.SimpleNamespace(participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=me.id), muted=False, source=getattr(self, 'my_source', 111))], users=[])
+                shown = getattr(self, 'board_shown', True)
+                return types.SimpleNamespace(participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=me.id), muted=False, source=getattr(self, 'my_source', 111),
+                                             presentation=(object() if shown and getattr(self, 'shown_kind', 'screen') == 'screen' else None),
+                                             video=(object() if shown and getattr(self, 'shown_kind', 'screen') == 'camera' else None))], users=[])
             people = getattr(self, 'people', [])
             return types.SimpleNamespace(
                 participants=[types.SimpleNamespace(peer=types.SimpleNamespace(user_id=i), muted=(i in getattr(self, 'muted_ids', ()))) for i, _ in people],
@@ -554,6 +561,34 @@ class Rec(T):
         # выход из видеочата чистит
         self.run_(e, e._leave_call('a', '-100777'))
         self.assertNotIn(key, e.boards); self.assertNotIn(key, e.board_next)
+    def test_board_presses_show_and_falls_back_to_camera(self):
+        """Табло не видно: бот просит Telegram показать экран; не помогло за три попытки — переключается на камеру; видно — только пишет в журнал."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        fc.board_shown = False; fc.show_after = 2                                    # Telegram включит показ со второго «нажатия»
+        s = rscript(join=True, manage=True)
+        self.tick(e, s, clock[0])
+        for k in range(1, 4):
+            clock[0] += 60; self.tick(e, s, clock[0])
+        self.assertTrue(any('табло не видно' in l and 'нажимаю' in l for l in logs), logs)
+        self.assertTrue(any('табло показывается' in l for l in logs), logs)
+        self.assertGreaterEqual(fc.self_edits, 2)
+        # экран так и не включается — камера
+        e2, logs2 = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc2 = RecClient(); self.setup_(e2, fc2); tg2 = FakeTgc(); e2.tgcs['a'] = tg2
+        fc2.board_shown = False; fc2.show_after = 99
+        s2 = rscript(join=True, manage=True)
+        self.tick(e2, s2, clock[0])
+        n = len(tg2.played)
+        for k in range(1, 5):
+            clock[0] += 60; self.tick(e2, s2, clock[0])
+        self.assertTrue(any('показываю табло через камеру' in l for l in logs2), logs2)
+        self.assertEqual(e2.board_mode.get(('a', '-100777')), 'camera')
+        self.assertGreater(len(tg2.played), n)
+        self.assertIsNotNone(tg2.played[-1][1].camera); self.assertIsNone(tg2.played[-1][1].screen)
+        # отчёт знает про табло
+        txt = self.run_(e2, e2._report_lines('a', s2))
+        self.assertTrue(any('табло' in x for x in txt), txt)
     def test_board_failure_joins_without_picture(self):
         import board
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
