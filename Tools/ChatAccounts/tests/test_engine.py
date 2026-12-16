@@ -15,6 +15,7 @@ class FakeClient:
         self.sent.append((ent, text, reply_to))
 
 def mk():
+    import board as _b; _b.N_FRAMES = 2                  # в проверках табло — два кадра, а не минута
     store.DIR = tempfile.mkdtemp()
     logs = []
     e = E.Engine(logs.append); e.running = True
@@ -530,6 +531,53 @@ class Rec(T):
         clock[0] += 60; self.run_(e, e._report_vc_handler('a', s)(u))
         self.assertTrue(any('Топ дня' in x for x in getattr(fc, 'said', [])), getattr(fc, 'said', None))
         self.assertTrue(rules.is_top_text('/Топ@bot')); self.assertFalse(rules.is_top_text('топ'))
+    def test_board_stream_is_sent_to_the_call_and_refreshes(self):
+        """Табло «кто сколько просидел»: при входе в видеочат идёт видео-поток (экран), по окончании минуты — следующий файл; сбой рисования не мешает зайти."""
+        import board
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True)
+        self.assertTrue(s['record']['board']); self.assertEqual(s['record']['boardMode'], 'screen')
+        self.tick(e, s, clock[0])
+        self.assertTrue(tg.played, logs)
+        st = tg.played[0][1]
+        self.assertIsNotNone(st.screen); self.assertIsNone(st.camera)
+        p0 = st.screen.path
+        self.assertTrue(os.path.isfile(p0)); self.assertEqual(os.path.getsize(p0), board.frame_size() * board.N_FRAMES)
+        self.assertTrue(any('с табло' in l for l in logs))
+        # минута прошла — программа просит продолжить поток: берётся заранее нарисованный файл, а следующий уже рисуется
+        key = ('a', '-100777'); self.assertIn(key, e.boards)
+        clock[0] += 60
+        st2 = self.run_(e, e._board_stream('a', s, '-100777'))
+        self.assertNotEqual(st2.screen.path, p0); self.assertTrue(os.path.isfile(st2.screen.path))
+        self.assertFalse(os.path.exists(p0))                                              # прежний файл удалён
+        # выход из видеочата чистит
+        self.run_(e, e._leave_call('a', '-100777'))
+        self.assertNotIn(key, e.boards); self.assertNotIn(key, e.board_next)
+    def test_board_failure_joins_without_picture(self):
+        import board
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        orig = board.write_video; board.write_video = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('нет шрифта'))
+        try:
+            s = rscript(join=True, manage=True); self.tick(e, s, 1_800_000_000)
+        finally:
+            board.write_video = orig
+        self.assertTrue(tg.played); self.assertIsNone(tg.played[0][1].screen)             # зашли без видео
+        self.assertTrue(any('табло для видеочата не собралось' in l for l in logs))
+    def test_board_off_by_script(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True, board=False); self.tick(e, s, 1_800_000_000)
+        self.assertTrue(tg.played); self.assertIsNone(tg.played[0][1].screen); self.assertFalse(e.boards)
+    def test_board_renders_odd_data(self):
+        import board
+        for data in ({'now': 1_800_000_000, 'tz': 3, 'rows': [], 'rec': {}},
+                     {'now': 1_800_000_000, 'tz': -5, 'online': 99, 'day_total': 500,
+                      'rows': [{'id': 'x', 'name': 'Очень-очень длинное имя участника, которое не влезет в строку', 'sec': 10**6, 'on': True}] * 10,
+                      'week': [('имя', 0)] * 9, 'month': [], 'rec': {'on': False, 'started': 1, 'restart_min': 0}}):
+            b = board.render_base(data); im = board.render_frame(b, data, 59)
+            self.assertEqual(im.size, (board.W, board.H)); self.assertEqual(len(board.i420(im)), board.frame_size())
     def test_report_text_recognized(self):
         for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
             self.assertTrue(rules.is_report_text(t), t)
