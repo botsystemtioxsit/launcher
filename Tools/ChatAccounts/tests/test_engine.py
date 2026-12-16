@@ -376,31 +376,29 @@ class Rec(T):
         fc.recording = False
         for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
         self.assertEqual(len(fc.toggled), 3)                      # дальше — только сторож: не раньше чем через 2 минуты после включения
-    def test_stop_ends_our_recording_so_telegram_sends_the_file(self):
-        """Выключение облака (отмена запуска) сначала останавливает запись: у неостановленной Telegram файл теряет."""
+    def test_stop_never_touches_the_recording(self):
+        """Выключение облака (слияние кода, отмена) запись не трогает: она идёт в Telegram дальше, отрезок кончается только на границе по мировому времени."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        self.tick(e, s, t0)
-        self.assertTrue(fc.recording); self.assertEqual(len(e.rec_calls), 1)
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); B = 1_799_992_800
+        self.tick(e, s, B + 100)
+        self.assertTrue(fc.recording); n = len(fc.toggled)
         asyncio.run(e.stop())
-        self.assertFalse(fc.recording); self.assertEqual(getattr(fc, 'record_stops', 0), 1)
-        self.assertTrue(any('перед выключением остановил запись' in l for l in logs))
-        asyncio.run(e.stop())                                     # второй раз — тишина, повторно не нажимает
-        self.assertEqual(fc.record_stops, 1)
-    def test_stop_does_not_touch_foreign_recording(self):
+        self.assertTrue(fc.recording); self.assertEqual(getattr(fc, 'record_stops', 0), 0); self.assertEqual(len(fc.toggled), n)
+        self.assertFalse(any('остановил запись' in l for l in logs))
+    def test_new_run_continues_the_same_segment_without_pressing_record(self):
+        """После перезапуска облака Telegram показывает, что запись идёт: бот ничего не нажимает, отрезок тот же, граница та же."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        fc.call = InputGroupCall(id=555, access_hash=9); fc.recording = True       # запись включил другой админ
-        self.tick(e, s, t0)
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); B = 1_799_992_800
+        self.tick(e, s, B + 100); n = len(fc.toggled); st0 = dict(e.state[f'rec|r|-100777']['cur'])
         asyncio.run(e.stop())
-        self.assertTrue(fc.recording); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
-    def test_stop_survives_telegram_error(self):
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        self.tick(e, s, t0)
-        fc.toggle_err = errors.RPCError(request=None, message='X', code=500)
-        asyncio.run(e.stop())
-        self.assertTrue(any('не удалось остановить запись' in l for l in logs)); self.assertEqual(e.clients, {})
+        e2, logs2 = mk(); E.ACCOUNT_GAP_S = 0
+        e2.state = e.state; self.setup_(e2, fc)
+        self.tick(e2, s, B + 400); self.tick(e2, s, B + 3000)
+        self.assertEqual(len(fc.toggled), n)                                   # ни одного нажатия
+        self.assertEqual(e2.state['rec|r|-100777']['cur']['started'], st0['started'])
+        self.assertEqual(getattr(fc, 'discarded', 0), 0)
+        self.tick(e2, s, B + 10800 + 5)                                        # граница по мировому времени — видеочат пересоздан
+        self.assertEqual(fc.discarded, 1)
     def test_stale_timer_title_is_cleared_once(self):
         """Счётчик в названии больше не ведём; «⏳ До перезапуска…» от прежних версий убираем один раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -671,7 +669,6 @@ class Rec(T):
         self.tick(e, s, 1_800_000_060)
         self.assertEqual(len(tg.played), 1); self.assertIsNone(tg.played[0][1].screen); self.assertIsNone(tg.played[0][1].camera)
         self.assertEqual(fc.toggled, []); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
-        self.assertEqual(e.rec_calls, {})
         fc.call = None; self.tick(e, s, 1_800_000_120)                       # видеочат закончился — выходит
         self.assertEqual(len(tg.left), 1)
     def test_board_is_camera_by_default(self):
