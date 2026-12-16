@@ -101,13 +101,13 @@ class WorkerMode(unittest.TestCase):
         """Жёсткий режим: раз в 180 минут облако само завершает видеочат и создаёт новый, запись включается; остальные функции выключены; кнопка в панели ничего не меняет."""
         acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
         sc_in = script(); sc_in['record'].update(timer=True, vcmd=True, reloadCmd=True, quietFrom='03:00', quietTo='08:00', bioVersion=True, owners=['7881642231'],
-                                                 manage=False, restartMin=1, audioRec=True)
+                                                 manage=False, restartMin=1)
         for flag in (True, False):
             self.owners = ['7881642231']; self.simple = flag
             a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
             r = sc[0]['record']
-            self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners'], r['audioRec']),
-                             (False, True, True, '03:00', '08:00', True, ['7881642231'], False))        # название видеочата не трогаем (timer выкл.), остальное — как в скрипте
+            self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners']),
+                             (False, True, True, '03:00', '08:00', True, ['7881642231']))        # название видеочата не трогаем (timer выкл.), остальное — как в скрипте
             self.assertEqual((r['manage'], r['restartMin'], r['join']), (True, 180, True))
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}

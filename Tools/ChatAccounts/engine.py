@@ -917,8 +917,6 @@ class Engine:
             await t.play(int(chat), stream, GroupCallConfig(auto_start=False))
             self.pics[key] = (pic, mode)
             self.joined.add(key)
-            if cfg.get('audioRec', True):
-                await self._start_arec(t, name, s, chat)
             if call is not None:
                 try:
                     me = await self.clients[name].get_me()
@@ -937,59 +935,6 @@ class Engine:
             self.log(f'«{s["name"]}»: не удалось зайти в видеочат {chat} ({n} из 3) — {type(ex).__name__}: {ex}')
             if n >= 3:
                 self.log(f'«{s["name"]}»: следующая попытка через 5 минут. Запись всё равно идёт, но аккаунт в видеочате не сидит.')
-
-    ARECS_MAX_BYTES = 1_900_000_000
-
-    def _arec_dir(self):
-        d = os.path.join(store.DIR, 'arec')
-        os.makedirs(d, exist_ok=True)
-        return d
-
-    @staticmethod
-    def _arec_stream(path):
-        """Приём звука видеочата в mp3 через ffmpeg (моно, 48 кбит/с — около 65 МБ за 3 часа). Звук идёт непрерывно, паузы тоже записываются."""
-        from pytgcalls.types import RecordStream
-        from pytgcalls.types.raw import AudioParameters
-        from pytgcalls.list_to_cmd import list_to_cmd
-        rs = RecordStream(audio=path, audio_parameters=AudioParameters(48000, 2))
-        rs.microphone.path = list_to_cmd(['ffmpeg', '-y', '-loglevel', 'quiet', '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', 'pipe:0',
-                                          '-ac', '1', '-ar', '32000', '-codec:a', 'libmp3lame', '-b:a', '48k', '-f', 'mp3', '-flush_packets', '1', path])
-        return rs
-
-    async def _start_arec(self, t, name, s, chat):
-        """Сплошная запись звука: Telegram пишет только то время, когда в видеочате звучит речь, поэтому свою запись ведём сами — с тишиной."""
-        import shutil
-        if not shutil.which('ffmpeg'):
-            if not getattr(self, 'arec_warned', False):
-                self.arec_warned = True
-                self.log(f'«{s["name"]}»: ffmpeg не найден — сплошная запись звука не включена (работает только запись Telegram).')
-            return
-        try:
-            path = os.path.join(self._arec_dir(), f'arec-{abs(hash((s["name"], str(chat)))) % 10**8}-{int(_now())}.mp3')
-            await t.record(int(chat), self._arec_stream(path))
-        except asyncio.CancelledError:
-            raise
-        except Exception as ex:
-            self.log(f'«{s["name"]}»: сплошная запись звука не включилась — {type(ex).__name__}: {ex}')
-            return
-        self.__dict__.setdefault('arec_files', {}).setdefault((s['name'], str(chat)), []).append(path)
-        self.log(f'«{s["name"]}»: в {chat} включена сплошная запись звука (с паузами), файл отправлю вместе с записью Telegram.')
-
-    def _arec_ready(self, s, chat, started, ended):
-        """Готовые (закрытые) файлы сплошной записи этого отрезка."""
-        files = (getattr(self, 'arec_files', {}) or {}).get((s['name'], str(chat)), [])
-        live = files[-1] if files and (s.get('account'), str(chat)) in {(n, str(c)) for n, c in self.joined} else None
-        out = []
-        for p in files:
-            if p == live or not os.path.isfile(p):
-                continue
-            try:
-                ts = int(os.path.basename(p).rsplit('-', 1)[1].split('.')[0])
-            except (IndexError, ValueError):
-                continue
-            if started - 300 <= ts <= (ended or ts) + 300:
-                out.append(p)
-        return out
 
     async def _leave_call(self, name, chat):
         if (name, chat) not in self.joined:
@@ -1193,12 +1138,9 @@ class Engine:
                 continue
             if m.media and (m.audio or m.video or m.voice or m.document) and m.id not in sent:
                 found.append(m)
-        arec = self._arec_ready(s, chat, started, ended)
-        if not found and not arec:
+        if not found:
             return 'missing'
         nowv = now_ts if now_ts is not None else time.time()
-        if not found and ended and nowv - ended < 300:
-            return 'missing'                            # свой файл готов, а части Telegram приходят позже (до нескольких минут): ждём их
         if found and nowv - max(m.date.timestamp() for m in found) < 30:
             return 'missing'                            # части приходят пачкой: даём дойти остальным
         found.reverse()                                 # от ранней части к поздней
@@ -1227,29 +1169,6 @@ class Engine:
             seg['done'] = done + 1
             seg['dur_sum'] = int(seg.get('dur_sum', 0)) + durs[i]
             self.log(f'«{s["name"]}»: запись видеочата из {chat} выложена в {cfg["target"]}' + (f' (часть {done + 1} из {total}).' if total > 1 else '.'))
-        # сплошная запись звука (с паузами): её ведём сами, поэтому она длится весь отрезок
-        for j, path in enumerate(arec):
-            try:
-                size = os.path.getsize(path)
-            except OSError:
-                continue
-            if size < 4096 or size > self.ARECS_MAX_BYTES:
-                self.log(f'«{s["name"]}»: сплошная запись звука из {chat} пропущена ({"пустой файл" if size < 4096 else "файл больше 1,9 ГБ"}).')
-                self.arec_files[(s['name'], str(chat))].remove(path)
-                try: os.remove(path)
-                except OSError: pass
-                continue
-            span = int(ended - started) if ended and started else 0
-            est = int(size * 8 / 48000)                       # файл с постоянным битрейтом 48 кбит/с: длительность по размеру
-            cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''))
-            cap = rules.clean_text(cap + '\n🎧 Сплошная запись звука: паузы сохранены, длится весь отрезок' + (f' ({rules.fmt_len(est)} из {rules.fmt_len(span)})' if span else '') + (f' · файл {j + 1} из {len(arec)}' if len(arec) > 1 else ''), 600)
-            if not await self._send(name, s, cfg['target'], cap, None, path, soft=True):
-                await self._warn_target(c, name, s, self.send_err or 'отказом отправки')
-                return 'blocked'
-            self.arec_files[(s['name'], str(chat))].remove(path)
-            try: os.remove(path)
-            except OSError: pass
-            self.log(f'«{s["name"]}»: сплошная запись звука из {chat} выложена в {cfg["target"]} ({size // 1024 // 1024} МБ, ≈ {rules.fmt_len(est)}).')
         return 'sent'
 
     async def _start_recording(self, c, s, chat, call, now_ts, k, st):
