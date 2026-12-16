@@ -677,6 +677,7 @@ class Rec(T):
     def test_board_renders_odd_data(self):
         import board
         for data in ({'now': 1_800_000_000, 'tz': 3, 'rows': [], 'rec': {}},
+                     {'now': 1_800_000_000.37, 'tz': 1, 'rows': [], 'rec': {'on': True, 'started': 1_799_996_000.5, 'restart_min': 180, 'end': 1_800_003_600.9}},   # время дробное, как у time.time()
                      {'now': 1_800_000_000, 'tz': -5, 'online': 99, 'day_total': 500,
                       'rows': [{'id': 'x', 'name': 'Очень-очень длинное имя участника, которое не влезет в строку', 'sec': 10**6, 'on': True}] * 10,
                       'week': [('имя', 0)] * 9, 'month': [], 'rec': {'on': False, 'started': 1, 'restart_min': 0}}):

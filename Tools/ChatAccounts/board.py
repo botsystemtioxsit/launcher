@@ -156,7 +156,7 @@ def render_frame(base, data, i):
     from PIL import Image, ImageDraw
     img = base.copy()
     d = ImageDraw.Draw(img)
-    now = data['now'] + i
+    now = int(data['now']) + i                      # время приходит дробным (time.time()); в f-строках с :d нужны целые
     tz = data.get('tz', 3)
     txt, dt = _clock(now, tz)
     g = asset('ghost.png', 82); t = asset('wordmark.png', 58)
@@ -185,8 +185,8 @@ def render_frame(base, data, i):
         d.text((xr + 36, y + 11), 'ЗАПИСЬ ИДЁТ', font=font(16, True), fill=GREEN)
     else:
         d.text((xr + 16, y + 11), 'ЗАПИСИ НЕТ', font=font(16, True), fill=MUTE)
-    started = rec.get('started') or now
-    end = rec.get('end') or (started + int(rec.get('restart_min') or 180) * 60)
+    started = int(rec.get('started') or now)
+    end = int(rec.get('end') or (started + int(rec.get('restart_min') or 180) * 60))
     total = max(1, end - started)
     left = max(0, end - now)
     d.text((xr + 16, y + 38), 'до перезапуска', font=font(14), fill=MUTE)
