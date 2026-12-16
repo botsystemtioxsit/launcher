@@ -151,7 +151,7 @@ def validate(raw):
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
-                       'companion': bool(rec.get('companion')), 'board': rec.get('board') is not False and not rec.get('companion'), 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
+                       'board': rec.get('board') is not False, 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -612,33 +612,9 @@ def vt_top(vt, ts, tz, days=1, limit=10):
     return rows[:limit]
 
 
-_TOP = re.compile(r'^\s*/(top|топ|rating|рейтинг)(@\w+)?\s*[.!]*\s*$', re.I)
-
-
-def is_top_text(text):
-    """Команда «/топ» (или /top, /рейтинг): показать, кто сколько просидел в видеочате."""
-    return bool(_TOP.match(str(text or '')[:40]))
-
-
 def vt_hm(sec):
     sec = int(sec)
     return f'{sec // 3600}ч {sec % 3600 // 60:02d}м'
-
-
-def vt_text(vt, ts, tz, short=False):
-    """Текст рейтинга для ответа на «/топ»: сегодня топ-10, неделя и месяц — по 3 (short — одна строка для сообщений видеочата, до ~120 знаков)."""
-    day = vt_top(vt, ts, tz, 1, 10)
-    if not day:
-        return 'Учёт времени в видеочате только начался: пока данных нет.'
-    if short:
-        return ('Топ дня: ' + ' · '.join(f'{i + 1} {r["name"][:12]} {vt_hm(r["sec"])}' for i, r in enumerate(day[:3])))[:120]
-    lines = ['🏆 Кто сколько просидел в видеочате']
-    lines += [f'{i + 1}. {r["name"]} — {vt_hm(r["sec"])}' + (' 🟢' if r['on'] else '') for i, r in enumerate(day)]
-    for label, n in (('Неделя', 7), ('Месяц', 30)):
-        top = vt_top(vt, ts, tz, n, 3)
-        if top:
-            lines.append(f'{label}: ' + ' · '.join(f'{r["name"]} {vt_hm(r["sec"])}' for r in top))
-    return '\n'.join(lines)
 
 
 SIMPLE_RESTART_MIN = 180
@@ -647,9 +623,9 @@ SIMPLE_RESTART_MIN = 180
 def simplify(script):
     """Режим облака: аккаунт сидит в видеочате, включает запись, раз в 180 минут сам завершает видеочат, создаёт новый и снова включает запись;
     всё, что прислал Telegram, выкладывается в канал записей. Интервал не настраивается (владелец решил), всё остальное — как в скрипте:
-    Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании, сторож записи. Название видеочата не меняется никогда."""
+    Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании. Название видеочата не меняется никогда."""
     rec = script.get('record')
-    if isinstance(rec, dict) and not rec.get('companion'):        # «попутчик» (второй аккаунт) только сидит в видеочате — его не превращаем в управляющего
+    if isinstance(rec, dict):
         rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
         rec['timer'] = False                                         # название видеочата не трогаем: время до перезапуска теперь на экране-табло

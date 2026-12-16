@@ -360,19 +360,15 @@ class Rec(T):
         for dt in (10, 60, 130, 400, 1000, 3000, 6000): self.tick(e, s, t0 + dt)
         self.assertEqual(len(fc.toggled), 1)                      # ни одного нового нажатия
         self.assertEqual(getattr(fc, 'record_stops', 0), 0)
-    def test_recording_is_restored_once_after_cloud_restart(self):
-        """Облако перезапустили: видеочат жив, а запись в нём остановилась (аккаунт выходил). В состоянии она «включена» — проверяем и включаем заново, один раз."""
+    def test_cloud_restart_does_not_press_record(self):
+        """Облако перезапустили, Telegram показывает «запись не идёт»: бот ничего не нажимает, только пишет это в журнал."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_799_992_800
         self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 1)
-        fc.recording = False                                      # запись в Telegram остановилась, пока облако было выключено
-        e.rec_checked.clear()                                     # «новый запуск облака»: проверка один раз на видеочат
-        self.tick(e, s, t0 + 600)
-        self.assertEqual(len(fc.toggled), 2)                      # включена заново
-        self.assertTrue(any('после перезапуска облака' in l for l in logs))
-        fc.recording = False
-        for dt in (700, 800, 900): self.tick(e, s, t0 + dt)
-        self.assertEqual(len(fc.toggled), 2)                      # дальше бот кнопку не трогаетя
+        fc.recording = False; e.rec_checked.clear()
+        for dt in (600, 700, 800, 900): self.tick(e, s, t0 + dt)
+        self.assertEqual(len(fc.toggled), 1)
+        self.assertTrue(any('после запуска облака проверил запись' in l and 'НЕ идёт' in l for l in logs))
     def test_stop_never_touches_the_recording(self):
         """Выключение облака (слияние кода, отмена) запись не трогает: она идёт в Telegram дальше, отрезок кончается только на границе по мировому времени."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -396,20 +392,6 @@ class Rec(T):
         self.assertEqual(getattr(fc, 'discarded', 0), 0)
         self.tick(e2, s, B + 10800 + 5)                                        # граница по мировому времени — видеочат пересоздан
         self.assertEqual(fc.discarded, 1)
-    def test_stale_timer_title_is_cleared_once(self):
-        """Счётчик в названии больше не ведём; «⏳ До перезапуска…» от прежних версий убираем один раз."""
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        fc.call_title = '⏳ До перезапуска 0:49'
-        self.tick(e, s, t0); self.tick(e, s, t0 + 40)
-        self.assertEqual(getattr(fc, 'titles', []), [''])
-        self.assertTrue(any('убрал старый счётчик' in l for l in logs))
-    def test_normal_title_is_left_alone(self):
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        fc.call_title = 'Наша комната'
-        self.tick(e, s, t0); self.tick(e, s, t0 + 40)
-        self.assertEqual(getattr(fc, 'titles', []), [])
     def test_segments_follow_world_clock(self):
         """Границы отрезков — по мировому времени (каждые 3 часа от 00:00 UTC), а не «через 3 часа после старта»."""
         B = 1_799_992_800                                         # граница по UTC (кратна 3 часам)
@@ -440,17 +422,16 @@ class Rec(T):
         for dt in (400, 900, 1800, 3600, 7200, 10000):
             self.tick(e, s, B + dt)
         self.assertEqual(len(fc.toggled), n); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
-    def test_foreign_flag_with_dead_recording_is_restored_after_restart(self):
-        """В состоянии запись помечена «чужая» (включил другой админ), потом она остановилась: после перезапуска облака бот включает свою."""
+    def test_foreign_recording_is_left_alone_after_restart(self):
+        """Запись включил другой админ: бот её не трогает ни сразу, ни после перезапуска облака."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); rules.simplify(s); t0 = 1_800_000_000
-        fc.call = InputGroupCall(id=555, access_hash=9); fc.recording = True       # видеочат уже идёт, запись включил не бот
+        fc.call = InputGroupCall(id=555, access_hash=9); fc.recording = True
         self.tick(e, s, t0); self.assertEqual(len(fc.toggled), 0)
         self.assertTrue(any('другой админ' in l for l in logs))
-        fc.recording = False; e.rec_checked.clear()                                  # чужая запись остановлена, облако перезапущено
+        fc.recording = False; e.rec_checked.clear()
         self.tick(e, s, t0 + 600)
-        self.assertEqual(len(fc.toggled), 1)
-        self.assertTrue(any('не идёт — включаю заново' in l for l in logs))
+        self.assertEqual(len(fc.toggled), 0)
     def test_retry_after_telegram_error_is_our_recording_not_foreign(self):
         """Telegram ответил ошибкой на «включить запись», но запись включилась: повтор не считает её чужой и не нажимает кнопку второй раз."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
@@ -581,27 +562,6 @@ class Rec(T):
         # долгий разрыв (облако перезапускали) время не выдумывает
         vt = rules.vt_add({}, {1: 'a'}, base, 0); vt = rules.vt_add(vt, {1: 'a'}, base + 1000, 0)
         self.assertEqual(rules.vt_top(vt, base + 1000, 0, 1), [])
-    def test_top_command_shows_voice_time_to_everyone(self):
-        """«/топ» в чате и в видеочате: любой участник видит, кто сколько просидел; без данных — понятная фраза."""
-        from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True); self.tick(e, s, clock[0])
-        class Ev:
-            raw_text = '/топ'; chat_id = -100777; sender_id = 4242; id = 9
-        self.run_(e, e._report_chat_handler('a', s)(Ev()))
-        self.assertTrue(any('только начался' in str(t) for t in getattr(fc, 'messages', [])), getattr(fc, 'messages', None))
-        st = e.state['rec|r|-100777']
-        vt = {}
-        for dt in (0, 60, 120):
-            vt = rules.vt_add(vt, {7: 'Лев', 8: 'Анна'}, clock[0] + dt, 3)
-        st['vt'] = vt; clock[0] += 130; fc.messages = []
-        self.run_(e, e._report_chat_handler('a', s)(Ev()))
-        txt = fc.messages[-1]; self.assertIn('Лев', txt); self.assertIn('Анна', txt); self.assertIn('Кто сколько просидел', txt)
-        u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(4242), date=datetime.now(timezone.utc),
-                                   message=TextWithEntities(text='/top', entities=[]), from_admin=False))
-        clock[0] += 60; self.run_(e, e._report_vc_handler('a', s)(u))
-        self.assertTrue(any('Топ дня' in x for x in getattr(fc, 'said', [])), getattr(fc, 'said', None))
-        self.assertTrue(rules.is_top_text('/Топ@bot')); self.assertFalse(rules.is_top_text('топ'))
     def test_board_stream_is_sent_to_the_call_and_refreshes(self):
         """Табло «кто сколько просидел»: при входе в видеочат идёт видео-поток (экран), по окончании минуты — следующий файл; сбой рисования не мешает зайти."""
         import board
@@ -653,21 +613,6 @@ class Rec(T):
         # отчёт знает про табло
         txt = self.run_(e2, e2._report_lines('a', s2))
         self.assertTrue(any('табло' in x for x in txt), txt)
-    def test_companion_only_sits_in_the_call(self):
-        """Второй аккаунт-«попутчик»: заходит в видеочат молча и больше ничего не делает — не создаёт видеочат, не включает запись, не отвечает на команды."""
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
-        s = rscript(companion=True, join=True, manage=True, board=True); rules.simplify(s)
-        r = s['record']
-        self.assertTrue(r['companion']); self.assertFalse(r['board'])
-        self.tick(e, s, 1_800_000_000)                                       # видеочата нет — попутчик его не создаёт
-        self.assertIsNone(fc.call); self.assertEqual(getattr(fc, 'created', 0), 0); self.assertEqual(tg.played, [])
-        fc.call = InputGroupCall(id=5, access_hash=9); fc.recording = True
-        self.tick(e, s, 1_800_000_060)
-        self.assertEqual(len(tg.played), 1); self.assertIsNone(tg.played[0][1].screen); self.assertIsNone(tg.played[0][1].camera)
-        self.assertEqual(fc.toggled, []); self.assertEqual(getattr(fc, 'record_stops', 0), 0)
-        fc.call = None; self.tick(e, s, 1_800_000_120)                       # видеочат закончился — выходит
-        self.assertEqual(len(tg.left), 1)
     def test_board_is_camera_by_default(self):
         """По умолчанию табло идёт как камера: оно сразу на главной плитке участника, а не за значком демонстрации экрана."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
