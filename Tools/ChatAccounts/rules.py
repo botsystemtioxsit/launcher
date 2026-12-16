@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -148,7 +148,6 @@ def validate(raw):
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
-                       'audioRec': bool(rec.get('audioRec', True)),
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
@@ -648,12 +647,10 @@ SIMPLE_RESTART_MIN = 180
 def simplify(script):
     """Режим облака: аккаунт сидит в видеочате, включает запись, раз в 180 минут сам завершает видеочат, создаёт новый и снова включает запись;
     всё, что прислал Telegram, выкладывается в канал записей. Интервал не настраивается (владелец решил), всё остальное — как в скрипте:
-    Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании, сплошная запись звука, сторож записи. Название видеочата не меняется никогда."""
+    Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании, сторож записи. Название видеочата не меняется никогда."""
     rec = script.get('record')
     if isinstance(rec, dict) and not rec.get('companion'):        # «попутчик» (второй аккаунт) только сидит в видеочате — его не превращаем в управляющего
         rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
         rec['timer'] = False                                         # название видеочата не трогаем: время до перезапуска теперь на экране-табло
-        rec['audioRec'] = False          # «сплошная запись звука» (t.record) выключена: пока она работала, запись Telegram получалась в минуты вместо 3 часов;
-                                         # когда её не было (1.30–1.32), файлы шли по 3:00:55. Свою запись ведёт только Telegram.
     return script

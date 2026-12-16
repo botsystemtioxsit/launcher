@@ -338,9 +338,9 @@ class Rec(T):
     def test_hard_mode_restarts_every_180_minutes_whatever_the_script_says(self):
         """Жёсткий режим облака: что бы ни стояло в скрипте, видеочат завершается и создаётся заново раз в 180 минут, запись включается, файлы выкладываются."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_799_992_800
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True); rules.simplify(s); t0 = 1_799_992_800
         r = s['record']
-        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, False, True, True))
+        self.assertEqual((r['restartMin'], r['manage'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, True, True))
         self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
         self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
         self.tick(e, s, t0 + 3600); self.tick(e, s, t0 + 10000)   # ещё рано: даже час или почти три — видеочат цел
@@ -864,31 +864,6 @@ class Rec(T):
         self.assertEqual(fc.first_name, 'Ещё')
         self.run_(e, e.apply_profiles(['a'], None))                                               # в панели оформление убрали — профиль больше не трогаем
         self.assertEqual(fc.first_name, 'Ещё')
-    def test_continuous_audio_recording_is_delivered(self):
-        """Своя сплошная запись звука (с паузами): включается при заходе в видеочат и выкладывается после записи Telegram."""
-        import shutil, os, tempfile
-        e, logs = mk(); E.ACCOUNT_GAP_S = 0
-        tmp = tempfile.mkdtemp(); E.store.DIR = tmp
-        saved_which = shutil.which; shutil.which = lambda n, *a, **k: '/usr/bin/ffmpeg'
-        try:
-            fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
-            s = rscript(join=True, manage=True, restartMin=60); t0 = 1_800_000_000
-            E._now = lambda: t0
-            self.tick(e, s, t0)
-            self.assertEqual(len(tg.recorded), 1); path = tg.recorded[0][1].split()[-1]
-            self.assertTrue(path.endswith('.mp3') and 'libmp3lame' in tg.recorded[0][1] and '-ac 2' in tg.recorded[0][1])
-            with open(path, 'wb') as f: f.write(b'x' * 100000)            # ffmpeg «записал» файл
-            E._now = lambda: t0 + 3600
-            self.tick(e, s, t0 + 3600)                                     # час прошёл: видеочат завершён, аккаунт вышел
-            self.assertEqual(tg.left[0], -100777)
-            self.tick(e, s, t0 + 3600 + 100); self.assertEqual(fc.sent, [])      # части Telegram ещё могут прийти — ждём 5 минут
-            self.tick(e, s, t0 + 3600 + 320)
-            audio = [x for x in fc.sent if x[1] == path]
-            self.assertEqual(len(audio), 1, fc.sent)
-            self.assertIn('Сплошная запись звука', audio[0][2]); self.assertFalse(os.path.exists(path))
-            n = len(fc.sent); self.tick(e, s, t0 + 3600 + 400); self.assertEqual(len(fc.sent), n)   # второй раз не выкладываем
-        finally:
-            shutil.which = saved_which
     def test_bio_text(self):
         self.assertIsNone(rules.bio_with_version('', '1.0.0'))
         self.assertEqual(rules.bio_with_version('Привет v1.2.3', '2.0.0'), 'Привет v2.0.0')
