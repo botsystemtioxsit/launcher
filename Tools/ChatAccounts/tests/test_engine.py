@@ -332,7 +332,7 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=False, restartMin=1, timer=True, vcmd=True, audioRec=True); rules.simplify(s); t0 = 1_800_000_000
         r = s['record']
-        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, False, False, False))
+        self.assertEqual((r['restartMin'], r['manage'], r['audioRec'], r['timer'], r['vcmd'], r['reloadCmd']), (180, True, False, False, True, True))
         self.tick(e, s, t0)                                       # видеочата не было — создан и запись включена
         self.assertEqual(fc.created, 1); self.assertEqual(len(fc.toggled), 1)
         self.tick(e, s, t0 + 3600); self.tick(e, s, t0 + 10000)   # ещё рано: даже час или почти три — видеочат цел
@@ -470,7 +470,7 @@ class Rec(T):
         from telethon.tl.types import UpdateGroupCallMessage, GroupCallMessage, PeerUser, TextWithEntities
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; E._now = lambda: 1_800_000_000
         fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, owners=['7777777']); rules.simplify(s)
-        self.assertEqual(s['record']['owners'], []); self.assertEqual(s['record']['reportOwners'], ['7777777'])
+        self.assertEqual(s['record']['owners'], ['7777777']); self.assertEqual(s['record']['reportOwners'], ['7777777'])
         self.tick(e, s, 1_800_000_000)
         u = UpdateGroupCallMessage(call=fc.call, message=GroupCallMessage(id=1, from_id=PeerUser(7777777), date=datetime.now(timezone.utc),
                                    message=TextWithEntities(text='/сент-репорт', entities=[]), from_admin=False))
