@@ -513,6 +513,10 @@ class Engine:
                 txt += f'; отрезок с {rules.fmt_dt(cur["started"], tz)} {rules.tz_label(tz)}, до перезапуска {left} мин'
             if st.get('pend'):
                 txt += f'; ждёт выкладки отрезков: {len(st["pend"])}'
+            vt = st.get('vt') or {}
+            if vt.get('days'):
+                top = rules.vt_top(vt, now, tz, 1, 100)
+                txt += f'; учёт гч: сегодня {len(top)} чел., сейчас в гч {len(vt.get("on") or [])}'
             out.append(txt)
         return out
 
@@ -1345,6 +1349,7 @@ class Engine:
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
                 # 3а) отключённые командой микрофоны: срок вышел — снять, идёт — подтвердить заново
                 await self._vc_sync(c, s, chat, call, st, now_ts)
+                await self._vt_tick(c, name, s, chat, call, st, now_ts, quiet)
                 # 3б) счётчик времени в названии видеочата
                 await self._update_title(c, s, chat, call, st, now_ts)
                 # 4) выкладываем записи завершённых отрезков
@@ -1500,6 +1505,49 @@ class Engine:
             raise
         except Exception:
             return False
+
+    async def _vc_roster_all(self, c, call, me_id, pages=6):
+        """Все, кто сейчас в видеочате (до pages*60 человек), без самого аккаунта и ботов: {id: имя}."""
+        out = {}; offset = ''
+        for _ in range(pages):
+            res = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[], sources=[], offset=offset, limit=60))
+            users = {getattr(u, 'id', None): u for u in (getattr(res, 'users', None) or [])}
+            for p in (getattr(res, 'participants', None) or []):
+                uid = getattr(getattr(p, 'peer', None), 'user_id', None)
+                u = users.get(uid)
+                if uid is None or u is None or uid == me_id or getattr(u, 'bot', False):
+                    continue
+                nm = ' '.join(((getattr(u, 'first_name', '') or '') + ' ' + (getattr(u, 'last_name', '') or '')).split()) or 'без имени'
+                out[uid] = rules.clean_text(nm, 24).replace('\n', ' ')
+            offset = getattr(res, 'next_offset', '') or ''
+            if not offset:
+                break
+        return out
+
+    async def _vt_tick(self, c, name, s, chat, call, st, now_ts, quiet):
+        """Учёт «кто сколько просидел»: раз в минуту смотрим, кто в видеочате, и прибавляем время. Хранится в состоянии чата (st['vt'])."""
+        cfg = s['record']
+        if cfg.get('voiceTime') is False:
+            return
+        vt = st.get('vt') or {}
+        if call is None or quiet:
+            if vt.get('on') or vt.get('at'):
+                st['vt'] = {**vt, 'at': 0, 'on': []}                  # видеочата нет — следующий замер начнёт заново, пропущенное время не выдумываем
+            return
+        if now_ts - float(vt.get('at') or 0) < 55:
+            return
+        try:
+            me = await c.get_me()
+            present = await self._vc_roster_all(c, call, getattr(me, 'id', None))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if now_ts - self.__dict__.setdefault('vt_err_at', {}).get(chat, 0) > 1800:
+                self.vt_err_at[chat] = now_ts
+                self.log(f'«{s["name"]}»: учёт времени в видеочате: не удалось получить список участников ({type(e).__name__}).')
+            return
+        st['vt'] = rules.vt_add(vt, present, now_ts, cfg.get('tz', 3))
+        self.state[f'rec|{s["name"]}|{chat}'] = st
 
     async def _vc_roster(self, c, call, me_id):
         """Кто сейчас в видеочате (только участники этого видеочата, только сейчас). Возвращает [{id, hash, name, muted}]."""

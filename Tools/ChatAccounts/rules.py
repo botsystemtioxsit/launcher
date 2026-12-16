@@ -542,6 +542,60 @@ def is_report_text(text):
     return bool(_REPORT.match(str(text or '')[:60]))
 
 
+# ---------- учёт времени в видеочате (кто сколько просидел) ----------
+VT_KEEP_DAYS = 35            # сколько дней хранить (хватает на «неделю» и «месяц»)
+VT_MAX_GAP = 150             # если между замерами больше (облако перезапускали) — выдуманное время не добавляем
+
+
+def vt_day(ts, tz):
+    """Дата (ГГГГ-ММ-ДД) в часовом поясе скрипта."""
+    return (datetime.fromtimestamp(ts, timezone.utc) + timedelta(hours=tz)).strftime('%Y-%m-%d')
+
+
+def vt_add(vt, present, ts, tz):
+    """Один замер: present — {id: имя} тех, кто в видеочате сейчас. Время между замерами идёт тем, кто был и тогда, и сейчас;
+    вошедшему и вышедшему между замерами — по половине промежутка. Возвращает обновлённое состояние учёта."""
+    vt = dict(vt or {})
+    days = {k: dict(v) for k, v in (vt.get('days') or {}).items()}
+    names = dict(vt.get('names') or {})
+    last = float(vt.get('at') or 0)
+    gap = ts - last if last else 0
+    if gap < 0 or gap > VT_MAX_GAP:
+        gap = 0
+    prev = set(str(x) for x in (vt.get('on') or []))
+    day = days.setdefault(vt_day(ts, tz), {})
+    now_on = set()
+    for uid, nm in present.items():
+        k = str(uid); now_on.add(k); names[k] = nm
+        add = gap if k in prev else gap / 2
+        if add:
+            day[k] = round(day.get(k, 0) + add, 1)
+    for k in prev - now_on:                                    # вышел между замерами
+        if gap:
+            day[k] = round(day.get(k, 0) + gap / 2, 1)
+    for old in sorted(days)[:-VT_KEEP_DAYS]:
+        days.pop(old, None)
+    keep = {u for d in days.values() for u in d}
+    return {'at': ts, 'days': days, 'names': {k: v for k, v in names.items() if k in keep or k in now_on},
+            'on': sorted(now_on)}
+
+
+def vt_top(vt, ts, tz, days=1, limit=10):
+    """Рейтинг за последние N дней (1 — сегодня): [{'id', 'name', 'sec', 'on'}], по убыванию времени."""
+    vt = vt or {}
+    today = vt_day(ts, tz)
+    want = {vt_day(ts - i * 86400, tz) for i in range(days)}
+    tot = {}
+    for day, users in (vt.get('days') or {}).items():
+        if day in want:
+            for k, v in users.items():
+                tot[k] = tot.get(k, 0) + v
+    on = set(str(x) for x in (vt.get('on') or []))
+    rows = [{'id': k, 'name': (vt.get('names') or {}).get(k, 'без имени'), 'sec': int(v), 'on': k in on} for k, v in tot.items() if v >= 1]
+    rows.sort(key=lambda r: (-r['sec'], r['name']))
+    return rows[:limit]
+
+
 SIMPLE_RESTART_MIN = 180
 
 
