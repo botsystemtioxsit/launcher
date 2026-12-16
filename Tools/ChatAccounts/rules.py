@@ -152,7 +152,7 @@ def validate(raw):
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
-                       'board': rec.get('board') is not False, 'boardMode': 'camera' if rec.get('boardMode') == 'camera' else 'screen',
+                       'board': rec.get('board') is not False, 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:

@@ -795,7 +795,7 @@ class Engine:
                 os.remove(old)
             except OSError:
                 pass
-        return self._silence_stream(None, self.board_mode.get(key) or s['record'].get('boardMode', 'screen'), video_path=path)
+        return self._silence_stream(None, self.board_mode.get(key) or s['record'].get('boardMode', 'camera'), video_path=path)
 
     async def _board_ensure(self, c, name, s, chat, call, now_ts):
         """Табло должно быть видно: аккаунт «нажимает» показ экрана. Раз в минуту смотрим свою запись среди участников видеочата:
@@ -808,7 +808,7 @@ class Engine:
         if now_ts - bs['at'] < 50:
             return
         bs['at'] = now_ts
-        mode = self.board_mode.get(key) or s['record'].get('boardMode', 'screen')
+        mode = self.board_mode.get(key) or s['record'].get('boardMode', 'camera')
         try:
             me = await c.get_me()
             r = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[types.InputPeerSelf()], sources=[], offset='', limit=5))
