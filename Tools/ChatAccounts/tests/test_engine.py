@@ -612,7 +612,7 @@ class Rec(T):
         import board
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
-        s = rscript(join=True, manage=True)
+        s = rscript(join=True, manage=True, boardMode='screen')
         self.assertTrue(s['record']['board']); self.assertEqual(s['record']['boardMode'], 'screen')
         self.tick(e, s, clock[0])
         self.assertTrue(tg.played, logs)
@@ -635,7 +635,7 @@ class Rec(T):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
         fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
         fc.board_shown = False; fc.show_after = 2                                    # Telegram включит показ со второго «нажатия»
-        s = rscript(join=True, manage=True)
+        s = rscript(join=True, manage=True, boardMode='screen')
         self.tick(e, s, clock[0])
         for k in range(1, 4):
             clock[0] += 60; self.tick(e, s, clock[0])
@@ -646,7 +646,7 @@ class Rec(T):
         e2, logs2 = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
         fc2 = RecClient(); self.setup_(e2, fc2); tg2 = FakeTgc(); e2.tgcs['a'] = tg2
         fc2.board_shown = False; fc2.show_after = 99
-        s2 = rscript(join=True, manage=True)
+        s2 = rscript(join=True, manage=True, boardMode='screen')
         self.tick(e2, s2, clock[0])
         n = len(tg2.played)
         for k in range(1, 5):
@@ -658,6 +658,16 @@ class Rec(T):
         # отчёт знает про табло
         txt = self.run_(e2, e2._report_lines('a', s2))
         self.assertTrue(any('табло' in x for x in txt), txt)
+    def test_board_is_camera_by_default(self):
+        """По умолчанию табло идёт как камера: оно сразу на главной плитке участника, а не за значком демонстрации экрана."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True)
+        self.assertEqual(s['record']['boardMode'], 'camera')
+        fc.shown_kind = 'camera'
+        self.tick(e, s, clock[0])
+        st = tg.played[0][1]
+        self.assertIsNotNone(st.camera); self.assertIsNone(st.screen)
     def test_board_failure_joins_without_picture(self):
         import board
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
