@@ -476,6 +476,39 @@ class Rec(T):
                                    message=TextWithEntities(text='/сент-репорт', entities=[]), from_admin=False))
         self.run_(e, e._report_vc_handler('a', s)(u))
         self.assertTrue(any('ЗАПРОС ПРОВЕРКИ' in l for l in logs))
+    def test_voice_time_counts_who_sits_in_the_voice_chat(self):
+        """Учёт «кто сколько просидел»: раз в минуту список участников видеочата, время идёт тем, кто в нём; хранится по дням."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, tz=0); rules.simplify(s); t0 = 1_800_000_000
+        fc.people = [(1001, 'Аня'), (1002, 'Боря')]
+        self.tick(e, s, t0)
+        for i in range(1, 6):                                                 # 5 минут: Аня и Боря на месте
+            clock[0] = t0 + 60 * i; self.tick(e, s, clock[0])
+        fc.people = [(1001, 'Аня')]                                           # Боря вышел
+        for i in range(6, 11):
+            clock[0] = t0 + 60 * i; self.tick(e, s, clock[0])
+        vt = e.state['rec|r|-100777']['vt']
+        top = rules.vt_top(vt, clock[0], 0, 1)
+        self.assertEqual([r['name'] for r in top], ['Аня', 'Боря'])
+        self.assertTrue(570 <= top[0]['sec'] <= 600, top)                      # около 10 минут
+        self.assertTrue(270 <= top[1]['sec'] <= 360, top)                      # около 5 минут
+        self.assertEqual([r['on'] for r in top], [True, False])
+        fc.call = None                                                         # видеочата нет — время не идёт и не выдумывается
+        before = top[0]['sec']; clock[0] += 3600; self.tick(e, s, clock[0])
+        self.assertEqual(rules.vt_top(e.state['rec|r|-100777']['vt'], clock[0], 0, 1)[0]['sec'], before)
+    def test_voice_time_week_month_and_pruning(self):
+        vt = {}
+        base = 1_800_000_000
+        for d in range(40):                                                    # 40 дней по минуте у одного человека
+            vt = rules.vt_add(vt, {7: 'Лев'}, base + d * 86400, 0)
+            vt = rules.vt_add(vt, {7: 'Лев'}, base + d * 86400 + 60, 0)
+        self.assertLessEqual(len(vt['days']), rules.VT_KEEP_DAYS)
+        now = base + 39 * 86400 + 60
+        self.assertEqual(len(rules.vt_top(vt, now, 0, 7)), 1)
+        self.assertGreater(rules.vt_top(vt, now, 0, 30)[0]['sec'], rules.vt_top(vt, now, 0, 7)[0]['sec'])
+        # долгий разрыв (облако перезапускали) время не выдумывает
+        vt = rules.vt_add({}, {1: 'a'}, base, 0); vt = rules.vt_add(vt, {1: 'a'}, base + 1000, 0)
+        self.assertEqual(rules.vt_top(vt, base + 1000, 0, 1), [])
     def test_report_text_recognized(self):
         for t in ('/сент-репорт', '/sent-report', '/sendreport', '/report@bot', '/сент репорт', '/отчёт'):
             self.assertTrue(rules.is_report_text(t), t)
@@ -540,7 +573,8 @@ class Rec(T):
         clock[0] = t0 + 600; self.vc_say(e, fc, '/mute 1 15', s=s); self.assertEqual(fc.edits[-1], (1001, True))
         clock[0] = t0 + 1000; self.vc_say(e, fc, '/mute 1 15', s=s)      # список старше 15 минут — просим обновить
         self.assertTrue(any('Сначала напишите /who' in x for x in fc.said[-2:]))
-        self.assertNotIn('Маша', str(e.state)); self.assertNotIn('Петя', str(e.state))   # весь список на диск не пишется: только имя того, кого заглушили
+        rest = {k: {x: y for x, y in v.items() if x != 'vt'} for k, v in e.state.items()}      # имена для табло «кто сколько просидел» лежат только в учёте vt
+        self.assertNotIn('Маша', str(rest)); self.assertNotIn('Петя', str(rest))   # список /who на диск не пишется: только имя того, кого заглушили
     def test_bio_version(self):
         e, logs = mk(); fc = RecClient(); self.setup_(e, fc)
         fc.about = 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат.'
