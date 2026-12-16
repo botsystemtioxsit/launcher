@@ -512,6 +512,8 @@ class Engine:
         if (s.get('record') or {}).get('enabled'):
             self.tasks.append(self.loop.create_task(self._record_loop(name, s)))
         rec = s.get('record') or {}
+        if rec.get('companion'):
+            return                                             # попутчик только сидит в видеочате: ни команд, ни отчётов, чтобы не отвечать дважды
         if rec.get('enabled') and rec.get('manage') and rec.get('vcmd', True):
             client.add_event_handler(self._vc_handler(name, s), events.Raw(types=types.UpdateGroupCallMessage))
             if (rec.get('owners') or []):
@@ -1452,6 +1454,15 @@ class Engine:
                     why = 'manual'
                     st['pend'].append({'started': st['cur']['started'], 'ended': now_ts, 'why': 'manual'}); st['cur'] = {}     # запись этого отрезка не теряем
                     await self._notify_manual_end(name, s, chat, now_ts)
+                # Второй аккаунт-«попутчик»: просто сидит в видеочате молча. Telegram ведёт запись, только пока в видеочате есть кто-то ещё кроме
+                # записывающего аккаунта; со вторым участником запись идёт все 3 часа, даже когда людей нет. Ничего другого он не делает.
+                if cfg.get('companion'):
+                    if call is not None and not quiet:
+                        await self._check_joined(c, name, s, chat, call)
+                        await self._join_call(name, s, chat, call)
+                    else:
+                        await self._leave_call(name, chat)
+                    continue
                 # 1) видеочата нет — создаём, если разрешено
                 if call is None and cfg.get('manage') and not quiet:
                     call = await self._create_call(c, s, chat, st)

@@ -152,7 +152,7 @@ def validate(raw):
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
-                       'board': rec.get('board') is not False, 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
+                       'companion': bool(rec.get('companion')), 'board': rec.get('board') is not False and not rec.get('companion'), 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -650,7 +650,7 @@ def simplify(script):
     всё, что прислал Telegram, выкладывается в канал записей. Интервал не настраивается (владелец решил), всё остальное — как в скрипте:
     Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании, сплошная запись звука, сторож записи. Название видеочата не меняется никогда."""
     rec = script.get('record')
-    if isinstance(rec, dict):
+    if isinstance(rec, dict) and not rec.get('companion'):        # «попутчик» (второй аккаунт) только сидит в видеочате — его не превращаем в управляющего
         rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
         rec['timer'] = False                                         # название видеочата не трогаем: время до перезапуска теперь на экране-табло
