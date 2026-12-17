@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'vt': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -147,6 +147,7 @@ def validate(raw):
                        'timer': bool(rec.get('timer', True)),
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
+                       'vt': bool(rec.get('vt', True)),
                        'owners': _owner_ids(rec.get('owners')),
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
@@ -628,6 +629,9 @@ def simplify(script):
     if isinstance(rec, dict):
         rec['reportOwners'] = list(rec.get('owners') or [])          # «/сент-репорт» разрешён им, даже если они не администраторы чата
         rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
-        rec['timer'] = False                                         # название видеочата не трогаем: время до перезапуска теперь на экране-табло
-        rec['board'] = False             # ВРЕМЕННО: табло выключено для проверки. Оно раз в минуту переключает поток аккаунта в видеочате; в версиях, где файлы шли по 3 часа, табло не было.
+        # ИЗОЛЯЦИЯ ПРИЧИНЫ КОРОТКИХ ФАЙЛОВ (владелец: «в версии, где всё было выключено, запись шла 3 часа»). Версия 1.31.2 давала файлы 3:00:55 и 3:00:40 —
+        # в ней всё ниже было выключено. Здесь возвращаем ровно то состояние: только заход, одно нажатие записи, перезапуск по мировому времени, выкладка,
+        # Тролль Тайм и /сент-репорт. Остальное включаем обратно по одному после того, как отрезок выйдет ровно в 3 часа.
+        rec['timer'] = False; rec['board'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
+        rec['bioVersion'] = False; rec['vt'] = False; rec['owners'] = []
     return script

@@ -1527,6 +1527,8 @@ class Engine:
         return out
 
     async def _vt_tick(self, c, name, s, chat, call, st, now_ts, quiet):
+        if not s['record'].get('vt', True):
+            return
         """Учёт «кто сколько просидел»: раз в минуту смотрим, кто в видеочате, и прибавляем время. Хранится в состоянии чата (st['vt'])."""
         cfg = s['record']
         if cfg.get('voiceTime') is False:
