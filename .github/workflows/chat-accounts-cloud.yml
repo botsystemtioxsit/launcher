@@ -46,11 +46,9 @@ jobs:
       - name: Install
         if: steps.gate.outputs.go == '1'
         run: |
-          pip install telethon==1.45.0 py-tgcalls==3.0.1 pillow==11.1.0
+          pip install telethon==1.45.0 py-tgcalls==3.0.1
           # ffmpeg был на машине в версии, где файлы выходили по 3 часа (1.31.2): возвращаем то же окружение, чтобы исключить его как причину коротких файлов
           which ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || echo "ffmpeg не установился"
-          # шрифт DejaVu (с русскими буквами) для табло «кто сколько просидел»; без него картинка в видеочате не рисуется
-          fc-list 2>/dev/null | grep -qi dejavu || (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core) || echo "шрифт не установился — табло в видеочате не появится"
       - name: Restore state
         if: steps.gate.outputs.go == '1'
         uses: actions/cache/restore@v4
