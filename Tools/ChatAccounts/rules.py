@@ -510,7 +510,7 @@ def pres_text(pres):
 
 def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None, pres=None):
     """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения.
-    pres — сколько людей было в видеочате: Telegram записывает только звук людей, и без этой строки короткий файл выглядит как поломка."""
+    pres — сколько людей было в видеочате (только сведения для журнала, причиной длины файла не называется)"""
     lab = tz_label(tz)
     lines = [f'🎙 Запись видеочата — {title}']
     if started:
@@ -526,11 +526,11 @@ def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None, pres=N
         span = int(ended - started)
         lines.append(f'⏱ {"Всего в файлах" if part else "В файле"}: {fmt_len(dur)} из {fmt_len(span)}')
         if pres_text(pres):
-            lines.append('👥 В видеочате ' + ('никого не было — записывать было нечего.' if empty else pres_text(pres) + '.'))
-        if dur < span * 0.5 and span - dur > 120 and not empty:
+            lines.append('👥 В видеочате ' + (pres_text(pres) + '.'))
+        if dur < span * 0.5 and span - dur > 120:
             lines.append('⚠️ Запись короче отрезка: Telegram записал только часть.')
     elif pres_text(pres) and not part:
-        lines.append('👥 В видеочате ' + ('никого не было — записывать было нечего.' if empty else pres_text(pres) + '.'))
+        lines.append('👥 В видеочате ' + (pres_text(pres) + '.'))
     return clean_text('\n'.join(lines), 600)
 
 

@@ -201,18 +201,17 @@ class Rec(T):
         self.tick(e, s, t0 + 3800)
         return fc, logs
 
-    def test_empty_voice_chat_is_explained_not_called_a_failure(self):
-        """Никого не было в видеочате → файл на секунды правильный: подпись так и говорит, а не «Telegram записал только часть»."""
+    def test_short_file_always_keeps_the_warning_even_with_empty_chat(self):
+        """Короткий файл — всегда предупреждение (причиной «в чате никого не было» мы его не объясняем: этого никто не доказал); число людей — только сведение."""
         fc, logs = self._short_recording_run([])
         cap = fc.sent[0][2]
-        self.assertIn('никого не было', cap); self.assertNotIn('записал только часть', cap)
+        self.assertIn('Telegram записал только часть', cap); self.assertNotIn('записывать было нечего', cap)
         self.assertTrue(any('Люди в видеочате: никого не было' in l for l in logs), logs)
 
     def test_short_recording_with_people_keeps_the_warning_and_shows_headcount(self):
-        """Люди были, а файл короткий — это уже подозрительно: предупреждение остаётся, рядом видно, сколько людей было."""
         fc, logs = self._short_recording_run([(1001, 'Аня'), (1002, 'Боря')])
         cap = fc.sent[0][2]
-        self.assertIn('до 2 чел.', cap); self.assertIn('записал только часть', cap)
+        self.assertIn('до 2 чел.', cap); self.assertIn('Telegram записал только часть', cap)
 
     def test_presence_does_not_touch_the_recording_button(self):
         """Замер людей только читает список участников: кнопка записи по-прежнему нажата один раз."""
