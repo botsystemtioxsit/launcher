@@ -498,8 +498,19 @@ REC_WHY = {'manual': '⚠️ Видеочат был завершён вручн
            'quiet': '🌙 Тролль Тайм: запись остановлена, аккаунт вышел из видеочата.', 'timer': ''}
 
 
-def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None):
-    """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения."""
+def pres_text(pres):
+    """Коротко: сколько людей было в видеочате за отрезок (кроме самого аккаунта). Пусто, если замеров нет."""
+    if not isinstance(pres, dict) or not int(pres.get('n') or 0):
+        return ''
+    n, z, mx = int(pres['n']), int(pres.get('z') or 0), int(pres.get('max') or 0)
+    if mx == 0:
+        return f'никого не было ({n} замеров)'
+    return f'до {mx} чел., люди были в {n - z} замерах из {n}'
+
+
+def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None, pres=None):
+    """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения.
+    pres — сколько людей было в видеочате: Telegram записывает только звук людей, и без этой строки короткий файл выглядит как поломка."""
     lab = tz_label(tz)
     lines = [f'🎙 Запись видеочата — {title}']
     if started:
@@ -510,11 +521,16 @@ def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None):
         lines.append(REC_WHY[why])
     if part:
         lines.append(f'📦 Часть {part[0]} из {part[1]}' + (f' · {fmt_len(part[2])}' if len(part) > 2 and part[2] else ''))
+    empty = isinstance(pres, dict) and int(pres.get('n') or 0) >= 3 and int(pres.get('max') or 0) == 0
     if dur and started and ended and ended > started:
         span = int(ended - started)
         lines.append(f'⏱ {"Всего в файлах" if part else "В файле"}: {fmt_len(dur)} из {fmt_len(span)}')
-        if dur < span * 0.5 and span - dur > 120:
+        if pres_text(pres):
+            lines.append('👥 В видеочате ' + ('никого не было — записывать было нечего.' if empty else pres_text(pres) + '.'))
+        if dur < span * 0.5 and span - dur > 120 and not empty:
             lines.append('⚠️ Запись короче отрезка: Telegram записал только часть.')
+    elif pres_text(pres) and not part:
+        lines.append('👥 В видеочате ' + ('никого не было — записывать было нечего.' if empty else pres_text(pres) + '.'))
     return clean_text('\n'.join(lines), 600)
 
 

@@ -518,6 +518,9 @@ class Engine:
                 txt += '; табло ' + ('видно' if bst['ok'] else 'НЕ видно') + ' (' + ('камера' if self.board_mode.get((name, str(chat))) == 'camera' else 'экран') + ')'
             if st.get('pend'):
                 txt += f'; ждёт выкладки отрезков: {len(st["pend"])}'
+            pr = cur.get('pres') if (cur.get('call') == call.id) else None
+            if pr and pr.get('n'):
+                txt += f'; людей в видеочате сейчас {pr.get("now", 0)}, за отрезок до {pr.get("max", 0)} (замеров {pr["n"]}, из них пустых {pr.get("z", 0)})'
             vt = st.get('vt') or {}
             if vt.get('days'):
                 top = rules.vt_top(vt, now, tz, 1, 100)
@@ -1080,7 +1083,8 @@ class Engine:
             except (TypeError, ValueError):
                 durs.append(0)
         if found:
-          self.log(f'«{s["name"]}»: в «Избранном» нашёл частей записи из {chat}: {len(found)} (длины: ' + ', '.join(rules.fmt_len(d) for d in durs) + ').')
+          self.log(f'«{s["name"]}»: в «Избранном» нашёл частей записи из {chat}: {len(found)} (длины: ' + ', '.join(rules.fmt_len(d) for d in durs) + ').'
+                   + (' Люди в видеочате: ' + rules.pres_text(seg.get('pres')) + '.' if rules.pres_text(seg.get('pres')) else ''))
         title = self.chat_titles.get(chat) or chat
         for i, m in enumerate(found):
             done = int(seg.get('done', 0))
@@ -1088,7 +1092,7 @@ class Engine:
             last = (i == len(found) - 1)
             cap = rules.rec_caption(title, seg.get('started'), seg.get('ended'), cfg.get('tz', 3), seg.get('why', ''),
                                     (int(seg.get('dur_sum', 0)) + durs[i]) if (done + 1 >= total) else None,
-                                    (done + 1, total, durs[i]) if total > 1 else None)
+                                    (done + 1, total, durs[i]) if total > 1 else None, seg.get('pres'))
             if not await self._send(name, s, cfg['target'], cap, None, m.media, soft=True):
                 seg['total'] = total
                 await self._warn_target(c, name, s, self.send_err or 'отказом отправки')
@@ -1124,29 +1128,49 @@ class Engine:
                 self.log(f'«{s["name"]}»: Telegram ответил, что запись в {chat} уже включена — повторно не включаю.')
             st['cur'] = {'call': call.id, 'started': now_ts, 'rec_at': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена (одно нажатие на этот видеочат).')
-            # ТЕСТ по просьбе владельца: через 20 с второе нажатие «Начать запись» на ТОТ ЖЕ видеочат — проверяем, не от него ли зависит длина файла
-            t = asyncio.ensure_future(self._second_record_press(c, s, chat, call, vid, cfg))
-            self.bg_tasks.add(t); t.add_done_callback(self.bg_tasks.discard)
 
-    async def _second_record_press(self, c, s, chat, call, vid, cfg):
+    @staticmethod
+    def _seg_entry(cur, ended, why=''):
+        """Запись об отрезке, который ждёт выкладки: начало, конец, причина и сведения «были ли люди в видеочате» (pres)."""
+        d = {'started': cur['started'], 'ended': ended}
+        if why and why != 'timer':
+            d['why'] = why
+        if cur.get('pres'):
+            d['pres'] = dict(cur['pres'])
+        return d
+
+    async def _presence_tick(self, c, s, chat, call, st, now_ts, quiet):
+        """Раз в минуту смотрим, сколько людей (кроме самого аккаунта и ботов) сидит в видеочате, и копим это в отрезке.
+        Зачем: Telegram записывает только звук людей — если в видеочате никого не было, файл на 9 секунд правильный, а не поломанный.
+        Без этих данных нельзя отличить «никого не было» от «запись сломалась» (так неделю искали ошибку в коде, которой не было).
+        Только чтение списка участников: ничего не включает, не пишет и не мешает записи."""
+        cur = st.get('cur') or {}
+        if call is None or quiet or not cur.get('started') or cur.get('call') != call.id:
+            return
+        pr = cur.setdefault('pres', {'n': 0, 'max': 0, 'sum': 0, 'z': 0, 'now': 0, 'at': 0})
+        if now_ts - float(pr.get('at') or 0) < 55:
+            return
         try:
-            await asyncio.sleep(20)
-            await c(functions.phone.ToggleGroupCallRecordRequest(
-                call, start=True, video=True if vid else None, video_portrait=False if vid else None,
-                title=cfg['title'] or None))
-            self.log(f'«{s["name"]}»: тест — второе нажатие «Начать запись» через 20 с в {chat}: Telegram принял.')
+            me = await c.get_me()
+            people = await self._vc_roster_all(c, call, getattr(me, 'id', None), pages=2)
         except asyncio.CancelledError:
             raise
-        except errors.GroupcallNotModifiedError:
-            self.log(f'«{s["name"]}»: тест — второе нажатие в {chat}: Telegram ответил, что запись уже включена.')
         except Exception as e:
-            self.log(f'«{s["name"]}»: тест — второе нажатие в {chat} не вышло: {type(e).__name__}.')
+            if now_ts - self.__dict__.setdefault('pres_err_at', {}).get(chat, 0) > 1800:
+                self.pres_err_at[chat] = now_ts
+                self.log(f'«{s["name"]}»: не удалось посмотреть, кто в видеочате ({type(e).__name__}) — запись это не затрагивает.')
+            return
+        n = len(people)
+        pr['n'] += 1; pr['sum'] += n; pr['now'] = n; pr['at'] = now_ts
+        pr['max'] = max(pr['max'], n)
+        if n == 0:
+            pr['z'] += 1
 
     async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
         """Завершает видеочат, которым управляем мы: выходим, закрываем, отрезок записи уходит на выкладку с причиной."""
         await self._leave_call(name, chat)
         await c(functions.phone.DiscardGroupCallRequest(call))
-        st['pend'].append({'started': st['cur']['started'], 'ended': now_ts, **({'why': why} if why and why != 'timer' else {})})
+        st['pend'].append(self._seg_entry(st['cur'], now_ts, why))
         st['cur'] = {}
         st['dead'] = call.id
         self.join_fail.pop((s['name'], chat), None); self.join_src.pop((name, chat), None)
@@ -1308,7 +1332,7 @@ class Engine:
                             raise
                         except Exception as ex:
                             self.log(f'«{s["name"]}»: Тролль Тайм: не удалось остановить запись — {explain(ex)}')
-                        st['pend'].append({'started': cur0['started'], 'ended': now_ts, 'why': 'quiet'}); st['cur'] = {}
+                        st['pend'].append(self._seg_entry(cur0, now_ts, 'quiet')); st['cur'] = {}
                         self.state[k] = st; self._save_state()
                         self.log(f'«{s["name"]}»: начался Тролль Тайм — запись в {chat} остановлена, аккаунт вышел из видеочата. Зайдёт снова, когда время кончится.')
                     call = None
@@ -1316,7 +1340,7 @@ class Engine:
                 why = ''
                 if cfg.get('manage') and call is None and not quiet and st['cur'].get('started') and not st['cur'].get('foreign') and not st['cur'].get('ended'):
                     why = 'manual'
-                    st['pend'].append({'started': st['cur']['started'], 'ended': now_ts, 'why': 'manual'}); st['cur'] = {}     # запись этого отрезка не теряем
+                    st['pend'].append(self._seg_entry(st['cur'], now_ts, 'manual')); st['cur'] = {}     # запись этого отрезка не теряем
                     await self._notify_manual_end(name, s, chat, now_ts)
                 # 1) видеочата нет — создаём, если разрешено
                 if call is None and cfg.get('manage') and not quiet:
@@ -1336,13 +1360,13 @@ class Engine:
                 action, cur = rules.rec_step(st['cur'], call.id if call else None, now_ts, cfg['waitMin'])
                 if action == 'start':
                     if st['cur'].get('ended'):
-                        st['pend'].append({'started': st['cur']['started'], 'ended': st['cur']['ended']})
+                        st['pend'].append(self._seg_entry(st['cur'], st['cur']['ended']))
                     await self._start_recording(c, s, chat, call, now_ts, k, st)
                 elif action in ('wait', 'give_up'):
                     if st['cur'].get('foreign'):
                         st['cur'] = {}
                     elif action == 'wait':
-                        st['pend'].append({'started': cur['started'], 'ended': cur['ended'], **({'why': why} if why else {})}); st['cur'] = {}
+                        st['pend'].append(self._seg_entry(cur, cur['ended'], why)); st['cur'] = {}
                     else:
                         st['cur'] = {}
                 else:
@@ -1382,6 +1406,7 @@ class Engine:
                 # 3а) отключённые командой микрофоны: срок вышел — снять, идёт — подтвердить заново
                 await self._vc_sync(c, s, chat, call, st, now_ts)
                 await self._vt_tick(c, name, s, chat, call, st, now_ts, quiet)
+                await self._presence_tick(c, s, chat, call, st, now_ts, quiet)
                 # 3б) счётчик времени в названии видеочата
                 await self._update_title(c, s, chat, call, st, now_ts)
                 # 4) выкладываем записи завершённых отрезков
