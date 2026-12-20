@@ -106,6 +106,7 @@ class Engine:
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
         self.rec_checked = set()            # (скрипт, видеочат): после запуска облака один раз проверили, что запись идёт
+        self.bg_tasks = set()               # фоновые задачи (тест второго нажатия записи)
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
         self.rec_dead_at = {}               # когда последний раз проверяли, не появились ли права
         self.target_at = {}                 # когда последний раз проверяли права в чате, куда выкладываем записи
@@ -1123,6 +1124,23 @@ class Engine:
                 self.log(f'«{s["name"]}»: Telegram ответил, что запись в {chat} уже включена — повторно не включаю.')
             st['cur'] = {'call': call.id, 'started': now_ts, 'rec_at': now_ts}
             self.log(f'«{s["name"]}»: в чате {chat} идёт видеочат — запись включена (одно нажатие на этот видеочат).')
+            # ТЕСТ по просьбе владельца: через 20 с второе нажатие «Начать запись» на ТОТ ЖЕ видеочат — проверяем, не от него ли зависит длина файла
+            t = asyncio.ensure_future(self._second_record_press(c, s, chat, call, vid, cfg))
+            self.bg_tasks.add(t); t.add_done_callback(self.bg_tasks.discard)
+
+    async def _second_record_press(self, c, s, chat, call, vid, cfg):
+        try:
+            await asyncio.sleep(20)
+            await c(functions.phone.ToggleGroupCallRecordRequest(
+                call, start=True, video=True if vid else None, video_portrait=False if vid else None,
+                title=cfg['title'] or None))
+            self.log(f'«{s["name"]}»: тест — второе нажатие «Начать запись» через 20 с в {chat}: Telegram принял.')
+        except asyncio.CancelledError:
+            raise
+        except errors.GroupcallNotModifiedError:
+            self.log(f'«{s["name"]}»: тест — второе нажатие в {chat}: Telegram ответил, что запись уже включена.')
+        except Exception as e:
+            self.log(f'«{s["name"]}»: тест — второе нажатие в {chat} не вышло: {type(e).__name__}.')
 
     async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
         """Завершает видеочат, которым управляем мы: выходим, закрываем, отрезок записи уходит на выкладку с причиной."""
