@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'vt': True, 'owners': [], 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'vt': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
 
 
 def validate(raw):
@@ -149,6 +149,7 @@ def validate(raw):
                        'vcmd': bool(rec.get('vcmd', True)),
                        'vt': bool(rec.get('vt', True)),
                        'owners': _owner_ids(rec.get('owners')),
+                       'audioRec': bool(rec.get('audioRec', True)),
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
@@ -650,4 +651,5 @@ def simplify(script):
         # Тролль Тайм и /сент-репорт. Остальное включаем обратно по одному после того, как отрезок выйдет ровно в 3 часа.
         rec['timer'] = False; rec['board'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
         rec['bioVersion'] = False; rec['vt'] = False; rec['owners'] = []
+        rec['audioRec'] = True    # своя сплошная запись звука (с паузами) — второй, независимый от Telegram файл: что слышит аккаунт, пишется в mp3 весь отрезок
     return script

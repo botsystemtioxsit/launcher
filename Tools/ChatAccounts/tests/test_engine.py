@@ -1129,6 +1129,14 @@ class RightsTests(unittest.TestCase):
         err = errors.ChatAdminRequiredError(request=Req())
         self.assertEqual(E.STEP_NAMES.get(type(err.request).__name__), 'создать видеочат')
 
+
+class OwnAudioRecordTest(unittest.TestCase):
+    def test_cloud_mode_keeps_own_continuous_audio_recording_on(self):
+        """Своя сплошная запись звука (с паузами) включена в облачном режиме: это второй файл, независимый от того, сколько запишет Telegram."""
+        s = rscript(manage=False, audioRec=False); rules.simplify(s)
+        self.assertTrue(s['record']['audioRec'])
+
+
 if __name__ == '__main__': unittest.main()
 
 
