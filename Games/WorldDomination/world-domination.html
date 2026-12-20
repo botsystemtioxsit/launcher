@@ -26,6 +26,11 @@ button{font:inherit;color:inherit}
 .main{position:relative;display:grid;grid-template-rows:minmax(150px,1fr) auto;min-height:0}
 .mapw{position:relative;min-height:0;background:var(--sea);overflow:hidden}
 #cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block;cursor:grab}
+.fbar{position:absolute;left:var(--gx);right:var(--gx);bottom:8px;z-index:6;display:none;background:rgba(16,29,48,.95);border:1px solid var(--line);border-radius:12px;padding:8px 10px;font-size:12px;backdrop-filter:blur(6px)}
+.fbar .fb-t{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.fbar .fb-t b{font-family:var(--f-d);font-size:14px}.fbar .fb-t span{color:var(--mut)}
+.fbar .fb-bar{height:8px;border-radius:5px;background:#0a1626;margin:6px 0;overflow:hidden}.fbar .fb-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--warn),var(--bad));transition:width .4s}
+.fbar .fb-b{display:flex;flex-wrap:wrap;gap:2px}.fbar .fb-s{color:var(--mut);margin-top:3px}
+@media (max-width:700px){.fbar{padding:6px 8px}.fbar .fb-s{display:none}.fbar .fb-bar{margin:4px 0}.fbar .btn{min-height:30px;padding:4px 9px}}
 .card{position:absolute;left:var(--gx);top:8px;max-width:min(260px,70%);background:rgba(16,29,48,.92);border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:12px;backdrop-filter:blur(6px)}
 .card b{font-family:var(--f-d);font-size:15px;display:block}
 .card .row{display:flex;gap:8px;flex-wrap:wrap;color:var(--mut)}
@@ -118,6 +123,7 @@ details>summary{list-style:revert}
   <div class="main">
     <div class="mapw"><canvas id="cv"></canvas>
       <div class="card" id="card" style="display:none"></div>
+      <div class="fbar" id="fbar"></div>
       <div class="modes"><button data-m="pol" class="on" title="Политическая карта">🗺</button><button data-m="rel" title="Отношения">🤝</button><button data-m="eco" title="Экономика">💰</button></div>
       <div class="legend" id="legend">Зелёный — вы · синий — союзники · красный — враги · бирюзовый — вассалы</div>
     </div>
@@ -995,6 +1001,20 @@ function ownerColor(id) {
   if (oc.bloc && COLS[oc.bloc]) return COLS[oc.bloc];
   var h = hs(o) % 360; return 'hsl(' + h + ',16%,' + (24 + (hs(o + 'x') % 8)) + '%)';
 }
+function frontFx(c, v) {
+  var tt = performance.now() / 450, me = S.me;
+  Object.keys(S.front).forEach(function (k) {
+    var p = k.split('>'), key = S.front[k]; if (!key || !RK[key] || !atWar(p[0], p[1]) || (p[0] !== me && p[1] !== me)) return;
+    var r = RK[key], pulse = .55 + .35 * Math.sin(tt);
+    c.strokeStyle = 'rgba(255,70,90,' + pulse + ')'; c.lineWidth = 3.2 / v.k; c.stroke(r.cell);
+    if (p[0] !== me) return;
+    var mine = regionsOf(me), bx = null, bd = 1e12; mine.forEach(function (mk) { var a = RK[mk], d = (a.x - r.x) * (a.x - r.x) + (a.y - r.y) * (a.y - r.y); if (d < bd) { bd = d; bx = a; } });
+    if (!bx) return; var ang = Math.atan2(r.y - bx.y, r.x - bx.x), len = Math.sqrt(bd), hs2 = 7 / v.k;
+    c.save(); c.strokeStyle = 'rgba(61,220,151,.9)'; c.fillStyle = 'rgba(61,220,151,.9)'; c.lineWidth = 3 / v.k; c.setLineDash([6 / v.k, 4 / v.k]); c.lineDashOffset = -tt * 4 / v.k;
+    c.beginPath(); c.moveTo(bx.x, bx.y); c.lineTo(r.x - Math.cos(ang) * hs2, r.y - Math.sin(ang) * hs2); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(r.x, r.y); c.lineTo(r.x - Math.cos(ang - .45) * hs2 * 1.6, r.y - Math.sin(ang - .45) * hs2 * 1.6); c.lineTo(r.x - Math.cos(ang + .45) * hs2 * 1.6, r.y - Math.sin(ang + .45) * hs2 * 1.6); c.closePath(); c.fill(); c.restore();
+  });
+}
 function draw() {
   UI.dirty = false; var c = cx2, v = UI.view;
   c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = '#0a1626'; c.fillRect(0, 0, CW, CH);
@@ -1070,7 +1090,34 @@ function renderDock() {
   h += '<button class="go" data-act="turn">Ход ▶</button>'; $('#dock').innerHTML = h;
 }
 function renderSheet() { var el = $('#sheet'); el.classList.toggle('min', !UI.open); if (!UI.open) { resize(); return; } var top = el.scrollTop; el.innerHTML = ({ country: tabCountry, army: tabArmy, sci: tabSci, world: tabWorld, log: tabLog })[UI.tab](); el.scrollTop = top; resize(); }
-function refresh() { renderHud(); renderCard(); renderDock(); renderSheet(); UI.dirty = true; }
+function frontInfo() {
+  var en = enemiesOf(S.me), best = null;
+  en.forEach(function (e) { var E = S.C[e]; if (!E || !E.alive) return; var fk = frontOf(S.me, e); if (!fk) return; var o = Math.round(E.occ || 0); if (!best || o > best.occ) best = { e: e, key: fk, occ: o }; });
+  return best;
+}
+function renderFBar() {
+  var el = $('#fbar'); if (!el) return;
+  if (!S || !UI.started || S.over) { el.style.display = 'none'; return; }
+  var f = frontInfo(), me = S.me, key = UI.selR, o = key && RK[key] ? rOwner(key) : null;
+  if (f) {
+    var h = homeU(S.C[me]), army = sumU(h), O = S.C[f.e];
+    el.style.display = 'block';
+    el.innerHTML = '<div class="fb-t"><b>⚔ Фронт: ' + esc(rlabel(f.key)) + '</b><span>' + esc(O.name) + ' · оккупация ' + f.occ + '%</span></div><div class="fb-bar"><i style="width:' + Math.min(100, f.occ) + '%"></i></div><div class="fb-b">' + btn('fsend', '25%', '', 'data-f=".25" data-k="' + f.key + '"') + btn('fsend', '50%', '', 'data-f=".5" data-k="' + f.key + '"') + btn('fsend', '100%', 'p', 'data-f="1" data-k="' + f.key + '"') + btn('autopush', S.auto ? '⏸ Автонаступление: ВКЛ' : '▶ Автонаступление', S.auto ? 'p' : '', '') + '</div><div class="fb-s">Войска дома: ' + army + (S.auto ? ' · армия сама идёт на фронт каждый ход' : ' · нажмите, чтобы отправить долю армии на фронт') + '</div>';
+    return;
+  }
+  if (key && o && o !== me && !allied(me, o) && !(S.C[o] && S.C[o].lord === me)) {
+    el.style.display = 'block';
+    el.innerHTML = '<div class="fb-t"><b>' + esc(rlabel(key)) + '</b><span>владелец: ' + esc(nm(o)) + '</span></div><div class="fb-b" style="margin-top:6px">' + btn('warfor', '⚔ Захватить регион', 'd', 'data-k="' + key + '"') + '</div><div class="fb-s">Объявить войну и начать захват. Подробности — на вкладке «Действия».</div>';
+    return;
+  }
+  el.style.display = 'block';
+  el.innerHTML = '<div class="fb-t"><span>Мир. Нажмите на чужой регион на карте — появится кнопка «Захватить».</span></div>';
+}
+function autoPush() {
+  if (!S || !S.auto || S.over) return; var f = frontInfo(); if (!f) return;
+  if (sumU(homeU(S.C[S.me])) < 3) return; sendFrac(.5, f.key);
+}
+function refresh() { renderHud(); renderCard(); renderDock(); renderSheet(); renderFBar(); UI.dirty = true; }
 
 function tabCountry() {
   var m = S.C[S.me], h = '', cap = capOf(m), used = S.capUsed || 0, inc = incomeOf(m), up = upkeep(m);
@@ -1307,6 +1354,20 @@ window.__ww = { get S() { return S; }, ACT: ACT, UI: UI, GEO: GEO, endTurn: endT
 UI.selR = null; UI.tab = 'act';
 var TABS = [['act', '🧭', 'Действия'], ['country', '🏛', 'Страна'], ['focus', '🏴', 'Курс'], ['sci', '🔬', 'Наука']];
 
+function frontFx(c, v) {
+  var tt = performance.now() / 450, me = S.me;
+  Object.keys(S.front).forEach(function (k) {
+    var p = k.split('>'), key = S.front[k]; if (!key || !RK[key] || !atWar(p[0], p[1]) || (p[0] !== me && p[1] !== me)) return;
+    var r = RK[key], pulse = .55 + .35 * Math.sin(tt);
+    c.strokeStyle = 'rgba(255,70,90,' + pulse + ')'; c.lineWidth = 3.2 / v.k; c.stroke(r.cell);
+    if (p[0] !== me) return;
+    var mine = regionsOf(me), bx = null, bd = 1e12; mine.forEach(function (mk) { var a = RK[mk], d = (a.x - r.x) * (a.x - r.x) + (a.y - r.y) * (a.y - r.y); if (d < bd) { bd = d; bx = a; } });
+    if (!bx) return; var ang = Math.atan2(r.y - bx.y, r.x - bx.x), len = Math.sqrt(bd), hs2 = 7 / v.k;
+    c.save(); c.strokeStyle = 'rgba(61,220,151,.9)'; c.fillStyle = 'rgba(61,220,151,.9)'; c.lineWidth = 3 / v.k; c.setLineDash([6 / v.k, 4 / v.k]); c.lineDashOffset = -tt * 4 / v.k;
+    c.beginPath(); c.moveTo(bx.x, bx.y); c.lineTo(r.x - Math.cos(ang) * hs2, r.y - Math.sin(ang) * hs2); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(r.x, r.y); c.lineTo(r.x - Math.cos(ang - .45) * hs2 * 1.6, r.y - Math.sin(ang - .45) * hs2 * 1.6); c.lineTo(r.x - Math.cos(ang + .45) * hs2 * 1.6, r.y - Math.sin(ang + .45) * hs2 * 1.6); c.closePath(); c.fill(); c.restore();
+  });
+}
 function draw() {
   UI.dirty = false; var c = cx2, v = UI.view;
   c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = '#0a1626'; c.fillRect(0, 0, CW, CH);
@@ -1345,7 +1406,7 @@ function draw() {
     var sx = g.cx * v.k + v.x, sy = g.cy * v.k + v.y; if (sx < -40 || sy < -20 || sx > CW + 40 || sy > CH + 20) return;
     if (!cc.alive) return; c.lineWidth = 3; c.strokeStyle = 'rgba(6,12,20,.8)'; c.strokeText(cc.name, sx, sy); c.fillStyle = '#eaf2ff'; c.fillText(cc.name, sx, sy);
   });
-  UI.anim = !!(S.conf.length || Object.keys(m.u).length > 1);
+  UI.anim = !!(S.conf.length || Object.keys(m.u).length > 1 || enemiesOf(me).length);
 }
 function pick(px, py) {
   var wx2 = (px - UI.view.x) / UI.view.k, wy2 = (py - UI.view.y) / UI.view.k, id = countryAt(wx2, wy2);
@@ -1366,7 +1427,7 @@ function renderCard() {
   if (confOf(r.cid)) tags.push('<span class="tag warn">кризис</span>');
   el.innerHTML = '<b>' + esc(REG[r.cid].length > 1 ? r.name + (r.cap ? ' ★' : '') : nm(r.cid)) + '</b><div class="row"><span>' + esc(REG[r.cid].length > 1 ? nm(r.cid) + ' · ' : '') + 'под флагом: ' + esc(nm(o)) + '</span></div><div>' + tags.join('') + '</div>';
 }
-function renderSheet() { var el = $('#sheet'); el.classList.toggle('min', !UI.open); if (!UI.open) { resize(); return; } var top = el.scrollTop; el.innerHTML = ({ act: tabAct, country: tabCountry2, focus: tabFocus, sci: tabSci, log: tabLog2 })[UI.tab](); el.scrollTop = top; resize(); }
+function renderSheet() { var el = $('#sheet'); el.classList.toggle('min', !UI.open); if (!UI.open) { resize(); return; } var top = el.scrollTop; el.innerHTML = ({ act: tabAct, country: tabCountry2, focus: tabFocus, sci: tabSci, log: tabLog2, world: tabWorld })[UI.tab](); el.scrollTop = top; resize(); }
 
 function guide() {
   var m = S.C[S.me], en = enemiesOf(S.me), t;
@@ -1485,6 +1546,20 @@ window.__ww.RK = RK; window.__ww.REG = REG; window.__ww.selectC = selectC; windo
 UI.speed = 0; UI.lastTouch = 0; UI.detOpen = false;
 var RT = { acc: 0, last: 0 }, TURN_MS = 5200;
 function modalOn() { var s = $('#shade'); return s && s.classList.contains('on'); }
+function frontFx(c, v) {
+  var tt = performance.now() / 450, me = S.me;
+  Object.keys(S.front).forEach(function (k) {
+    var p = k.split('>'), key = S.front[k]; if (!key || !RK[key] || !atWar(p[0], p[1]) || (p[0] !== me && p[1] !== me)) return;
+    var r = RK[key], pulse = .55 + .35 * Math.sin(tt);
+    c.strokeStyle = 'rgba(255,70,90,' + pulse + ')'; c.lineWidth = 3.2 / v.k; c.stroke(r.cell);
+    if (p[0] !== me) return;
+    var mine = regionsOf(me), bx = null, bd = 1e12; mine.forEach(function (mk) { var a = RK[mk], d = (a.x - r.x) * (a.x - r.x) + (a.y - r.y) * (a.y - r.y); if (d < bd) { bd = d; bx = a; } });
+    if (!bx) return; var ang = Math.atan2(r.y - bx.y, r.x - bx.x), len = Math.sqrt(bd), hs2 = 7 / v.k;
+    c.save(); c.strokeStyle = 'rgba(61,220,151,.9)'; c.fillStyle = 'rgba(61,220,151,.9)'; c.lineWidth = 3 / v.k; c.setLineDash([6 / v.k, 4 / v.k]); c.lineDashOffset = -tt * 4 / v.k;
+    c.beginPath(); c.moveTo(bx.x, bx.y); c.lineTo(r.x - Math.cos(ang) * hs2, r.y - Math.sin(ang) * hs2); c.stroke(); c.setLineDash([]);
+    c.beginPath(); c.moveTo(r.x, r.y); c.lineTo(r.x - Math.cos(ang - .45) * hs2 * 1.6, r.y - Math.sin(ang - .45) * hs2 * 1.6); c.lineTo(r.x - Math.cos(ang + .45) * hs2 * 1.6, r.y - Math.sin(ang + .45) * hs2 * 1.6); c.closePath(); c.fill(); c.restore();
+  });
+}
 function draw() {
   UI.dirty = false; var c = cx2, v = UI.view;
   c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = '#0a1626'; c.fillRect(0, 0, CW, CH);
@@ -1493,6 +1568,7 @@ function draw() {
   var ids = Object.keys(GEO), me = S.me, sk = UI.selR;
   ids.forEach(function (id) { REG[id].forEach(function (r) { c.fillStyle = ownerColor(rOwner(r.key)); c.fill(r.cell, 'evenodd'); }); });
   Object.keys(S.front).forEach(function (k) { var key = S.front[k], p = k.split('>'), def = S.C[p[1]]; if (!key || !RK[key] || !def || !def.alive || !(def.occ > 0) || !atWar(p[0], p[1])) return; c.globalAlpha = Math.min(.6, .15 + def.occ / 180); c.fillStyle = '#ff2a3d'; c.fill(RK[key].cell, 'evenodd'); c.globalAlpha = 1; });
+  frontFx(c, v);
   c.strokeStyle = 'rgba(8,17,29,.5)'; c.lineWidth = Math.max(.04, .4 / v.k); ids.forEach(function (id) { if (REG[id].length > 1) REG[id].forEach(function (r) { c.stroke(r.cell); }); });
   c.strokeStyle = 'rgba(8,17,29,.95)'; c.lineWidth = Math.max(.08, .7 / v.k); ids.forEach(function (id) { c.stroke(OUT[id]); });
   c.setLineDash([3 / v.k, 2 / v.k]); c.strokeStyle = '#ffd24a'; c.lineWidth = 1.6 / v.k;
@@ -1513,7 +1589,7 @@ function draw() {
     if (rs.length > 1 && v.k > 7.5 && s > 110) { rs.forEach(function (r) { var sx = r.x * v.k + v.x, sy = r.y * v.k + v.y; if (sx < -60 || sy < -20 || sx > CW + 60 || sy > CH + 20) return; lab((r.cap ? '★ ' : '') + r.name.replace(' и др.', ''), sx, sy, rOwner(r.key) === S.me ? '#baffdf' : '#eaf2ff'); }); return; }
     var sx = g.cx * v.k + v.x, sy = g.cy * v.k + v.y; if (sx < -40 || sy < -20 || sx > CW + 40 || sy > CH + 20 || !cc.alive) return; lab(cc.name, sx, sy, '#eaf2ff');
   });
-  UI.anim = !!(S.conf.length || Object.keys(m.u).length > 1);
+  UI.anim = !!(S.conf.length || Object.keys(m.u).length > 1 || enemiesOf(me).length);
 }
 function pick(px, py) {
   var wx2 = (px - UI.view.x) / UI.view.k, wy2 = (py - UI.view.y) / UI.view.k, key = regionAt(wx2, wy2); if (key) return key;
@@ -1528,6 +1604,8 @@ function renderDock() {
   $('#dock').innerHTML = h + speedBtns();
 }
 function setSpeed(n) { UI.speed = n; RT.acc = RT.acc || 0; var b = document.querySelectorAll('.spd button'); [].forEach.call(b, function (x) { x.classList.toggle('on', +x.dataset.s === n); }); }
+ACT.fsend = function (d) { ACT.send(d); };
+ACT.autopush = function () { S.auto = !S.auto; toast(S.auto ? 'Автонаступление включено: армия сама идёт на фронт каждый ход' : 'Автонаступление выключено'); refresh(); };
 ACT.spd = function (d) { setSpeed(+d.s); };
 function updProg() { var el = document.getElementById('pgi'); if (el) el.style.width = Math.round(Math.min(100, RT.acc / TURN_MS * 100)) + '%'; }
 function critical() {
@@ -1535,7 +1613,7 @@ function critical() {
   return S.rep.some(function (n) { return n.k === 'nuke' || /Потерян регион|вторглась на вашу|Революция|Государство пало/.test(n.x) || n.x.indexOf('объявляет войну: ' + my) >= 0 || /нападает на вас|захватил ваш/.test(n.x); });
 }
 function stepRT() {
-  endTurn(); renderHud(); renderCard(); renderDock(); UI.dirty = true;
+  autoPush(); endTurn(); renderHud(); renderCard(); renderDock(); UI.dirty = true;
   if (S.over) { setSpeed(0); showEnd(); return; }
   var calm = Date.now() - UI.lastTouch > 1500; if (calm) renderSheet();
   if (critical()) { setSpeed(0); showReport(); return; }
