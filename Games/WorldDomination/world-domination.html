@@ -360,7 +360,29 @@ function rpGain(c) { return 3 + Math.sqrt(c.gdp) * .25 * (1 + (c.id === S.me ? (
 function apMax(c) { return Math.min(6, (c.tech.intel ? 1 : 0) + Math.floor(sumLoc(c, 'intel') / 2) + (c.tech.intel >= 2 ? 1 : 0)); }
 function sumLoc(c, t) { var s = 0; Object.keys(c.u).forEach(function (L) { s += c.u[L][t] || 0; }); return s; }
 function totalCorps(c) { var s = 0; Object.keys(c.u).forEach(function (L) { var u = c.u[L]; UK.forEach(function (t) { if (t !== 'intel') s += u[t]; }); }); return s; }
-function unitCost(c, t) { return UT[t].cost * sf(c) * (c.id === S.me ? 1 + polF('cost') : 1); }
+function unitCost(c, t) { return UT[t].cost * sf(c) * (c.id === S.me ? (1 + polF('cost')) * (1 - bldPct('b')) : 1); }
+/* ---- постройки в регионах (казармы / биржа / бункер) ---- */
+var BLD = { b: { n: 'Казармы', ico: '🏛', d: 'армия дешевле на 4% за уровень' }, e: { n: 'Биржа', ico: '💱', d: 'доход выше на 4% за уровень' }, x: { n: 'Бункер', ico: '🛡', d: 'оборона региона крепче на 14% за уровень' } };
+function bldOf(key) { S.bld = S.bld || {}; return S.bld[key] || (S.bld[key] = { b: 0, e: 0, x: 0 }); }
+function bldSum(t) { var n = 0; if (!S || !S.bld) return 0; regionsOf(S.me).forEach(function (k) { var b = S.bld[k]; if (b) n += b[t] || 0; }); return n; }
+function bldPct(t) { return Math.min(t === 'e' ? .6 : .35, .04 * bldSum(t)); }
+function bldCost(key, t) { return (6 + (bldOf(key)[t] || 0) * 6) * sf(S.C[S.me]); }
+function buildRegion(key, t) { var m = S.C[S.me]; if (!BLD[t]) return 'Нет такой постройки'; if (rOwner(key) !== S.me) return 'Не ваш регион'; var b = bldOf(key); if ((b[t] || 0) >= 5) return 'Максимальный уровень'; var c = bldCost(key, t); if (m.money < c) return 'Не хватает денег'; m.money -= c; b[t] = (b[t] || 0) + 1; return ''; }
+function bldBlock(key) {
+  var b = bldOf(key), h = '<h3>Постройки региона</h3><div class="note">Три здания, до 5 уровня каждое. Бункер защищает именно этот регион, казармы и биржа работают на всю страну.</div>';
+  ['b', 'e', 'x'].forEach(function (t) { var lv = b[t] || 0, d = BLD[t]; h += '<div class="row2"><div class="l"><b>' + d.ico + ' ' + d.n + ' · ' + lv + '/5</b><span>' + d.d + '</span></div>' + btn('build', lv >= 5 ? 'Максимум' : money(bldCost(key, t)), 'p sm', 'data-k="' + key + '" data-t="' + t + '"', lv >= 5) + '</div>'; });
+  return h + '<div class="note">Сейчас по стране: казармы −' + Math.round(bldPct('b') * 100) + '% к цене армии, биржа +' + Math.round(bldPct('e') * 100) + '% к доходу.</div>';
+}
+function rankList() {
+  var tot = 0, rows = []; Object.keys(S.C).forEach(function (id) { var c = S.C[id]; if (!c.alive) return; var w = c.gdp; tot += w; rows.push({ id: id, w: w }); });
+  rows.sort(function (a, b) { return b.w - a.w; }); rows.forEach(function (r, i) { r.i = i + 1; r.p = r.w / Math.max(.0001, tot) * 100; }); return rows;
+}
+function rankBlock() {
+  var rows = rankList(), me = rows.filter(function (r) { return r.id === S.me; })[0], top = rows.slice(0, 5), h = '<h3>Рейтинг по экономике</h3><div class="note">Живых стран: ' + rows.length + '. Ваше место: ' + (me ? me.i : '—') + '.</div>';
+  if (me && me.i > 5) top.push(me);
+  top.forEach(function (r) { h += '<div class="row2"><div class="l"><b>' + r.i + '. ' + esc(nm(r.id)) + (r.id === S.me ? ' ← вы' : '') + '</b><div class="bar"><i style="width:' + Math.min(100, Math.round(r.p * 2)) + '%"></i></div></div><span>' + r.p.toFixed(1) + '%</span></div>'; });
+  return h;
+}
 function upkeep(c) { var s = 0; Object.keys(c.u).forEach(function (L) { var u = c.u[L]; UK.forEach(function (t) { s += (u[t] || 0) * UT[t].cost * sf(c) * .04; }); }); return s + c.nukes * .05 * sf(c); }
 function oilUse(c) { var s = 0; Object.keys(c.u).forEach(function (L) { var u = c.u[L]; UK.forEach(function (t) { s += (u[t] || 0) * UT[t].oil; }); }); return s; }
 function oilProd(c) { return c.res[0] * (2 + Math.sqrt(c.gdp) / 14); }
@@ -503,6 +525,7 @@ function battleAt(L) {
   def.forEach(function (o) { D += pwr(o.u[L], o.tech, aU, att[0].tech.pvo, true, o.oilOk); });
   if (native && !cc.failed) D += (Math.sqrt(cc.pop) * .9 * (1 + .2 * cc.tech.inf)) * (cc.oilOk || 1);
   if (native) D *= 1.2;
+  if (X === S.me && att.length) { var bk = frontOf(att[0].id, X); if (bk && S.bld && S.bld[bk]) D *= 1 + Math.min(.7, .14 * (S.bld[bk].x || 0)); }
   if (att.some(function (o) { return o.id !== L && !((NB[o.id] || []).indexOf(L) >= 0); }) && dU.navy) D *= 1 + .08 * dU.navy;
   var a = A * rnd(.88, 1.12), d = Math.max(D, .01) * rnd(.88, 1.12), tot = a + d;
   var lossA = .08 + .32 * (d / tot), lossD = .08 + .32 * (a / tot);
@@ -685,7 +708,7 @@ function stepConflicts() {
 /* ---------- экономика и ход ---------- */
 function tradeCount(c) { var n = 0; Object.keys(S.tr).forEach(function (k) { var t = S.tr[k]; if (t.trade && k.split('|').indexOf(c.id) >= 0) n++; }); return Math.min(5, n); }
 function incomeOf(c) {
-  var v = c.gdp * .012 * (1 + .08 * c.tech.eco) * (1 + .02 * tradeCount(c)) * (c.stab < 30 ? .75 : 1) * (1 + (c.id === S.me ? (S.ind || 0) * .02 : 0));
+  var v = c.gdp * .012 * (1 + .08 * c.tech.eco) * (1 + .02 * tradeCount(c)) * (c.stab < 30 ? .75 : 1) * (1 + (c.id === S.me ? (S.ind || 0) * .02 : 0)) * (c.id === S.me ? 1 + bldPct('e') : 1);
   return v;
 }
 function sancCount(id) { var n = 0; Object.keys(S.sanc).forEach(function (k) { if (k.split('>')[1] === id) n++; }); return n; }
@@ -841,7 +864,7 @@ function weff(key) { return RK[key].w * (1 + .35 * (S.lv[key] || 0)); }
 function rlabel(key) { var r = RK[key]; return REG[r.cid].length > 1 ? nm(r.cid) + ' · ' + r.name : nm(r.cid); }
 function sumW(c) { var s = 0; regionsOf(c).forEach(function (k) { s += weff(k); }); return s; }
 function transferRegion(key, to) {
-  var from = rOwner(key); if (from === to) return; var F = S.C[from], T = S.C[to], fr = weff(key) / Math.max(.0001, sumW(from));
+  var from = rOwner(key); if (from === to) return; if (S.bld && S.bld[key]) ['b', 'e', 'x'].forEach(function (t) { S.bld[key][t] = Math.max(0, (S.bld[key][t] || 0) - 1); }); var F = S.C[from], T = S.C[to], fr = weff(key) / Math.max(.0001, sumW(from));
   var dg = F.gdp * fr, dp = F.pop * fr; F.gdp -= dg; F.pop -= dp; T.gdp += dg * .8; T.pop += dp * .9;
   if (RK[key].cap) { F.stab = Math.max(0, F.stab - 18); } else F.stab = Math.max(0, F.stab - 6);
   T.stab = Math.max(0, T.stab - 2);
@@ -901,6 +924,7 @@ function battleAt(L) {
   def.forEach(function (o) { D += pwr(o.u[L], o.tech, aU, att[0].tech.pvo, true, 1); });
   if (native && !cc.failed) D += Math.sqrt(cc.pop) * .9 * (1 + .2 * cc.tech.inf);
   if (native) D *= 1.2;
+  if (X === S.me && att.length) { var bk = frontOf(att[0].id, X); if (bk && S.bld && S.bld[bk]) D *= 1 + Math.min(.7, .14 * (S.bld[bk].x || 0)); }
   if (att.some(function (o) { return o.id !== L && (NB[o.id] || []).indexOf(L) < 0; }) && dU.navy) D *= 1 + .08 * dU.navy;
   var a = A * rnd(.88, 1.12), d = Math.max(D, .01) * rnd(.88, 1.12), tot = a + d;
   var lossA = .08 + .32 * (d / tot), lossD = .08 + .32 * (a / tot), beforeA = sumU(aU), beforeD = sumU(dU);
@@ -1333,7 +1357,7 @@ function selectC(key) { if (!RK[key] && REG[key]) key = REG[key][0].key; if (!RK
 function renderHud() {
   var m = S.C[S.me], inc = incomeOf(m) - upkeep(m), ch = function (k, v, cls) { return '<div class="chip ' + (cls || '') + '"><b>' + v + '</b><small>' + k + '</small></div>'; };
   var tot = 0; Object.keys(S.C).forEach(function (id) { if (S.C[id].alive) tot += S.C[id].gdp; }); S.share = S.share == null ? m.gdp / tot : S.share;
-  $('#hud').innerHTML = '<div class="chip"><b>' + dateStr(S.turn) + '</b><small>Дата</small></div>' + ch('Казна', money(m.money) + ' <span style="font-size:11px;color:' + (inc >= 0 ? 'var(--acc)' : 'var(--bad)') + '">' + (inc >= 0 ? '+' : '') + fmt(inc) + '</span>', m.money < 0 ? 'bad' : '') + ch('Корпуса', totalCorps(m)) + ch('Регионы', regionsOf(S.me).length) + ch('Стабильность', Math.round(m.stab) + '%', m.stab < 30 ? 'bad' : m.stab < 50 ? 'warn' : 'ok') + (S.fallout > 0 ? ch('Радиация', Math.round(S.fallout) + '%', 'bad') : '') + '<button class="chip evb" data-act="tab" data-t="log"><b>📰' + (S.rep.length ? ' <span style="color:var(--bad)">●</span>' : '') + '</b><small>События</small></button>';
+  $('#hud').innerHTML = (function () { var r = rankList().filter(function (x) { return x.id === S.me; })[0]; return r ? '<div class="chip"><b>#' + r.i + ' · ' + r.p.toFixed(1) + '%</b><small>Место по ВВП</small></div>' : ''; })() + '<div class="chip"><b>' + dateStr(S.turn) + '</b><small>Дата</small></div>' + ch('Казна', money(m.money) + ' <span style="font-size:11px;color:' + (inc >= 0 ? 'var(--acc)' : 'var(--bad)') + '">' + (inc >= 0 ? '+' : '') + fmt(inc) + '</span>', m.money < 0 ? 'bad' : '') + ch('Корпуса', totalCorps(m)) + ch('Регионы', regionsOf(S.me).length) + ch('Стабильность', Math.round(m.stab) + '%', m.stab < 30 ? 'bad' : m.stab < 50 ? 'warn' : 'ok') + (S.fallout > 0 ? ch('Радиация', Math.round(S.fallout) + '%', 'bad') : '') + '<button class="chip evb" data-act="tab" data-t="log"><b>📰' + (S.rep.length ? ' <span style="color:var(--bad)">●</span>' : '') + '</b><small>События</small></button>';
 }
 function renderCard() {
   var key = UI.selR, r = RK[key], el = $('#card'); if (!r) { el.style.display = 'none'; return; }
@@ -1361,12 +1385,13 @@ function tabAct() {
   h += '<div class="grid" style="margin-top:6px">' + kv('Доля экономики владельца', share + '%') + kv('Владелец: ВВП', money(O.gdp)) + (me ? kv('Уровень развития', (S.lv[key] || 0) + '/5') : kv('Армия владельца', armyWord(O).replace('армия: ', '').replace(/^корпусов/, 'корпусов'))) + '</div>';
   if (me) {
     var lv = S.lv[key] || 0; h += '<h3>Этот регион ваш</h3><div class="note">Развитие повышает доход и стабильность.</div>' + btn('dev', lv >= 5 ? 'Максимум' : 'Развить регион · ' + money(devCost(key)), 'p', 'data-k="' + key + '"', lv >= 5);
+    h += bldBlock(key);
     return h + conflictBlock(r.cid) + '<div class="note" style="margin-top:10px">Чужие регионы можно забрать: выберите любой на карте.</div>';
   }
   h += '<h3>Что сделать</h3>';
   if (war) {
     h += '<div class="note">Вы воюете. Отправьте армию, чтобы оккупировать регион. Оккупация владельца сейчас: ' + Math.round(O.occ) + '%. Когда она дойдёт до 100% и армия врага будет разбита, регион перейдёт к вам.</div>';
-    h += '<div>' + btn('send', '⚔ Отправить ⅓ армии', 'p', 'data-f=".34" data-k="' + key + '"') + btn('send', '⅔', 'p', 'data-f=".67" data-k="' + key + '"') + btn('send', 'Всю армию', 'p', 'data-f="1" data-k="' + key + '"') + '</div>';
+    h += '<div>' + btn('send', '⚔ 25% армии', 'p', 'data-f=".25" data-k="' + key + '"') + btn('send', '50%', 'p', 'data-f=".5" data-k="' + key + '"') + btn('send', '100%', 'p', 'data-f="1" data-k="' + key + '"') + '</div>';
     h += '<div>' + btn('strike', '✈ Авиаудар', 'w', 'data-k="' + key + '"', !(homeU(m).air + homeU(m).uav)) + btn('nuke', '☢ Ядерный удар', 'd', 'data-k="' + key + '"', m.nukes < 1 || m.tech.nuc < 3) + btn('dip', 'Предложить мир', '', 'data-k="peace" data-id="' + o + '"') + '</div>';
   } else if (al) {
     h += '<div class="note">Это ваш союзник. Притязания и война против него невозможны. Сначала расторгните союз.</div>' + btn('dip', 'Расторгнуть союз', 'd sm', 'data-k="breakally" data-id="' + o + '"');
@@ -1387,7 +1412,7 @@ function conflictBlock(cid, owner) {
     btn('aidsend', 'Отправить ½ армии помогать', 'p', 'data-id="' + cid + '"') + btn('aid', 'Деньги · ' + money(3 * sf(m)), '', 'data-id="' + cid + '"') + btn('arm', 'Вооружить повстанцев', 'w sm', 'data-id="' + cid + '"');
 }
 function tabCountry2() {
-  var m = S.C[S.me], h = '', cap = capOf(m), used = S.capUsed || 0, inc = incomeOf(m), up = upkeep(m);
+  var m = S.C[S.me], h = rankBlock(), cap = capOf(m), used = S.capUsed || 0, inc = incomeOf(m), up = upkeep(m);
   h += '<h3>' + esc(m.name) + '</h3><div class="grid">' + kv('Доход за ход', money(inc - up)) + kv('ВВП', money(m.gdp)) + kv('Население', popF(m.pop)) + kv('Регионов', regionsOf(S.me).length) + kv('Стабильность', Math.round(m.stab) + '%', m.stab < 30 ? 'bad' : '') + kv('Ядерных зарядов', m.nukes) + '</div>';
   h += '<h3>Нанять армию <span style="color:var(--mut);font-weight:400;font-size:12px">можно ' + (cap - used) + ' из ' + cap + ' за ход</span></h3><div class="note">Корпуса появятся в начале следующего хода.</div>';
   UK.forEach(function (t) {
@@ -1418,6 +1443,7 @@ ACT.buy = function (d) {
   var cost = (isN ? unitCost(m, 'inf') * 9 : unitCost(m, d.t)) * n; if (m.money < cost) return toast('Не хватает денег');
   m.money -= cost; S.capUsed += slots; m.q.push([d.t, n]); refresh();
 };
+ACT.build = function (d) { var e = buildRegion(d.k, d.t); if (e) return toast(e); toast((BLD[d.t] || {}).n + ': уровень повышен'); refresh(); };
 ACT.dev = function (d) { var e = devRegion(d.k); if (e) return toast(e); toast('Регион развит'); refresh(); };
 ACT.claim = function (d) { var e = makeClaim(d.k); if (e) return toast(e); toast('Притязание выдвинуто'); refresh(); };
 ACT.warfor = function (d) {
