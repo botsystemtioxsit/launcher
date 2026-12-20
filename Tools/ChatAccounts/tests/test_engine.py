@@ -187,6 +187,52 @@ class Rec(T):
         cap = fc.sent[0][2]; self.assertEqual(len(fc.sent), 1)
         self.assertTrue(cap.startswith('🎙 Запись видеочата — Наш чат\n▶️ Начало: ') and '⏹ Конец: ' in cap and cap.count('МСК') == 2, cap)   # дата, год, время по Москве
         self.tick(e, s, t0 + 760); self.assertEqual(len(fc.sent), 1)   # второй раз то же не выкладываем
+    def _short_recording_run(self, people):
+        """Отрезок в час, в видеочате сидят people (или никого), Telegram присылает файл на 9 секунд. Возвращает (клиент, журнал)."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        fc.people = people
+        fc.call = InputGroupCall(id=5, access_hash=9)
+        for i in range(0, 6):
+            self.tick(e, s, t0 + 60 * i)                          # шесть замеров по минуте
+        fc.call = None; self.tick(e, s, t0 + 3600)                # видеочат закончился
+        m = msg(11, t0 + 3700); m.file = type('F', (), {'duration': 9})()
+        fc.saved = [m]
+        self.tick(e, s, t0 + 3800)
+        return fc, logs
+
+    def test_empty_voice_chat_is_explained_not_called_a_failure(self):
+        """Никого не было в видеочате → файл на секунды правильный: подпись так и говорит, а не «Telegram записал только часть»."""
+        fc, logs = self._short_recording_run([])
+        cap = fc.sent[0][2]
+        self.assertIn('никого не было', cap); self.assertNotIn('записал только часть', cap)
+        self.assertTrue(any('Люди в видеочате: никого не было' in l for l in logs), logs)
+
+    def test_short_recording_with_people_keeps_the_warning_and_shows_headcount(self):
+        """Люди были, а файл короткий — это уже подозрительно: предупреждение остаётся, рядом видно, сколько людей было."""
+        fc, logs = self._short_recording_run([(1001, 'Аня'), (1002, 'Боря')])
+        cap = fc.sent[0][2]
+        self.assertIn('до 2 чел.', cap); self.assertIn('записал только часть', cap)
+
+    def test_presence_does_not_touch_the_recording_button(self):
+        """Замер людей только читает список участников: кнопка записи по-прежнему нажата один раз."""
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        fc.people = [(1001, 'Аня')]; fc.call = InputGroupCall(id=5, access_hash=9)
+        for i in range(0, 8):
+            self.tick(e, s, t0 + 60 * i)
+        self.assertEqual(len(fc.toggled), 1)
+        self.assertEqual(e.state['rec|r|-100777']['cur']['pres']['max'], 1)
+
+    def test_presence_failure_never_breaks_recording(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(); t0 = 1_800_000_000
+        fc.call = InputGroupCall(id=5, access_hash=9)
+        async def boom(*a, **k): raise ConnectionError('нет сети')
+        e._vc_roster_all = boom
+        self.tick(e, s, t0); self.tick(e, s, t0 + 120)
+        self.assertEqual(len(fc.toggled), 1); self.assertTrue(any('не удалось посмотреть, кто в видеочате' in l for l in logs))
+
     def test_all_parts_of_one_recording_are_posted(self):
         """Telegram может прислать длинную запись несколькими файлами: выкладываем все, по порядку, с номером части."""
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
