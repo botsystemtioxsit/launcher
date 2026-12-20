@@ -61,7 +61,7 @@ def _now():
 VC_MSG_MAX = 120                   # Telegram: сообщение внутри видеочата не длиннее 128 знаков (запас на разметку)
 TITLE_EVERY_S = 60                # как часто обновлять счётчик времени в названии видеочата
 FIRST_DELIVERY_S = 240          # запись приходит из Telegram через 2–4 минуты после конца: раньше не выкладываем, чтобы не отправить только часть
-LATE_PARTS_S = 900              # после выкладки ещё столько секунд проверяем, не пришли ли запоздавшие части
+LATE_PARTS_S = 5400              # после выкладки ещё столько секунд проверяем, не пришли ли запоздавшие части
 
 RELOAD_COOLDOWN_S = 300             # «перезагрузить» в видеочате: не чаще раза в 5 минут
 RESTART_PAUSE_S = 3.0               # пауза между «завершили» и «создаём новый видеочат»
@@ -1059,7 +1059,7 @@ class Engine:
             return 'missing'
         since = started - 120
         # окно, куда попадают файлы этого отрезка: Telegram присылает их через 2–5 минут после конца; короткие отрезки — окно короче, чтобы не забрать файлы следующего
-        until = (ended + max(300, min(900, int(ended - started)))) if ended else None
+        until = (ended + max(300, min(5400, int(ended - started)))) if ended else None
         found = []
         async for m in c.iter_messages('me', limit=80):
             ts = m.date.timestamp()
@@ -1141,9 +1141,7 @@ class Engine:
 
     async def _presence_tick(self, c, s, chat, call, st, now_ts, quiet):
         """Раз в минуту смотрим, сколько людей (кроме самого аккаунта и ботов) сидит в видеочате, и копим это в отрезке.
-        Зачем: Telegram записывает только звук людей — если в видеочате никого не было, файл на 9 секунд правильный, а не поломанный.
-        Без этих данных нельзя отличить «никого не было» от «запись сломалась» (так неделю искали ошибку в коде, которой не было).
-        Только чтение списка участников: ничего не включает, не пишет и не мешает записи."""
+        Только сведения для журнала и подписи (на длину файла не влияют, причиной коротких файлов не считаются). Только чтение списка участников: ничего не включает, не пишет и не мешает записи."""
         cur = st.get('cur') or {}
         if call is None or quiet or not cur.get('started') or cur.get('call') != call.id:
             return
@@ -1165,6 +1163,23 @@ class Engine:
         pr['max'] = max(pr['max'], n)
         if n == 0:
             pr['z'] += 1
+        # что Telegram сам говорит про запись: дата её начала. Если она пропала или поменялась — Telegram остановил или перезапустил запись сам
+        try:
+            info = await c(functions.phone.GetGroupCallRequest(call, limit=1))
+            rsd = getattr(info.call, 'record_start_date', None)
+            rsd = int(rsd.timestamp()) if hasattr(rsd, 'timestamp') else (int(rsd) if rsd else 0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return
+        prev = cur.get('rsd')
+        if prev is None:
+            cur['rsd'] = rsd
+        elif rsd != prev:
+            self.log(f'«{s["name"]}»: Telegram изменил запись в {chat}: ' + ('остановил её' if not rsd else ('включил заново' if not prev else 'перезапустил'))
+                     + f' (дата начала была {prev}, стала {rsd}; через {int(now_ts - float(cur.get("started") or now_ts)) // 60} мин. после начала отрезка).')
+            cur['rsd'] = rsd
+            cur.setdefault('rchg', []).append([int(now_ts), prev, rsd])
 
     async def _end_call(self, name, c, s, chat, call, st, k, now_ts, why):
         """Завершает видеочат, которым управляем мы: выходим, закрываем, отрезок записи уходит на выкладку с причиной."""
