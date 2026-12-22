@@ -88,10 +88,8 @@ class Engine:
         self.running = False
         self.state = store.load_json('state.json', {})
         self.tick_locks = {}
-        self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате (ведёт recorder.py)
         self.chat_titles = {}               # номер чата -> название
         self.dead = set()                   # (скрипт, чат), где писать нельзя
-        self.recorder = None                # recorder.Recorder: вся запись видеочатов
         self.send_err = None                # почему последняя отправка «мягкого» режима не прошла
 
     # ---------- обвязка ----------
@@ -151,10 +149,6 @@ class Engine:
         продолжал бы работать со старой, уже недействительной связью, пока не нажата «Остановить»."""
         c = self.clients.pop(name, None)
         self.locks.pop(name, None)
-        if self.recorder is not None:
-            self.recorder.forget(name)
-        for key in [k for k in self.joined if k[0] == name]:
-            self.joined.discard(key)
         if c is not None:
             try:
                 await c.disconnect()
@@ -375,8 +369,6 @@ class Engine:
         for t in self.tasks:
             t.cancel()
         self.tasks = []
-        if self.recorder is not None:                   # выходим из видеочатов, пока соединение ещё живо
-            await self.recorder.stop()
         for c in self.clients.values():
             try:
                 for cb, ev in list(c.list_event_handlers()):
@@ -387,7 +379,6 @@ class Engine:
                 await c.disconnect()
             except Exception:
                 pass
-        self.joined.clear()
         self.clients.clear()
         self.locks.clear()
         self.log('Остановлено.')
@@ -445,11 +436,6 @@ class Engine:
         chats = [int(x) for x in s['chats']]
         if s['post']['enabled']:
             self.tasks.append(self.loop.create_task(self._post_loop(name, s)))
-        if (s.get('record') or {}).get('enabled'):
-            if self.recorder is None:
-                import recorder
-                self.recorder = recorder.Recorder(self)
-            self.tasks.append(self.loop.create_task(self.recorder.run(name, s)))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 

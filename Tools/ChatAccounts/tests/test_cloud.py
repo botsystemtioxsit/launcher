@@ -12,8 +12,7 @@ def mkstore():
     store.save_account('other', 999, 'b' * 32, '+49111111111', 'T' * 40)
 
 def script(acc='main', **kw):
-    return {'name': 's', 'account': acc, 'chats': ['-100777777'], 'post': {'enabled': False},
-            'record': {'enabled': True, 'target': '-100888888', 'manage': True, 'restartMin': 60, 'join': True}, **kw}
+    return {'name': 's', 'account': acc, 'chats': ['-100777777'], 'post': {'enabled': True, 'variants': ['привет'], 'everyMin': 60}, **kw}
 
 class T(unittest.TestCase):
     def test_round_trip(self):
@@ -22,7 +21,7 @@ class T(unittest.TestCase):
         store.DIR = tempfile.mkdtemp()                         # «сервер»: чистая папка
         accs, scs = cloud.parse_bundle(b)
         self.assertEqual(list(accs), ['main']); self.assertEqual(len(scs), 1)       # скрипт чужого аккаунта не попал
-        self.assertTrue(scs[0]['record']['join'] and scs[0]['record']['manage'])
+        self.assertTrue(scs[0]['post']['enabled'])
         cloud.install(accs)
         sec = store.load_secret('main'); self.assertEqual((sec['apiHash'], sec['session']), (HASH, SESSION))
     def test_whitespace_in_secret_is_ok(self):
@@ -37,7 +36,7 @@ class T(unittest.TestCase):
             with self.assertRaises(cloud.BundleError): cloud.parse_bundle(bad)
     def test_script_is_revalidated_and_limits_apply(self):
         mkstore(); b = cloud.build_bundle(['main'], [script()])
-        d = json.loads(base64.b64decode(b)); d['scripts'][0]['record']['restartMin'] = 999          # выше предела
+        d = json.loads(base64.b64decode(b)); d['scripts'][0]['post']['everyMin'] = 1          # ниже предела
         with self.assertRaises(rules.ScriptError): cloud.parse_bundle(base64.b64encode(json.dumps(d).encode()).decode())
         d = json.loads(base64.b64decode(b)); d['scripts'][0]['account'] = 'ghost'
         with self.assertRaises(cloud.BundleError): cloud.parse_bundle(base64.b64encode(json.dumps(d).encode()).decode())
@@ -61,7 +60,7 @@ class OwnRepo(unittest.TestCase):
         calls = []
         old = cloud.post_status; cloud.post_status = lambda info, *a, **k: calls.append(info)
         try:
-            r = cloud.Reporter(types.SimpleNamespace(running=True, joined=set()), [], 'bundle'); r.send({}, [], True)
+            r = cloud.Reporter(types.SimpleNamespace(running=True), [], 'bundle'); r.send({}, [], True)
             self.assertEqual(calls, [])                                                       # состояние форка никуда не уходит
             os.environ['GITHUB_REPOSITORY'] = 'botsystemtioxsit/launcher'; r.send({}, [], True); self.assertEqual(len(calls), 1)
         finally:
@@ -97,18 +96,6 @@ class WorkerMode(unittest.TestCase):
         a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [script(), script('other', name='x')]}), seen))
         self.assertEqual(list(a), ['main']); self.assertEqual(len(sc), 1)                    # чужого аккаунта скрипт отброшен
         self.assertEqual(seen[0][0], 'Bearer JWT'); self.assertEqual(seen[0][1]['kind'], 'cloud')
-    def test_hard_mode_is_always_on_whatever_the_script_and_the_panel_flag_say(self):
-        """Жёсткий режим: раз в 180 минут облако само завершает видеочат и создаёт новый, запись включается; остальные функции выключены; кнопка в панели ничего не меняет."""
-        acc = {'name': 'main', 'apiId': 12345, 'apiHash': HASH, 'phone': '+7999', 'session': SESSION}
-        sc_in = script(); sc_in['record'].update(timer=True, vcmd=True, reloadCmd=True, quietFrom='03:00', quietTo='08:00', bioVersion=True, owners=['7881642231'],
-                                                 manage=False, restartMin=1)
-        for flag in (True, False):
-            self.owners = ['7881642231']; self.simple = flag
-            a, sc = cloud.fetch_worker(lambda: 'JWT', self.opener([acc], json.dumps({'v': 1, 'scripts': [sc_in]})))
-            r = sc[0]['record']
-            self.assertEqual((r['timer'], r['vcmd'], r['reloadCmd'], r['quietFrom'], r['quietTo'], r['bioVersion'], r['owners']),
-                             (False, False, False, '03:00', '08:00', False, []))        # название видеочата не трогаем (timer выкл.), остальное — как в скрипте
-            self.assertEqual((r['manage'], r['restartMin'], r['join']), (True, 180, True))
     def test_nothing_to_run(self):
         acc = {'name': 'main', 'apiId': 1, 'apiHash': HASH, 'session': SESSION}
         with self.assertRaises(cloud.BundleError): cloud.fetch_worker(lambda: 't', self.opener([], None))                    # нет аккаунтов
@@ -244,7 +231,7 @@ class WorkerLoop(unittest.TestCase):
         self.run_loop(e, acc, [], 0.8)
         self.assertIn(('start', 1), e.calls)
     def test_status_is_posted_with_safe_data(self):
-        e = FakeEngine(); e.joined = {('main', '-100')}
+        e = FakeEngine()
         posted = []
         saved = cloud.post_status; cloud.post_status = lambda info, **kw: posted.append(info)
         try:
@@ -260,7 +247,7 @@ class WorkerLoop(unittest.TestCase):
             cloud.post_status = saved
         self.assertTrue(posted)
         i = posted[0]
-        self.assertEqual((i['mode'], i['accounts'], i['scripts'], i['joined']), ('worker', 1, 0, 1)); self.assertEqual(i['lines'], ['10:00 запущено'])
+        self.assertEqual((i['mode'], i['accounts'], i['scripts']), ('worker', 1, 0)); self.assertEqual(i['lines'], ['10:00 запущено'])
         self.assertNotIn('session', json.dumps(i)); self.assertNotIn(SESSION, json.dumps(i)); self.assertNotIn(HASH, json.dumps(i))
     def test_status_failure_is_ignored(self):
         e = FakeEngine(); rep = cloud.Reporter(e, [], 'bundle')

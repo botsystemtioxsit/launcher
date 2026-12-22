@@ -230,14 +230,6 @@ def fetch_worker(token_fn=None, opener=None):
                 continue
             if v['account'] in accounts:
                 scripts.append(v)
-    # Жёсткий режим: только заход в чат, запись и перезапуск раз в 180 минут, без остальных функций (rules.simplify)
-    global _LAST_SIMPLE
-    if not _LAST_SIMPLE:                                  # в журнале видно, какой режим работает (он один и не переключается)
-        _LAST_SIMPLE = True
-        print(f'Режим облака: аккаунт сидит в видеочате, раз в {rules.SIMPLE_RESTART_MIN} минут сам завершает видеочат, создаёт новый и включает запись; '
-              'всё, что прислал Telegram, выкладывается в канал записей.', flush=True)
-    for v in scripts:
-        rules.simplify(v)
     return accounts, scripts          # скриптов может ещё не быть: облако тогда ждёт и отвечает на запросы списка чатов
 
 
@@ -292,7 +284,7 @@ class Reporter:
 
     def info(self, accounts, scripts):
         return {'mode': self.mode, 'accounts': len(accounts or {}), 'scripts': len(scripts or []),
-                'joined': len(getattr(self.e, 'joined', ()) or ()), 'running': bool(self.e.running), 'lines': list(self.recent), 'who': list(self.who)}
+                'joined': 0, 'running': bool(self.e.running), 'lines': list(self.recent), 'who': list(self.who)}
 
     def send(self, accounts, scripts, force=False):
         if not is_home_repo():
