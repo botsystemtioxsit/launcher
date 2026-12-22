@@ -70,9 +70,7 @@ def default_script():
     return {'name': '', 'account': '', 'chats': [], 'enabled': True,
             'post': {'enabled': False, 'variants': [], 'order': 'random', 'everyMin': 60, 'perDay': 12,
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
-            'replies': [],
-            'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'vt': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+            'replies': []}
 
 
 def validate(raw):
@@ -132,36 +130,8 @@ def validate(raw):
         if not kws or not txt:
             raise ScriptError('в правиле ответа нужны ключевые слова (от 2 знаков) и текст')
         s['replies'].append({'keywords': kws[:10], 'text': txt})
-    rec = raw.get('record') if isinstance(raw.get('record'), dict) else {}
-    if rec.get('enabled'):
-        target = str(rec.get('target') or '').strip()
-        if not CHAT_ID_RE.match(target):
-            raise ScriptError('«Запись видеочата»: выберите чат, куда выкладывать запись')
-        s['record'] = {'enabled': True, 'target': target, 'video': bool(rec.get('video')),
-                       'title': clean_text(rec.get('title'), 64).replace('\n', ' '),
-                       'waitMin': _int(rec.get('waitMin', 30), 1, 180, 'ждать запись, минут'),
-                       'manage': bool(rec.get('manage')),
-                       'join': bool(rec.get('join', False)),
-                       'picture': _picture(rec.get('picture')),
-                       'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
-                       'timer': bool(rec.get('timer', True)),
-                       'bioVersion': bool(rec.get('bioVersion', True)),
-                       'vcmd': bool(rec.get('vcmd', True)),
-                       'vt': bool(rec.get('vt', True)),
-                       'owners': _owner_ids(rec.get('owners')),
-                       'audioRec': bool(rec.get('audioRec', True)),
-                       'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
-                       'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')), 'quietEnabled': rec.get('quietEnabled') is not False,
-                       'reloadCmd': bool(rec.get('reloadCmd', True)),
-                       'board': rec.get('board') is not False, 'boardMode': 'screen' if rec.get('boardMode') == 'screen' else 'camera',   # по умолчанию — камера: табло видно сразу на главной плитке, а демонстрация экрана прячется за значком
-                       'restartMin': 0}
-        rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
-        if rm and rm < RESTART_MIN:
-            raise ScriptError(f'«перезапуск видеочата»: впишите 0 (не перезапускать) или число от {RESTART_MIN} до 720 минут')
-        if s['record']['manage']:
-            s['record']['restartMin'] = rm
-    if not (s['post']['enabled'] or s['replies'] or s['record']['enabled']):
-        raise ScriptError('включите хотя бы одно действие: сообщения по расписанию, ответы по словам или запись видеочата')
+    if not (s['post']['enabled'] or s['replies']):
+        raise ScriptError('включите хотя бы одно действие: сообщения по расписанию или ответы по словам')
     return s
 
 
@@ -232,8 +202,6 @@ def gate(state, now, gap_s, max_day, tz=0):
 
 
 # ---------- запись видеочата ----------
-RESTART_MIN = 1            # минимум для перезапуска видеочата (решение владельца; проверка идёт раз в минуту, Telegram может просить подождать)
-REC_POLL_S = 60            # как часто смотрим, идёт ли в чате видеочат
 
 
 _LINK = re.compile(r'^(?:https?://)?(?:www\.)?(?:t|telegram)\.me/(.+?)/?(?:[?#].*)?$', re.I)
@@ -259,48 +227,6 @@ def parse_chat_link(text):
     if _USER.match(first) and first.lower() not in ('joinchat', 'addstickers', 'share', 'login', 'proxy', 'socks'):
         return 'user', first
     return None
-
-
-WAIT_FLOOR_S = 900            # Telegram присылает запись через 2–5 минут после конца: меньше 15 минут ждать нельзя, иначе запись потеряется
-
-
-def wait_seconds(wait_min):
-    """Сколько ждать запись в «Избранном»: то, что задано в скрипте, но не меньше 15 минут."""
-    return max(int(wait_min) * 60, WAIT_FLOOR_S)
-
-
-def rec_step(state, call_id, now_ts, wait_min):
-    """Один шаг записи для одного чата. call_id — номер идущего видеочата или None.
-    state: {'call': id, 'started': ts, 'ended': ts}. Возвращает (действие, новое_state):
-    'start' — включить запись; 'wait' — ждать запись в «Избранном»; 'give_up' — не дождались; 'idle' — ничего."""
-    st = dict(state or {})
-    if call_id is not None:
-        if st.get('call') == call_id and st.get('started'):
-            return 'idle', st                       # запись уже включали в этом видеочате
-        return 'start', {'call': call_id, 'started': now_ts}
-    if st.get('started') and not st.get('ended'):
-        st['ended'] = now_ts
-    if st.get('ended'):
-        if now_ts - st['ended'] > wait_seconds(wait_min):
-            return 'give_up', {}
-        return 'wait', st
-    return 'idle', st
-
-
-SEG_MIN_S = 600                       # отрезок короче 10 минут не делаем: такой край границы пропускаем и берём следующую
-
-
-def seg_end(started, restart_min):
-    """Когда кончается отрезок записи. Отрезки привязаны к мировому времени (UTC): при 180 минутах границы 00:00, 03:00, 06:00… UTC,
-    сколько бы ни работало облако и когда бы ни началась запись. Первый отрезок после запуска может быть короче; если до границы меньше
-    10 минут — берём следующую, чтобы не получить файл на секунды. 0 — перезапуска нет."""
-    step = int(restart_min or 0) * 60
-    if step <= 0 or not started:
-        return 0
-    end = (int(started) // step + 1) * step
-    if end - int(started) < SEG_MIN_S:
-        end += step
-    return end
 
 
 def jitter(seconds):
@@ -370,103 +296,6 @@ def split_phone(text):
     return '', digits
 
 
-TITLE_MAX = 64          # длина названия видеочата в Telegram
-
-
-def _hm(seconds):
-    m = max(0, int(seconds)) // 60
-    return f'{m // 60}:{m % 60:02d}'
-
-
-def timer_title(base, elapsed_s, total_s):
-    """Название видеочата: счётчик СПЕРЕДИ, чтобы он был виден, даже когда Telegram обрезает длинное название:
-    «⏳ До перезапуска 2:41 · Название» (не длиннее TITLE_MAX)."""
-    base = ' '.join(str(base or '').split())
-    if total_s and total_s > 0:
-        left = max(0, total_s - max(0, int(elapsed_s)))
-        pre = f'⏳ До перезапуска {_hm(left + 59)}'
-    else:
-        pre = f'⏱ Идёт {_hm(elapsed_s)}'
-    if not base:
-        return pre
-    room = TITLE_MAX - len(pre) - 3
-    if len(base) <= room:
-        return f'{pre} · {base}'
-    if room >= 4:
-        return f'{pre} · {base[:room - 1].rstrip()}…'
-    return pre
-
-
-# ---------- команды в сообщениях видеочата («Сообщение» внизу экрана видеочата) ----------
-VC_MUTE_MAX_DAYS = 7
-VC_MAX_MUTES = 20
-_UNIT = (r'(минут(?:у|ы|ах)?|мин|м|час(?:а|ов)?|ч|дн(?:я|ей)?|день|сут(?:ки|ок)?|д|нед(?:ели|елю|ель)?|н|'
-         r'minutes?|min|m|hours?|h|days?|d|weeks?|w)')
-_SPAN_RE = re.compile(r'^(\d{1,6})\s*(?:' + _UNIT + r'(?![a-zа-яё]))?', re.I)
-_SPAN_WORDS = ((re.compile(r'^полтора\s+часа(?![a-zа-яё])', re.I), 5400), (re.compile(r'^пол-?часа(?![a-zа-яё])', re.I), 1800),
-               (re.compile(r'^час(?![a-zа-яё])', re.I), 3600), (re.compile(r'^(?:сутки|день)(?![a-zа-яё])', re.I), 86400),
-               (re.compile(r'^недел[юя](?![a-zа-яё])', re.I), 7 * 86400))
-
-
-def parse_span(text, default_min=60):
-    """Срок в начале строки: «30», «2 часа», «полчаса», «1д», «сутки». Возвращает (секунды, остаток) или None.
-    Не меньше минуты, не больше VC_MUTE_MAX_DAYS суток."""
-    t = (text or '').strip()
-    cap = lambda sec: max(60, min(int(sec), VC_MUTE_MAX_DAYS * 86400))
-    if not t:
-        return cap(default_min * 60), ''
-    for rx, sec in _SPAN_WORDS:
-        m = rx.match(t)
-        if m:
-            return cap(sec), t[m.end():].strip()
-    m = _SPAN_RE.match(t)
-    if not m:
-        return None
-    u = (m.group(2) or 'м').lower()
-    mult = 3600 if re.match(r'^(ч|час|h|hour)', u) else 86400 if re.match(r'^(д|дн|день|сут|d|day)', u) else 7 * 86400 if re.match(r'^(н|нед|w|week)', u) else 60
-    return cap(int(m.group(1)) * mult), t[m.end():].strip()
-
-
-_VC_CMD = re.compile(r'^\s*(/?)(mute|unmute|mutes|who|мут|замутить|размут|размутить|муты|кто|список)(?:@\w+)?(?:\s+([\s\S]*))?$', re.I)
-_VC_TARGET = re.compile(r'^(@[A-Za-z0-9_]{3,32}|\d{5,15}|\d{1,3})(?=\s|$)')    # @ник, номер Telegram (5–15 цифр) или номер из списка /who (1–3 цифры)
-
-
-def parse_vc_command(text):
-    """Команда из сообщения видеочата → {'cmd': 'mute'|'unmute'|'list', 'target', 'sec', 'reason'} или None (обычная болтовня).
-    /mute @ник 30 · /mute 123456789 2 часа за спам · мут @ник полчаса · /unmute @ник · /mutes · /who (список с номерами) → /mute 3 2 часа.
-    Без косой черты команда принимается только вместе с ником или номером — чтобы слово «мут» в разговоре ничего не включало."""
-    m = _VC_CMD.match(str(text or '')[:400])
-    if not m:
-        return None
-    slash, word, rest = m.group(1), m.group(2).lower(), (m.group(3) or '').strip()
-    if word in ('mutes', 'муты'):
-        return {'cmd': 'list'} if slash else None
-    if word in ('who', 'кто', 'список'):
-        return {'cmd': 'who'} if slash else None
-    tm = _VC_TARGET.match(rest)
-    if not tm:
-        return None
-    target = tm.group(1)
-    rest = rest[tm.end():].strip()
-    if word in ('unmute', 'размут', 'размутить'):
-        return {'cmd': 'unmute', 'target': target}
-    sp = parse_span(rest, 60)
-    if sp is None:
-        return {'cmd': 'bad', 'target': target}
-    return {'cmd': 'mute', 'target': target, 'sec': sp[0], 'reason': clean_text(sp[1], 100)}
-
-
-def _owner_ids(v):
-    """Кому разрешены команды в сообщениях видеочата, даже без прав администратора: до 10 номеров Telegram (только цифры)."""
-    out = []
-    for x in (v if isinstance(v, list) else []):
-        t = str(x).strip()
-        if re.match(r'^\d{5,15}$', t) and t not in out:
-            out.append(t)
-    return out[:10]
-
-
-# ---------- версия программы в описании аккаунта ----------
 BIO_MAX = 70            # у обычного аккаунта описание до 70 знаков (у Premium — до 140)
 _BIO_VER = re.compile(r'\s*[·|•-]?\s*v\d+(?:\.\d+)+\s*$')
 
@@ -483,7 +312,7 @@ def bio_with_version(about, version, limit=BIO_MAX):
     return base + suf
 
 
-# ---------- время в подписях записей, «Тролль Тайм», перезагрузка словом ----------
+# ---------- время ----------
 def tz_label(hours):
     """«МСК» для +3, иначе «UTC+5», «UTC-3»."""
     h = int(hours)
@@ -493,160 +322,3 @@ def tz_label(hours):
 def fmt_dt(ts, tz=3):
     """Дата, год и время в выбранном часовом поясе: «13.12.2026 10:02»."""
     return datetime.fromtimestamp(float(ts), timezone(timedelta(hours=int(tz)))).strftime('%d.%m.%Y %H:%M')
-
-
-REC_WHY = {'manual': '⚠️ Видеочат был завершён вручную, не по таймеру.', 'reload': '🔄 Видеочат перезагружен по просьбе участника.',
-           'quiet': '🌙 Тролль Тайм: запись остановлена, аккаунт вышел из видеочата.', 'timer': ''}
-
-
-def pres_text(pres):
-    """Коротко: сколько людей было в видеочате за отрезок (кроме самого аккаунта). Пусто, если замеров нет."""
-    if not isinstance(pres, dict) or not int(pres.get('n') or 0):
-        return ''
-    n, z, mx = int(pres['n']), int(pres.get('z') or 0), int(pres.get('max') or 0)
-    if mx == 0:
-        return f'никого не было ({n} замеров)'
-    return f'до {mx} чел., люди были в {n - z} замерах из {n}'
-
-
-def rec_caption(title, started, ended, tz=3, why='', dur=None, part=None, pres=None):
-    """Подпись записи: название, начало и конец (дата, год, время, пояс) и причина завершения.
-    pres — сколько людей было в видеочате (только сведения для журнала, причиной длины файла не называется)"""
-    lab = tz_label(tz)
-    lines = [f'🎙 Запись видеочата — {title}']
-    if started:
-        lines.append(f'▶️ Начало: {fmt_dt(started, tz)} {lab}')
-    if ended:
-        lines.append(f'⏹ Конец: {fmt_dt(ended, tz)} {lab}')
-    if REC_WHY.get(why):
-        lines.append(REC_WHY[why])
-    if part:
-        lines.append(f'📦 Часть {part[0]} из {part[1]}' + (f' · {fmt_len(part[2])}' if len(part) > 2 and part[2] else ''))
-    empty = isinstance(pres, dict) and int(pres.get('n') or 0) >= 3 and int(pres.get('max') or 0) == 0
-    if dur and started and ended and ended > started:
-        span = int(ended - started)
-        lines.append(f'⏱ {"Всего в файлах" if part else "В файле"}: {fmt_len(dur)} из {fmt_len(span)}')
-        if pres_text(pres):
-            lines.append('👥 В видеочате ' + (pres_text(pres) + '.'))
-        if dur < span * 0.5 and span - dur > 120:
-            lines.append('⚠️ Запись короче отрезка: Telegram записал только часть.')
-    elif pres_text(pres) and not part:
-        lines.append('👥 В видеочате ' + (pres_text(pres) + '.'))
-    return clean_text('\n'.join(lines), 600)
-
-
-def fmt_len(sec):
-    sec = max(0, int(sec))
-    h, r = divmod(sec, 3600)
-    m, x = divmod(r, 60)
-    return f'{h}:{m:02d}:{x:02d}' if h else f'{m}:{x:02d}'
-
-
-def _hhmm(v):
-    t = str(v or '').strip()
-    if not t:
-        return ''
-    m = re.match(r'^(\d{1,2}):(\d{2})$', t)
-    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
-        raise ScriptError('«Тролль Тайм»: время пишется как 03:30 (часы:минуты)')
-    return f'{int(m.group(1)):02d}:{m.group(2)}'
-
-
-def in_quiet(now_ts, tz, q_from, q_to):
-    """Сейчас «Тролль Тайм» (запись не ведётся, аккаунт вне видеочата)? Окно по часам выбранного пояса; может переходить через полночь."""
-    if not q_from or not q_to or q_from == q_to:
-        return False
-    cur = datetime.fromtimestamp(float(now_ts), timezone(timedelta(hours=int(tz)))).strftime('%H:%M')
-    return (q_from <= cur < q_to) if q_from < q_to else (cur >= q_from or cur < q_to)
-
-
-_RELOAD = re.compile(r'^\s*/?(перезагруз\w*|reload\w*|restart)(\s+(видеочат\w*|чат))?\s*[.!]*\s*$', re.I)
-
-
-def is_reload_text(text):
-    """Сообщение «перезагрузить» / «reload» / «reloaded» (с косой чертой или без)."""
-    return bool(_RELOAD.match(str(text or '')[:60]))
-
-
-_REPORT = re.compile(r'^\s*/(sendreport|send_report|send-report|sentreport|sent_report|sent-report|report|сент[-_ ]?репорт|сенд[-_ ]?репорт|отч[её]т)(@\w+)?\s*[.!]*\s*$', re.I)
-
-
-def is_report_text(text):
-    """Команда админа «/сент-репорт» (или /sentreport, /sendreport, /report, /отчёт): прислать отчёт о записи и попросить проверку."""
-    return bool(_REPORT.match(str(text or '')[:60]))
-
-
-# ---------- учёт времени в видеочате (кто сколько просидел) ----------
-VT_KEEP_DAYS = 35            # сколько дней хранить (хватает на «неделю» и «месяц»)
-VT_MAX_GAP = 150             # если между замерами больше (облако перезапускали) — выдуманное время не добавляем
-
-
-def vt_day(ts, tz):
-    """Дата (ГГГГ-ММ-ДД) в часовом поясе скрипта."""
-    return (datetime.fromtimestamp(ts, timezone.utc) + timedelta(hours=tz)).strftime('%Y-%m-%d')
-
-
-def vt_add(vt, present, ts, tz):
-    """Один замер: present — {id: имя} тех, кто в видеочате сейчас. Время между замерами идёт тем, кто был и тогда, и сейчас;
-    вошедшему и вышедшему между замерами — по половине промежутка. Возвращает обновлённое состояние учёта."""
-    vt = dict(vt or {})
-    days = {k: dict(v) for k, v in (vt.get('days') or {}).items()}
-    names = dict(vt.get('names') or {})
-    last = float(vt.get('at') or 0)
-    gap = ts - last if last else 0
-    if gap < 0 or gap > VT_MAX_GAP:
-        gap = 0
-    prev = set(str(x) for x in (vt.get('on') or []))
-    day = days.setdefault(vt_day(ts, tz), {})
-    now_on = set()
-    for uid, nm in present.items():
-        k = str(uid); now_on.add(k); names[k] = nm
-        add = gap if k in prev else gap / 2
-        if add:
-            day[k] = round(day.get(k, 0) + add, 1)
-    for k in prev - now_on:                                    # вышел между замерами
-        if gap:
-            day[k] = round(day.get(k, 0) + gap / 2, 1)
-    for old in sorted(days)[:-VT_KEEP_DAYS]:
-        days.pop(old, None)
-    keep = {u for d in days.values() for u in d}
-    return {'at': ts, 'days': days, 'names': {k: v for k, v in names.items() if k in keep or k in now_on},
-            'on': sorted(now_on)}
-
-
-def vt_top(vt, ts, tz, days=1, limit=10):
-    """Рейтинг за последние N дней (1 — сегодня): [{'id', 'name', 'sec', 'on'}], по убыванию времени."""
-    vt = vt or {}
-    today = vt_day(ts, tz)
-    want = {vt_day(ts - i * 86400, tz) for i in range(days)}
-    tot = {}
-    for day, users in (vt.get('days') or {}).items():
-        if day in want:
-            for k, v in users.items():
-                tot[k] = tot.get(k, 0) + v
-    on = set(str(x) for x in (vt.get('on') or []))
-    rows = [{'id': k, 'name': (vt.get('names') or {}).get(k, 'без имени'), 'sec': int(v), 'on': k in on} for k, v in tot.items() if v >= 1]
-    rows.sort(key=lambda r: (-r['sec'], r['name']))
-    return rows[:limit]
-
-
-def vt_hm(sec):
-    sec = int(sec)
-    return f'{sec // 3600}ч {sec % 3600 // 60:02d}м'
-
-
-SIMPLE_RESTART_MIN = 180
-
-
-def simplify(script):
-    """Режим облака: аккаунт сидит в видеочате, включает запись, раз в 180 минут сам завершает видеочат, создаёт новый и снова включает запись;
-    всё, что прислал Telegram, выкладывается в канал записей. Интервал не настраивается (владелец решил), всё остальное — как в скрипте:
-    Тролль Тайм, команды в видеочате, «перезагрузить», версия в описании. Название видеочата не меняется никогда."""
-    rec = script.get('record')
-    if isinstance(rec, dict):
-        rec['manage'] = True; rec['restartMin'] = SIMPLE_RESTART_MIN
-        rec['join'] = True; rec['audioRec'] = True
-        # всё, что не относится к записи, в облаке выключено (код записи переписан заново, версия 2)
-        rec['timer'] = False; rec['board'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
-        rec['bioVersion'] = False; rec['vt'] = False; rec['owners'] = []; rec['reportOwners'] = []
-    return script

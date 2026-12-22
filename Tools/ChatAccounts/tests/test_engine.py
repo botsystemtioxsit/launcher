@@ -105,42 +105,8 @@ class DropClientTests(T):
             disc = 0
             def is_connected(self): return True
             async def disconnect(self): C.disc += 1
-        e.clients['a'] = C(); e.locks['a'] = [None, 0]; e.joined.add(('a', '-100777'))
+        e.clients['a'] = C(); e.locks['a'] = [None, 0]; 
         self.run_(e, e.drop_client('a'))
-        self.assertEqual((e.clients, e.locks, e.joined), ({}, {}, set()))
+        self.assertEqual((e.clients, e.locks), ({}, {}))
         self.assertEqual(C.disc, 1)
         self.run_(e, e.drop_client('a'))                      # второй раз — ничего не ломается
-
-
-class VcParse(unittest.TestCase):
-    def test_commands(self):
-        P = rules.parse_vc_command
-        self.assertEqual(P('/mute @bob 30 флуд'), {'cmd': 'mute', 'target': '@bob', 'sec': 1800, 'reason': 'флуд'})
-        self.assertEqual(P('/mute 123456789 2 часа')['sec'], 7200)
-        self.assertEqual(P('мут @bob полчаса')['sec'], 1800)
-        self.assertEqual(P('/mute@Some_bot @bob 1д')['sec'], 86400)
-        self.assertEqual(P('/mute @bob')['sec'], 3600)
-        self.assertEqual(P('/mute @bob 999д')['sec'], 7 * 86400)                       # не дольше недели
-        self.assertEqual(P('/unmute @bob'), {'cmd': 'unmute', 'target': '@bob'})
-        self.assertEqual(P('размут 123456789')['cmd'], 'unmute')
-        self.assertEqual(P('/mutes'), {'cmd': 'list'})
-        self.assertEqual(P('/mute @bob абв')['cmd'], 'bad')
-        for x in ('мут', '/mute', 'мутить всех надо', 'муты', 'привет @bob', '/mute abc', ''): self.assertIsNone(P(x), x)
-
-
-class TitleText(unittest.TestCase):
-    def test_format_and_limits(self):
-        self.assertEqual(rules.timer_title('Эфир', 0, 10800), '⏳ До перезапуска 3:00 · Эфир')
-        self.assertEqual(rules.timer_title('Эфир', 5400, 10800), '⏳ До перезапуска 1:30 · Эфир')
-        self.assertEqual(rules.timer_title('Эфир', 90, 0), '⏱ Идёт 0:01 · Эфир')
-        self.assertEqual(rules.timer_title('Эфир', 20000, 10800), '⏳ До перезапуска 0:00 · Эфир')
-        self.assertEqual(rules.timer_title('', 60, 10800), '⏳ До перезапуска 2:59')
-        for base in ('', 'а' * 30, 'б' * 200):
-            for el in (0, 59, 3600, 99999):
-                t = rules.timer_title(base, el, 10800)
-                self.assertLessEqual(len(t), rules.TITLE_MAX)
-                self.assertTrue(t.startswith('⏳ До перезапуска'))     # счётчик спереди — не обрезается
-    def test_default_restart_is_three_hours(self):
-        s = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
-                            'record': {'enabled': True, 'target': '-100888', 'manage': True}})
-        self.assertEqual(s['record']['restartMin'], 180); self.assertTrue(s['record']['timer'])
