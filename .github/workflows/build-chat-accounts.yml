@@ -65,3 +65,29 @@ jobs:
           files: |
             Tools/ChatAccounts/dist/GhostShellChatAccounts.exe
             Tools/ChatAccounts/dist/GhostShellChatAccounts.exe.sha256
+
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Tools/ChatAccounts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install "telethon==1.45.0"
+      - name: Tests (Linux)
+        run: python -m unittest discover -s tests -v
+      - name: Server install script (local files, no service)
+        env:
+          GS_CA_NO_SERVICE: '1'
+        run: |
+          export GS_CA_BASE="file://$PWD" GS_CA_HOME="$RUNNER_TEMP/gca" GS_CA_DIR="$RUNNER_TEMP/gca-data"
+          sh install-server.sh
+          "$GS_CA_HOME/ghost-chat-accounts" list
+          timeout 12 "$GS_CA_HOME/ghost-chat-accounts" run > "$RUNNER_TEMP/run.txt" 2>&1 || true
+          cat "$RUNNER_TEMP/run.txt"
+          grep -q "режим сервера" "$RUNNER_TEMP/run.txt"
+          grep -q "Остановлено" "$RUNNER_TEMP/run.txt"
+

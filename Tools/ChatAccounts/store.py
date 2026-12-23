@@ -8,7 +8,15 @@ import sys
 import re
 from ctypes import wintypes
 
-DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'GhostShellChatAccounts')
+def _default_dir():
+    if os.environ.get('GS_CA_DIR'):
+        return os.environ['GS_CA_DIR']
+    if sys.platform == 'win32' or os.environ.get('APPDATA'):
+        return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'GhostShellChatAccounts')
+    return os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share'), 'GhostShellChatAccounts')
+
+
+DIR = _default_dir()
 ACC_RE = re.compile(r'^[\w .\-]{1,40}$', re.UNICODE)
 _ENTROPY = b'GhostShell.ChatAccounts.v1'
 
@@ -23,9 +31,8 @@ def _blob(b):
 
 def protect(data: bytes) -> bytes:
     if sys.platform != 'win32':
-        if os.environ.get('GS_ALLOW_PLAIN') == '1':   # только для проверок на не-Windows
-            return b'PLAIN:' + data
-        raise RuntimeError('шифрование входа доступно только в Windows')
+        # Linux (сервер): шифрования Windows нет — вход лежит открытым файлом, закрытым правами 0600 (только для вашего пользователя)
+        return b'PLAIN:' + data
     out = _Blob()
     if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(_blob(data)), None, ctypes.byref(_blob(_ENTROPY)), None, None, 0, ctypes.byref(out)):
         raise RuntimeError('Windows не смогла зашифровать вход')
@@ -37,9 +44,9 @@ def protect(data: bytes) -> bytes:
 
 def unprotect(data: bytes) -> bytes:
     if sys.platform != 'win32':
-        if os.environ.get('GS_ALLOW_PLAIN') == '1' and data.startswith(b'PLAIN:'):
+        if data.startswith(b'PLAIN:'):
             return data[6:]
-        raise RuntimeError('шифрование входа доступно только в Windows')
+        raise RuntimeError('этот вход создан в Windows и здесь не открывается: добавьте аккаунт заново на этом компьютере')
     out = _Blob()
     if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(_blob(data)), None, ctypes.byref(_blob(_ENTROPY)), None, None, 0, ctypes.byref(out)):
         raise RuntimeError('не удалось расшифровать вход (другой пользователь Windows?)')
@@ -51,13 +58,23 @@ def unprotect(data: bytes) -> bytes:
 
 def _path(*p):
     os.makedirs(DIR, exist_ok=True)
+    if sys.platform != 'win32':
+        try:
+            os.chmod(DIR, 0o700)
+        except OSError:
+            pass
     return os.path.join(DIR, *p)
 
 
 def _atomic_write(path, data: bytes):
     tmp = path + '.tmp'
-    with open(tmp, 'wb') as f:
-        f.write(data)
+    if sys.platform == 'win32':
+        with open(tmp, 'wb') as f:
+            f.write(data)
+    else:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # файл сразу закрыт для чужих
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
     os.replace(tmp, path)
 
 
@@ -83,6 +100,8 @@ def save_account(name, api_id, api_hash, phone, session):
     if not ACC_RE.match(name):
         raise ValueError('неверное имя аккаунта')
     os.makedirs(os.path.join(DIR, 'accounts'), exist_ok=True)
+    if sys.platform != 'win32':
+        os.chmod(os.path.join(DIR, 'accounts'), 0o700)
     secret = json.dumps({'apiHash': api_hash, 'session': session}).encode('utf-8')
     _atomic_write(_path('accounts', name + '.dat'), protect(secret))
     d = list_accounts()
