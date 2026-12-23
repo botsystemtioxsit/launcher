@@ -96,7 +96,6 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(server.cmd_import(p), 0)             # повтор не плодит копии
         self.assertEqual(len(store.load_json('scripts.json', [])), 1)
 
-    @unittest.skipIf(sys.platform == 'win32', 'права файлов — только Linux')
     def _json_session(self, lines, engine):
         import io, contextlib
         it = iter(lines)
@@ -146,6 +145,7 @@ class ServerTests(unittest.TestCase):
         code, ev = self._json_session(['не json'], self._login_engine([]))
         self.assertEqual(ev[0]['event'], 'error')
 
+    @unittest.skipIf(sys.platform == 'win32', 'права файлов — только Linux')
     def test_linux_store_files_are_private(self):
         store.save_account('acc', 1, 'a' * 32, '+1', 'сессия')
         mode = os.stat(os.path.join(self.tmp, 'accounts', 'acc.dat')).st_mode & 0o777

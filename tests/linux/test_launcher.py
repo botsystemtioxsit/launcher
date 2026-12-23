@@ -575,6 +575,7 @@ class T(unittest.TestCase):
         self._ca_env()
         self.assertEqual(self.m.ca_pids(), [])
 
+    @unittest.skipUnless(importlib.util.find_spec("telethon"), "нужен telethon (server.py его подключает)")
     def test_ca_json_import_runs_real_server_script(self):
         """Настоящий server.py из репозитория: import-json кладёт скрипт, пароль приходит строкой JSON."""
         self._ca_publish(); self._ca_env()
