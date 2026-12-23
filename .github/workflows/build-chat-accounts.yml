@@ -34,18 +34,16 @@ jobs:
           New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
           python -c "import app, rules; a = app.App(); a.update(); a.s_name.set('t'); a.update(); a._scr_collect(); a.destroy(); print('GUI ok')"
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --name GhostShellChatAccounts app.py
-      - name: Smoke test of the built exe (starts and closes)
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --name GhostShellChatAccounts app.py
+      - name: Smoke test of the built exe (video-call library loads)
         shell: pwsh
         env:
           GS_ALLOW_PLAIN: '1'
         run: |
-          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'appdata2'
-          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
-          $p = Start-Process -FilePath dist\GhostShellChatAccounts.exe -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "the exe closed right after start ($($p.ExitCode))" }
-          Stop-Process -Id $p.Id -Force
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-join.txt'
+          $p = Start-Process -FilePath dist\GhostShellChatAccounts.exe -ArgumentList '--selftest-join', $out -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out }
+          if ($p.ExitCode -ne 0 -or (Get-Content $out -Raw).Trim() -ne 'ok') { throw "selftest-join failed ($($p.ExitCode))" }
       - name: Checksum
         shell: pwsh
         run: |
@@ -76,7 +74,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install "telethon==1.45.0"
+      - run: pip install "telethon==1.45.0" "py-tgcalls==3.0.1" "pillow==11.1.0"
       - name: Tests (Linux)
         run: python -m unittest discover -s tests -v
       - name: Server install script (local files, no service)
