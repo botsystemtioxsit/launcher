@@ -9,15 +9,15 @@ import java.util.Locale;
 
 /** Экран «компьютер»: температура и загрузка процессора и видеокарты, память, график. Данные приходят по USB-модему. */
 final class PcDash {
-    private static final int BG = 0xFF070314;
-    private static final int CYAN = 0xFF00F0FF;
-    private static final int PINK = 0xFFFF2A9D;
-    private static final int GREEN = 0xFF3CFF9A;
-    private static final int YELLOW = 0xFFFCEE0A;
-    private static final int TEXT = 0xFFEAF8FF;
-    private static final int MUTED = 0xFFA08FE0;
+    private static final int BG = 0xFF12071F;
+    private static final int CYAN = 0xFFF5C542;
+    private static final int PINK = 0xFF8B5CF6;
+    private static final int GREEN = 0xFF00BF63;
+    private static final int YELLOW = 0xFFF5C542;
+    private static final int TEXT = 0xFFF7F2FF;
+    private static final int MUTED = 0xFFB8A8D8;
     private static final int CARD = 0x2A1A0B3C;
-    private static final int LINE = 0xFF4A22A0;
+    private static final int LINE = 0xFF3B2A5C;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();

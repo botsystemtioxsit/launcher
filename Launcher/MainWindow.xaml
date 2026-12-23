@@ -17,7 +17,7 @@
     </Grid.RowDefinitions>
 
     <!-- Верхняя полоса: название, аккаунт, свернуть / развернуть / закрыть -->
-    <Grid Grid.Row="0" Background="#1C1C1C">
+    <Grid Grid.Row="0" Background="#0D0516">
       <TextBlock Text="Ghost Shell Launcher" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Text}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
         <Button x:Name="TopAccount" Style="{StaticResource Pill}" Margin="0,8,10,8" Padding="12,0" Click="TopAccount_Click"/>
@@ -32,7 +32,7 @@
     </Grid>
 
     <!-- Плашка «вышла новая версия лаунчера» -->
-    <Border x:Name="UpdateBar" Grid.Row="1" Visibility="Collapsed" Background="#3A3300" BorderBrush="{DynamicResource Yellow}" BorderThickness="0,0,0,1" Padding="14,8">
+    <Border x:Name="UpdateBar" Grid.Row="1" Visibility="Collapsed" Background="#2B2208" BorderBrush="{DynamicResource Yellow}" BorderThickness="0,0,0,1" Padding="14,8">
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
         <TextBlock Text="&#xE74A;" Foreground="{DynamicResource Yellow}" FontFamily="{DynamicResource Icons}" Margin="0,0,10,0" VerticalAlignment="Center"/>
         <TextBlock x:Name="UpdateText" Foreground="{DynamicResource Yellow}" FontFamily="{DynamicResource Mono}" FontWeight="SemiBold" VerticalAlignment="Center"/>

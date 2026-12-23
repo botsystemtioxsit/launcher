@@ -25,16 +25,16 @@ import android.widget.Toast
 // Данные из базы и GitHub выводятся только как текст.
 class MainActivity : Activity() {
     companion object {
-        const val BG = 0xFF06050D.toInt()
-        const val PANEL = 0xFF0D0B1A.toInt()
-        const val PANEL2 = 0xFF15112B.toInt()
-        const val LINE = 0xFF2D2060.toInt()
-        const val TEXT = 0xFFE6F4FF.toInt()
-        const val MUTED = 0xFF8B86B8.toInt()
-        const val ACCENT = 0xFF00F0FF.toInt()
-        const val ON_ACCENT = 0xFF001418.toInt()
-        const val RED = 0xFFFF3366.toInt()
-        const val GREEN = 0xFF2CFF9A.toInt()
+        const val BG = 0xFF12071F.toInt()
+        const val PANEL = 0xFF1B0F2E.toInt()
+        const val PANEL2 = 0xFF261640.toInt()
+        const val LINE = 0xFF3B2A5C.toInt()
+        const val TEXT = 0xFFF7F2FF.toInt()
+        const val MUTED = 0xFFB8A8D8.toInt()
+        const val ACCENT = 0xFFF5C542.toInt()
+        const val ON_ACCENT = 0xFF12071F.toInt()
+        const val RED = 0xFFFF3131.toInt()
+        const val GREEN = 0xFF00BF63.toInt()
         const val REQUEST_TTL_MS = 5 * 60 * 1000L
     }
 
@@ -202,7 +202,7 @@ class MainActivity : Activity() {
         val ticker = Handler(Looper.getMainLooper())
         sv = screen { col ->
             col.addView(tv("Ghost Shell Launcher", 26f, TEXT, true))
-            col.addView(tv("создано нейросетью", 12f, 0xFFFF2A9D.toInt()), lp(4))
+            col.addView(tv("создано нейросетью", 12f, 0xFF8B5CF6.toInt()), lp(4))
             col.addView(tv("Войди в свой аккаунт — тот же, что в игре и админ-панели.", 14f, MUTED), lp(4))
 
             // Что сейчас происходит — сразу под заголовком, чтобы было видно: запрос отправлен, идёт ожидание
@@ -558,7 +558,7 @@ class MainActivity : Activity() {
         rows.forEach { box.addView(appCard(it), lp(10)) }
         val downloads = Catalog.downloads.filter { "android" in it.os }
         if (downloads.isNotEmpty()) {
-            box.addView(tv("ДОПОЛНИТЕЛЬНО", 12f, 0xFFFF2A9D.toInt(), true), lp(20))
+            box.addView(tv("ДОПОЛНИТЕЛЬНО", 12f, 0xFF8B5CF6.toInt(), true), lp(20))
             box.addView(tv("Эти программы лаунчер сам не ставит — он даёт файл для скачивания.", 13f, MUTED), lp(4))
             downloads.forEach { box.addView(downloadCard(it), lp(10)) }
         }

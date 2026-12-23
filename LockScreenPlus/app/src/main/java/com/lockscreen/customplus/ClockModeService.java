@@ -54,7 +54,7 @@ public class ClockModeService extends Service implements SensorEventListener {
         }
         PendingIntent pi = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("Режим часов включён")
                 .setContentText("Положите телефон на бок — откроются часы")
                 .setContentIntent(pi)

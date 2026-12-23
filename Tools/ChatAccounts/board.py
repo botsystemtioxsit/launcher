@@ -11,9 +11,10 @@ BW, BH = 1280, 720                 # размер, в котором рисуе�
 FPS = 1
 N_FRAMES = 60                      # минута на файл
 
-BG = (11, 10, 16); CARD = (20, 18, 28); CARD2 = (26, 24, 37); LINE = (37, 34, 58)
-INK = (241, 239, 248); MUTE = (139, 135, 166); DIM = (93, 90, 120)
-YELLOW = (245, 194, 66); GREEN = (79, 209, 139); ICE = (127, 180, 255); RED = (255, 77, 94)
+# цвета владельца: тёмный #12071F, жёлтый #F5C542, фиолетовый #8B5CF6, красный #FF3131, зелёный #00BF63
+BG = (18, 7, 31); CARD = (27, 15, 46); CARD2 = (38, 22, 64); LINE = (59, 42, 92)
+INK = (247, 242, 255); MUTE = (184, 168, 216); DIM = (123, 105, 165)
+YELLOW = (245, 197, 66); GREEN = (0, 191, 99); ICE = (139, 92, 246); RED = (255, 49, 49)
 TG = [((255, 136, 94), (255, 81, 106)), ((255, 205, 106), (255, 168, 92)), ((130, 177, 255), (102, 95, 255)),
       ((160, 222, 126), (84, 203, 104)), ((83, 237, 214), (40, 201, 183)), ((114, 213, 253), (42, 158, 241)), ((224, 162, 243), (214, 105, 237))]
 FONT_DIRS = ['/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu', '/usr/share/fonts/TTF', '/Library/Fonts', 'C:/Windows/Fonts']
@@ -83,7 +84,7 @@ def _avatar(draw, cx, cy, r, name, key, on):
     draw.text((cx, cy + 1), ch, font=font(int(r * 0.95), True), fill=(255, 255, 255), anchor='mm')
     px, py, d = cx + r * 0.72, cy + r * 0.72, 6
     draw.ellipse((px - d - 2, py - d - 2, px + d + 2, py + d + 2), fill=CARD)
-    draw.ellipse((px - d, py - d, px + d, py + d), fill=GREEN if on else (85, 82, 110))
+    draw.ellipse((px - d, py - d, px + d, py + d), fill=GREEN if on else (91, 75, 125))
 
 
 def _clock(ts, tz):
@@ -127,11 +128,11 @@ def render_base(data):
         r = rows[i]
         d.rounded_rectangle((x0, y, x0 + 58, y + rh), radius=6, fill=YELLOW if i == 0 else CARD2)
         d.rectangle((x0 + 40, y, x0 + 58, y + rh), fill=YELLOW if i == 0 else CARD2)
-        d.text((x0 + 29, y + rh // 2), str(i + 1), font=font(22, True), fill=(26, 20, 5) if i == 0 else MUTE, anchor='mm')
+        d.text((x0 + 29, y + rh // 2), str(i + 1), font=font(22, True), fill=(18, 7, 31) if i == 0 else MUTE, anchor='mm')
         _avatar(d, x0 + 58 + 14 + 21, y + rh // 2 - 1, 21, r['name'], r.get('id', i), r.get('on'))
         d.text((x0 + 58 + 14 + 42 + 14, y + rh // 2 - 1), fit(d, r['name'], font(22, True), 400), font=font(22, True), fill=INK, anchor='lm')
         bar_w = max(4, int((wl - 58) * r['sec'] / top_sec))
-        d.rectangle((x0 + 58, y + rh - 4, x0 + 58 + bar_w, y + rh - 1), fill=GREEN if r.get('on') else (54, 50, 79))
+        d.rectangle((x0 + 58, y + rh - 4, x0 + 58 + bar_w, y + rh - 1), fill=GREEN if r.get('on') else (59, 42, 92))
     # правая колонка: неделя и месяц
     xr, wr = 880, 360
 
@@ -182,7 +183,7 @@ def render_frame(base, data, i):
     d.rounded_rectangle((xr, y, xr + wr, y + 152), radius=6, fill=CARD)
     d.rectangle((xr, y + 4, xr + 3, y + 148), fill=GREEN if rec.get('on') else DIM)
     if rec.get('on'):
-        d.ellipse((xr + 16, y + 15, xr + 27, y + 26), fill=RED if i % 2 == 0 else (110, 40, 50))
+        d.ellipse((xr + 16, y + 15, xr + 27, y + 26), fill=RED if i % 2 == 0 else (130, 30, 40))
         d.text((xr + 36, y + 11), 'ЗАПИСЬ ИДЁТ', font=font(16, True), fill=GREEN)
     else:
         d.text((xr + 16, y + 11), 'ЗАПИСИ НЕТ', font=font(16, True), fill=MUTE)

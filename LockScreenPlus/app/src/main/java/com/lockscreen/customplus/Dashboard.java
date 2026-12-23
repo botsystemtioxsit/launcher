@@ -16,15 +16,15 @@ import java.util.Locale;
  * Рисуется целиком кодом, подстраивается под вертикальный и боковой экран.
  */
 final class Dashboard {
-    private static final int BG = 0xFF070314;
-    private static final int CYAN = 0xFF00F0FF;
-    private static final int PINK = 0xFFFF2A9D;
-    private static final int GREEN = 0xFF3CFF9A;
-    private static final int YELLOW = 0xFFFCEE0A;
-    private static final int TEXT = 0xFFEAF8FF;
-    private static final int MUTED = 0xFFA08FE0;
+    private static final int BG = 0xFF12071F;
+    private static final int CYAN = 0xFFF5C542;
+    private static final int PINK = 0xFF8B5CF6;
+    private static final int GREEN = 0xFF00BF63;
+    private static final int YELLOW = 0xFFF5C542;
+    private static final int TEXT = 0xFFF7F2FF;
+    private static final int MUTED = 0xFFB8A8D8;
     private static final int CARD = 0x2A1A0B3C;
-    private static final int LINE = 0xFF4A22A0;
+    private static final int LINE = 0xFF3B2A5C;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
@@ -101,14 +101,14 @@ final class Dashboard {
         // бегущая светлая полоса
         float sweep = ((now / 18) % (H + 200)) - 100;
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0x0A00F0FF);
+        p.setColor(0x0AF5C542);
         c.drawRect(0, sweep, W, sweep + u * 6f, p);
     }
 
     private void drawHeader(Canvas c, float x, float y, float w, float u, long now, StatsHub.Snap s) {
         boolean pulse = (now / 600) % 2 == 0;
         p.setStyle(Paint.Style.FILL);
-        p.setColor(s.usbData ? (pulse ? GREEN : 0xFF1E7A4E) : (pulse ? YELLOW : 0xFF7A7410));
+        p.setColor(s.usbData ? (pulse ? GREEN : 0xFF0B6B3A) : (pulse ? YELLOW : 0xFF8A6D1F));
         c.drawCircle(x + u * 1.3f, y + u * 2f, u * 1.1f, p);
         String t = s.usbData ? "USB · ПОДКЛЮЧЕНО К КОМПЬЮТЕРУ" : "USB · ПИТАНИЕ";
         text(c, t, x + u * 3.4f, y + u * 3.1f, u * 2.9f, CYAN, label, Paint.Align.LEFT);

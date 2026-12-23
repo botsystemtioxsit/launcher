@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.0"
+VERSION = "1.78.1"
 
 APP = {
     "id": "terminal",
@@ -1214,7 +1214,7 @@ def check_everything(cat):
 
 # ---------------------------------------------------------------- Chat Accounts: то же окно, что .exe в Windows (из Tools/ChatAccounts)
 CA_FILES = ["app.py", "engine.py", "rules.py", "store.py", "version.py", "picture.py", "board.py", "bundle.py"]
-CA_ASSETS = ["ghost.png", "wordmark.png"]
+CA_ASSETS = ["ghost.png", "wordmark.png", "ca.png"]
 CA_OLD_UNIT = "ghost-chat-accounts.service"      # фоновая служба версий 1.75–1.76: убираем при установке и удалении
 
 
@@ -1755,65 +1755,65 @@ USAGE = """Ghost Shell Launcher %s (Linux)
 
 CSS = b"""
 * { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; }
-window { background-color: #272727; }
-label { color: #FFFFFF; font-size: 14px; }
-headerbar { background-image: none; background-color: #1C1C1C; border: none; box-shadow: none; min-height: 44px; padding: 0 6px; }
+window { background-color: #12071F; }
+label { color: #F7F2FF; font-size: 14px; }
+headerbar { background-image: none; background-color: #0D0516; border: none; box-shadow: none; min-height: 44px; padding: 0 6px; }
 headerbar label { font-size: 12px; }
 headerbar button.titlebutton { background-image: none; background-color: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 30px; padding: 0; border-radius: 4px; }
-headerbar button.titlebutton:hover { background-color: #333333; }
-headerbar button.titlebutton.close:hover { background-color: #C42B1C; }
-.sidebar { background-color: #202020; padding: 18px 12px 14px 12px; }
+headerbar button.titlebutton:hover { background-color: #261640; }
+headerbar button.titlebutton.close:hover { background-color: #FF3131; }
+.sidebar { background-color: #0D0516; padding: 18px 12px 14px 12px; }
 .brand { font-size: 14px; font-weight: 600; }
 .navbtn { background-image: none; background-color: transparent; border: none; box-shadow: none; border-radius: 4px; padding: 9px 10px; }
-.navbtn:hover { background-color: #2B2B2B; }
-.navbtn.selected { background-color: #333333; }
-.navbtn:disabled label { color: #6A6A6A; }
-.glyph { color: #60CDFF; font-size: 15px; }
-.navbtn:disabled .glyph { color: #3E5560; }
+.navbtn:hover { background-color: #1B0F2E; }
+.navbtn.selected { background-color: #261640; }
+.navbtn:disabled label { color: #6B5F8A; }
+.glyph { color: #F5C542; font-size: 15px; }
+.navbtn:disabled .glyph { color: #4B3A75; }
 .page-title { font-size: 22px; font-weight: 600; }
-.muted { color: #9D9D9D; font-size: 13px; }
-.small { color: #9D9D9D; font-size: 12px; }
-.name { color: #FFFFFF; font-size: 17px; font-weight: 600; }
-.tile { background-color: #2D2D2D; border: 1px solid #3A3A3A; border-radius: 8px; }
-.tile:hover { border-color: #4F6F80; }
-.bigglyph { color: #60CDFF; font-size: 120px; opacity: 0.12; margin: -18px -22px 0 0; }
+.muted { color: #B8A8D8; font-size: 13px; }
+.small { color: #B8A8D8; font-size: 12px; }
+.name { color: #F7F2FF; font-size: 17px; font-weight: 600; }
+.tile { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; }
+.tile:hover { border-color: #8B5CF6; }
+.bigglyph { color: #F5C542; font-size: 120px; opacity: 0.12; margin: -18px -22px 0 0; }
 .tile button { padding: 6px 12px; font-size: 13px; }
 .tile button label { font-size: 13px; }
-.chip { border: 1px solid #6B6B6B; border-radius: 4px; padding: 3px 12px; font-size: 12px; }
-.chip-ok { border-color: #6CCB5F; color: #6CCB5F; }
-.chip-new { background-color: #FCE100; border-color: #FCE100; color: #000000; font-weight: 600; }
-.ok { color: #6CCB5F; }
-.warn { color: #FCE100; }
-.bad { color: #FF99A4; }
-.updbar { background-color: #3A3300; border-bottom: 1px solid #FCE100; padding: 8px 14px; }
-.updtext { color: #FCE100; font-weight: 600; }
-.toast { background-color: #333333; border: 1px solid #454545; border-radius: 8px; padding: 10px 18px; }
-button { background-image: none; background-color: #333333; color: #FFFFFF; border: 1px solid #454545; border-radius: 4px; padding: 7px 16px; box-shadow: none; text-shadow: none; }
-button label { color: #FFFFFF; }
-button:hover { background-color: #3C3C3C; border-color: #606060; }
-button:disabled, button:disabled label { color: #7A7A7A; background-color: #2B2B2B; border-color: #3A3A3A; }
-button.primary { background-color: #60CDFF; border-color: #60CDFF; }
-button.primary label { color: #000000; font-weight: 600; }
-button.primary:hover { background-color: #8AD9FF; border-color: #8AD9FF; }
-button.primary:disabled { background-color: #2B3C44; border-color: #2B3C44; }
-button.primary:disabled label { color: #7A7A7A; }
-button.danger { background-color: #3A2A2C; border-color: #6A3A3E; }
-button.danger label { color: #FF99A4; }
-button.danger:hover { background-color: #47292D; }
-button.warn { background-color: #FCE100; border-color: #FCE100; }
-button.warn label { color: #000000; font-weight: 600; }
-button.warn:hover { background-color: #FFEC4D; }
+.chip { border: 1px solid #6B58A0; border-radius: 4px; padding: 3px 12px; font-size: 12px; }
+.chip-ok { border-color: #00BF63; color: #00BF63; }
+.chip-new { background-color: #F5C542; border-color: #F5C542; color: #12071F; font-weight: 600; }
+.ok { color: #00BF63; }
+.warn { color: #F5C542; }
+.bad { color: #FF3131; }
+.updbar { background-color: #2B2208; border-bottom: 1px solid #F5C542; padding: 8px 14px; }
+.updtext { color: #F5C542; font-weight: 600; }
+.toast { background-color: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 10px 18px; }
+button { background-image: none; background-color: #261640; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 4px; padding: 7px 16px; box-shadow: none; text-shadow: none; }
+button label { color: #F7F2FF; }
+button:hover { background-color: #31205A; border-color: #5B4A8A; }
+button:disabled, button:disabled label { color: #7D6EA3; background-color: #1B0F2E; border-color: #3B2A5C; }
+button.primary { background-color: #F5C542; border-color: #F5C542; }
+button.primary label { color: #12071F; font-weight: 600; }
+button.primary:hover { background-color: #FFD66B; border-color: #FFD66B; }
+button.primary:disabled { background-color: #3A2F14; border-color: #3A2F14; }
+button.primary:disabled label { color: #7D6EA3; }
+button.danger { background-color: #3A1220; border-color: #7A2330; }
+button.danger label { color: #FF3131; }
+button.danger:hover { background-color: #4A1626; }
+button.warn { background-color: #F5C542; border-color: #F5C542; }
+button.warn label { color: #12071F; font-weight: 600; }
+button.warn:hover { background-color: #FFD66B; }
 button.flat { background-color: transparent; border-color: transparent; }
-button.flat:hover { background-color: #333333; }
-progressbar trough { background-color: #3A3A3A; min-height: 4px; border-radius: 2px; border: none; }
-progressbar progress { background-color: #60CDFF; min-height: 4px; border-radius: 2px; border: none; }
-scrollbar slider { background-color: #4A4A4A; border-radius: 4px; min-width: 6px; }
-.dl-card { background-color: #2D2D2D; border: 1px solid #3A3A3A; border-radius: 8px; padding: 16px; }
-.dl-icon { background-color: #343434; border-radius: 8px; }
-.dl-icon label { color: #60CDFF; font-size: 44px; }
-.pill { background-color: #FFFFFF; color: #000000; border-radius: 18px; padding: 6px 20px; font-size: 14px; }
-.bar { background-color: #60CDFF; border-radius: 1px; }
-.barbox { background-color: #2A3A44; border-radius: 4px; }
+button.flat:hover { background-color: #261640; }
+progressbar trough { background-color: #3B2A5C; min-height: 4px; border-radius: 2px; border: none; }
+progressbar progress { background-color: #F5C542; min-height: 4px; border-radius: 2px; border: none; }
+scrollbar slider { background-color: #4B3A75; border-radius: 4px; min-width: 6px; }
+.dl-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; padding: 16px; }
+.dl-icon { background-color: #261640; border-radius: 8px; }
+.dl-icon label { color: #F5C542; font-size: 44px; }
+.pill { background-color: #F5C542; color: #12071F; border-radius: 18px; padding: 6px 20px; font-size: 14px; }
+.bar { background-color: #F5C542; border-radius: 1px; }
+.barbox { background-color: #3B2A5C; border-radius: 4px; }
 """
 
 
