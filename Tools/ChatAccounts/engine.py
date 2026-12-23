@@ -28,6 +28,8 @@ LOGIN_TIMEOUT_S = 45
 def explain(exc):
     """Понятная причина по-русски вместо технической ошибки."""
     n = type(exc).__name__
+    if n == 'error' and 'format requires' in str(exc):
+        return rules.api_id_problem('9' * 11)
     table = {
         'ApiIdInvalidError': 'api_id или api_hash неверные. Проверьте их на my.telegram.org → API development tools.',
         'PhoneNumberInvalidError': 'Номер телефона неверный. Проверьте код страны и цифры.',
@@ -104,6 +106,9 @@ class Engine:
 
     # ---------- вход в аккаунт ----------
     async def login_send_code(self, name, api_id, api_hash, phone):
+        why = rules.api_id_problem(api_id)
+        if why:
+            raise RuntimeError(why)
         old = self.pending.pop(name, None)
         if old:
             try:

@@ -268,6 +268,21 @@ def extract_code(text):
     return m.group(1) if m else ''
 
 
+API_ID_MAX = 2147483647
+
+
+def api_id_problem(v):
+    """Пустая строка — api_id годится; иначе понятная причина. Настоящий api_id — число не больше 2 147 483 647
+    (обычно 7–8 цифр); длиннее — это, скорее всего, номер телефона или другое поле."""
+    t = str(v or '').strip()
+    if not t.isdigit():
+        return 'api_id — это число (обычно 7–8 цифр) с my.telegram.org.'
+    if int(t) > API_ID_MAX:
+        return ('В поле api_id слишком длинное число — похоже, вставлен номер телефона или не то поле. '
+                'api_id — короткое число (обычно 7–8 цифр) с my.telegram.org → API development tools; номер телефона вводится отдельно.')
+    return ''
+
+
 def extract_api(text):
     """Из вставленного текста достаёт api_id (5–10 цифр) и api_hash (32 hex). Пустая строка — не нашлось."""
     t = str(text or '')
@@ -275,7 +290,10 @@ def extract_api(text):
     api_hash = h.group(1).lower() if h else ''
     rest = t.replace(api_hash, ' ') if api_hash else t
     i = re.search(r'(?:api[_ ]?id\D{0,6})?(?<!\d)(\d{5,10})(?!\d)', rest, re.I)
-    return (i.group(1) if i else ''), api_hash
+    api_id = i.group(1) if i else ''
+    if api_id and int(api_id) > API_ID_MAX:            # 10 цифр бывает и у номера телефона — это не api_id
+        api_id = ''
+    return api_id, api_hash
 
 
 def split_phone(text):

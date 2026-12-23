@@ -99,3 +99,13 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError): store.load_secret('../x')
         store.forget_account('main'); self.assertNotIn('main', store.list_accounts())
 
+
+class ApiIdTests(unittest.TestCase):
+    def test_phone_number_is_not_api_id(self):
+        self.assertTrue(rules.api_id_problem('4915112345678'))
+        self.assertEqual(rules.api_id_problem('12345678'), '')
+        self.assertTrue(rules.api_id_problem('2147483648'))
+
+    def test_extract_api_ignores_too_long_numbers(self):
+        self.assertEqual(rules.extract_api('+4915112345678 ' + 'a' * 32), ('', 'a' * 32))
+
