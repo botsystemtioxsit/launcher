@@ -82,7 +82,7 @@ class ServerTests(unittest.TestCase):
 
     def test_garbage_scripts_file_does_not_crash(self):
         self._accounts('acc')
-        with open(os.path.join(self.tmp, 'scripts.json'), 'w') as f:
+        with open(os.path.join(self.tmp, 'scripts.json'), 'w', encoding='utf-8') as f:
             f.write('{"это": "не список"}')
         self.assertEqual(server.load_valid(self.log), [])
 

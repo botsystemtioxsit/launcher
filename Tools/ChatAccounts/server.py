@@ -21,6 +21,13 @@ import store
 from engine import Engine, explain
 from version import VERSION
 
+for _st in (sys.stdout, sys.stderr):       # консоль Windows бывает в cp1252/cp866: русский текст не должен ронять программу
+    try:
+        if _st is not None and (getattr(_st, 'encoding', '') or '').lower().replace('-', '') != 'utf8':
+            _st.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 LOG_MAX = 1_000_000           # журнал в файле не растёт дальше ~1 МБ (старая половина отрезается)
 RELOAD_S = 10
 
