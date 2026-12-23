@@ -531,8 +531,12 @@ class T(unittest.TestCase):
         for n in self.m.CA_FILES:
             self.assertTrue(os.path.isfile(os.path.join(self.m.ca_dir(), n)), n)
         self.assertTrue(os.path.isfile(os.path.join(self.m.ca_dir(), "assets", "ghost.png")))
+        exe, desk = self.m.ca_shortcut_paths()                          # команда и ярлык в меню — окно открывается и без лаунчера
+        self.assertTrue(os.access(exe, os.X_OK)); self.assertIn("app.py", open(exe).read())
+        self.assertIn("Ghost Shell Chat Accounts", open(desk).read())
         self.m.ca_remove()
         self.assertFalse(os.path.exists(self.m.ca_dir())); self.assertEqual(self.m.ca_state(), "none")
+        self.assertFalse(os.path.exists(exe)); self.assertFalse(os.path.exists(desk))
 
     def test_ca_install_removes_old_service_and_server(self):
         """Обновление с 1.75–1.76: старая служба и server.py исчезают, иначе она и окно держали бы один вход."""
@@ -562,6 +566,36 @@ class T(unittest.TestCase):
         self.assertTrue(self.m.ca_window_open(on_closed=done.set))
         self.assertTrue(done.wait(10))
 
+    def test_ca_diagnose_names_the_reason_and_fix(self):
+        why, fix = self.m.ca_diagnose(1, "ModuleNotFoundError: No module named 'tkinter'")
+        self.assertIn("Tk", why); self.assertEqual(fix, "sudo apt install -y python3-tk")
+        why, fix = self.m.ca_diagnose(1, "_tkinter.TclError: no display name and no $DISPLAY environment variable")
+        self.assertIn("экрану", why); self.assertEqual(fix, "")
+        why, fix = self.m.ca_diagnose(1, "ModuleNotFoundError: No module named 'telethon'")
+        self.assertIn("telethon", why); self.assertIn("Обновить", why)
+        why, fix = self.m.ca_diagnose(3, "что-то странное")
+        self.assertIn("код 3", why)
+
+    def test_ca_window_that_crashes_shows_why(self):
+        """Окно упало при запуске: причина и конец журнала window.log попадают в сообщение, а не пропадают."""
+        self._ca_publish(); self._ca_env()
+        os.environ["DISPLAY"] = ":99"
+        self.m.ca_install()
+        d = self.m.ca_dir()
+        open(os.path.join(d, "app.py"), "w").write("import nonexistent_gs_library\n")
+        py = os.path.join(d, "venv", "bin", "python")
+        if os.path.lexists(py):
+            os.remove(py)
+        with open(py, "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(py, 0o755)
+        with self.assertRaises(self.m.LauncherError) as cm:
+            self.m.ca_window_open()
+        msg = str(cm.exception)
+        self.assertIn("nonexistent_gs_library", msg)
+        self.assertIn("window.log", msg)
+        self.assertTrue(os.path.isfile(self.m.ca_window_log()))
+
     def test_ca_window_explains_missing_tk_and_display(self):
         self._ca_publish(); self._ca_env()
         self.m.ca_install()
@@ -575,6 +609,7 @@ class T(unittest.TestCase):
         with self.assertRaises(self.m.LauncherError) as cm:
             self.m.ca_window_open()
         self.assertIn("python3-tk", str(cm.exception))
+        self.assertEqual(cm.exception.fix, "sudo apt install -y python3-tk")
 
     def test_ca_install_refuses_bad_download_and_keeps_nothing_half(self):
         self._ca_publish(); self._ca_env()
