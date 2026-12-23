@@ -20,3 +20,16 @@
 
 Проверка: `pip install telethon && python -m unittest discover -s tests`. Сборка `.exe` — workflow `build-chat-accounts.yml`.
 
+## Режим «сервер» — старый ноутбук, который просто работает (2.4.0)
+Без окна: те же скрипты, тот же движок. Подходит для Linux (мини-ПК, старый ноутбук, VPS) и для Windows.
+
+**Linux — одна команда** (ставит файлы в `~/ghost-chat-accounts`, окружение Python и службу, которая стартует сама и перезапускается после сбоев):
+
+    curl -fsSL https://raw.githubusercontent.com/botsystemtioxsit/launcher/main/Tools/ChatAccounts/install-server.sh | sh
+
+Дальше: `~/ghost-chat-accounts/ghost-chat-accounts add основной` (api_id и api_hash с my.telegram.org, номер, код из Telegram), затем `… import файл.json` (скрипт можно сделать в окне программы на Windows, «Экспорт»). `… list` — что настроено, `… status` — журнал. Файл `scripts.json` перечитывается каждые 10 секунд, перезапускать ничего не нужно. Чтобы служба жила, пока вы не вошли в систему: `sudo loginctl enable-linger $USER`; ноутбуку не давать засыпать при закрытой крышке (`HandleLidSwitch=ignore` в `/etc/systemd/logind.conf`).
+
+**Windows:** `GhostShellChatAccounts.exe --run` — запуск без окна (журнал в `%APPDATA%\GhostShellChatAccounts\server.log`). Ярлык с этим ключом в папке «Автозагрузка» (`Win+R` → `shell:startup`) — и скрипты стартуют вместе с компьютером. Аккаунты и скрипты — те, что настроены в окне.
+
+Вход аккаунта на Linux лежит файлом с правами 0600 (шифрования Windows там нет): не копируйте папку `~/.local/share/GhostShellChatAccounts` на чужие компьютеры. **Один и тот же вход нельзя держать на двух компьютерах сразу** — Telegram разорвёт его; на ноутбуке добавляйте аккаунт заново (`add`). Записи видеочата здесь нет (удалена в 2.1.0).
+

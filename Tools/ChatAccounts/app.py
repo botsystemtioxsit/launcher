@@ -478,4 +478,7 @@ class App(tk.Tk):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] in ('--run', '--server'):      # без окна: для ноутбука-сервера (ярлык в «Автозагрузке» Windows)
+        import server
+        sys.exit(server.main(['run']))
     App().mainloop()
