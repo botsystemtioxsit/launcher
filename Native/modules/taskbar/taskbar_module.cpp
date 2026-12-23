@@ -143,10 +143,10 @@ void TaskbarModule::drawPreview(sp::Gfx& g) {
 void TaskbarModule::drawPreview() { if (canvas_.ready()) imageFit((ImTextureID)(intptr_t)canvas_.srv(), 640, 190); }
 
 void TaskbarModule::drawPanel() {
-    ImGui::PushFont(mono()); ImGui::PushStyleColor(ImGuiCol_Text, rgb(255, 255, 255)); ImGui::TextUnformatted(L("Панель")); ImGui::PopStyleColor(); ImGui::PopFont();
+    ImGui::PushFont(mono()); ImGui::PushStyleColor(ImGuiCol_Text, rgb(247, 242, 255)); ImGui::TextUnformatted(L("Панель")); ImGui::PopStyleColor(); ImGui::PopFont();
     note("Панель задач Windows 11 по-своему: плавающая, «вкладка» или острова под значками. Выберите форму, посмотрите на предпросмотре и нажмите «Применить». Пока не нажали, с панелью ничего не происходит.");
     std::string un = Engine::unavailableReason();
-    if (!un.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(252, 225, 0)); ImGui::TextWrapped("%s", L(un.c_str())); ImGui::PopStyleColor(); }
+    if (!un.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, rgb(245, 197, 66)); ImGui::TextWrapped("%s", L(un.c_str())); ImGui::PopStyleColor(); }
     ImGui::Spacing();
     if (beginCard("1. Форма панели")) {
         static const char* shapes[] = {"Обычная", "Плавающая", "Острова", "Вкладка", "Вкладки-острова"};
@@ -176,7 +176,7 @@ void TaskbarModule::drawPanel() {
         }
     }
     endCard();
-    ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Button, rgb(245, 197, 66)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(18, 7, 31));
     if (ImGui::Button(L("Применить"))) apply();
     ImGui::PopStyleColor(2);
     ImGui::SameLine();

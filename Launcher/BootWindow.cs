@@ -98,9 +98,9 @@ class BootWindow : Window
 
     Border Plate(UIElement child, string stroke = "Accent") => new()
     {
-        Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x0D, 0x08, 0x21)), BorderBrush = Res(stroke), BorderThickness = new Thickness(1),
+        Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x12, 0x07, 0x1F)), BorderBrush = Res(stroke), BorderThickness = new Thickness(1),
         Padding = new Thickness(22), Child = child,
-        Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0, 0xF0, 0xFF), BlurRadius = 18, ShadowDepth = 0, Opacity = 0.35 },
+        Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0xF5, 0xC5, 0x42), BlurRadius = 18, ShadowDepth = 0, Opacity = 0.35 },
     };
 
     async Task Run()

@@ -97,8 +97,8 @@ async function applyWebrtc(s) {
 }
 
 async function applyBadge(s) {
-  await chrome.action.setBadgeBackgroundColor({ color: '#FF2A9D' });
-  if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: '#06050D' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#F5C542' });
+  if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: '#12071F' });
   await chrome.action.setBadgeText({ text: s.enabled ? s.cc : '' });
   const ui = ['ru', 'en', 'de'].includes(s.uiLang) ? s.uiLang : (() => { try { const l = String(chrome.i18n.getUILanguage()).slice(0, 2).toLowerCase(); return ['ru', 'uk', 'be', 'kk'].includes(l) ? 'ru' : l === 'de' ? 'de' : 'en'; } catch (e) { return 'ru'; } })();
   const now = { ru: 'сейчас', en: 'now', de: 'jetzt' }[ui], off = { ru: 'выключено', en: 'off', de: 'aus' }[ui];

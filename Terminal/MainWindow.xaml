@@ -3,12 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         Title="Ghost Shell Terminal" Width="1280" Height="800" MinWidth="420" MinHeight="500"
-        Background="#0E1013" FontFamily="Segoe UI" FontSize="14" WindowStartupLocation="CenterScreen">
-  <Grid Background="#0E1013">
+        Background="#12071F" FontFamily="Segoe UI" FontSize="14" WindowStartupLocation="CenterScreen">
+  <Grid Background="#12071F">
     <wv2:WebView2 x:Name="Web" Visibility="Hidden"/>
-    <TextBlock x:Name="Loading" Text="Загрузка панели…" Foreground="#8D8DA3" FontSize="15" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+    <TextBlock x:Name="Loading" Text="Загрузка панели…" Foreground="#B8A8D8" FontSize="15" VerticalAlignment="Center" HorizontalAlignment="Center"/>
     <StackPanel x:Name="Problem" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460">
-      <TextBlock x:Name="ProblemText" Foreground="#ECECF3" FontSize="15" TextWrapping="Wrap" Margin="0,0,0,16"/>
+      <TextBlock x:Name="ProblemText" Foreground="#F7F2FF" FontSize="15" TextWrapping="Wrap" Margin="0,0,0,16"/>
       <StackPanel Orientation="Horizontal">
         <Button x:Name="RetryBtn" Content="Повторить" Style="{StaticResource Primary}" Padding="16,8" Click="Retry_Click"/>
         <Button x:Name="RuntimeBtn" Content="Скачать компонент Edge WebView2" Style="{StaticResource Ghost}" Padding="16,8" Margin="10,0,0,0" Click="Runtime_Click" Visibility="Collapsed"/>

@@ -19,7 +19,7 @@ REC_NOTE = ('Как это работает: когда в выбранном ч
             'видеочат не пустует, запись идёт. Экран не показывается. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
-BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
+BG, FG, ACC = '#12071f', '#f7f2ff', '#f5c542'
 
 
 def _setup_log():
@@ -36,6 +36,12 @@ class App(tk.Tk):
         super().__init__()
         _setup_log()
         self.title(f'Ghost Shell · Chat Accounts {VERSION}')
+        try:                        # значок окна (на Linux и в панели задач): логотип CA
+            here = getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__file__))
+            self._icon = tk.PhotoImage(file=os.path.join(here, 'assets', 'ca.png'))
+            self.iconphoto(True, self._icon)
+        except Exception:
+            pass
         self.geometry('900x720')
         self.configure(bg=BG)
         self.q = queue.Queue()      # строки журнала
@@ -49,14 +55,14 @@ class App(tk.Tk):
             st.theme_use('clam')
         except tk.TclError:
             pass
-        st.configure('.', background=BG, foreground=FG, fieldbackground='#1a1030')
+        st.configure('.', background=BG, foreground=FG, fieldbackground='#1b0f2e')
         st.configure('TNotebook', background=BG)
-        st.configure('TNotebook.Tab', background='#1a1030', foreground=FG, padding=(14, 6))
-        st.map('TNotebook.Tab', background=[('selected', '#2a1a55')], foreground=[('selected', ACC)])
-        st.configure('TButton', background='#2a1a55', foreground=FG, padding=6)
+        st.configure('TNotebook.Tab', background='#1b0f2e', foreground=FG, padding=(14, 6))
+        st.map('TNotebook.Tab', background=[('selected', '#31205a')], foreground=[('selected', ACC)])
+        st.configure('TButton', background='#31205a', foreground=FG, padding=6)
         st.configure('TLabel', background=BG, foreground=FG)
         st.configure('TCheckbutton', background=BG, foreground=FG)
-        st.configure('Dim.TLabel', foreground='#a08fe0')
+        st.configure('Dim.TLabel', foreground='#b8a8d8')
         ttk.Label(self, text=NOT_DOING, style='Dim.TLabel', wraplength=860, justify='left').pack(fill='x', padx=12, pady=(8, 2))
         nb = ttk.Notebook(self)
         nb.pack(fill='both', expand=True, padx=10, pady=8)
@@ -79,7 +85,7 @@ class App(tk.Tk):
         return v
 
     def _text(self, parent, h):
-        t = tk.Text(parent, height=h, width=60, bg='#1a1030', fg=FG, insertbackground=FG, relief='flat', wrap='word')
+        t = tk.Text(parent, height=h, width=60, bg='#1b0f2e', fg=FG, insertbackground=FG, relief='flat', wrap='word')
         return t
 
     def _bg(self, fut, ok, err=None):
@@ -99,7 +105,7 @@ class App(tk.Tk):
         messagebox.showerror('Не вышло', msg)
 
     def status(self, text, bad=False):
-        self.a_status.configure(text=text, foreground='#ff5c7a' if bad else '#3cff9a')
+        self.a_status.configure(text=text, foreground='#ff3131' if bad else '#00bf63')
 
     def _ctrl_any_layout(self, ev):
         # Ctrl+V/C/X/A по физической клавише: на русской раскладке в tkinter они иначе не работают
@@ -177,7 +183,7 @@ class App(tk.Tk):
         self.a_status = ttk.Label(f, text='', wraplength=840, justify='left')
         self.a_status.grid(row=10, column=0, columnspan=4, sticky='w', padx=6, pady=4)
         ttk.Label(f, text='Подключённые аккаунты:').grid(row=11, column=0, sticky='w', padx=6, pady=(10, 2))
-        self.acc_list = tk.Listbox(f, height=4, bg='#1a1030', fg=FG, relief='flat', exportselection=False)
+        self.acc_list = tk.Listbox(f, height=4, bg='#1b0f2e', fg=FG, relief='flat', exportselection=False)
         self.acc_list.grid(row=12, column=0, columnspan=3, sticky='we', padx=6)
         ttk.Button(f, text='Забыть выбранный аккаунт', command=self._acc_forget).grid(row=13, column=1, sticky='w', padx=6, pady=6)
         ttk.Label(f, text='Вход хранится на этом компьютере в зашифрованном виде (Windows DPAPI, только для вашей учётной записи Windows) и никуда не отправляется. '
@@ -330,7 +336,7 @@ class App(tk.Tk):
     def _build_scripts(self):
         f = self.t_scr
         left = ttk.Frame(f); left.pack(side='left', fill='y', padx=6, pady=6)
-        self.scr_list = tk.Listbox(left, width=22, height=24, bg='#1a1030', fg=FG, relief='flat', exportselection=False)
+        self.scr_list = tk.Listbox(left, width=22, height=24, bg='#1b0f2e', fg=FG, relief='flat', exportselection=False)
         self.scr_list.pack()
         self.scr_list.bind('<<ListboxSelect>>', lambda _e: self._scr_pick())
         ttk.Button(left, text='Новый скрипт', command=self._scr_new).pack(fill='x', pady=3)
@@ -345,7 +351,7 @@ class App(tk.Tk):
         self.s_acc = ttk.Combobox(right, state='readonly', width=32, values=list(store.list_accounts())); self.s_acc.grid(row=r, column=1, sticky='w', padx=6); r += 1
         ttk.Button(right, text='Загрузить чаты аккаунта', command=self._scr_chats).grid(row=r, column=1, sticky='w', padx=6, pady=3); r += 1
         ttk.Label(right, text='Чаты (можно несколько)').grid(row=r, column=0, sticky='nw', padx=6)
-        self.s_chats = tk.Listbox(right, height=5, selectmode='multiple', width=60, bg='#1a1030', fg=FG, relief='flat', exportselection=False)
+        self.s_chats = tk.Listbox(right, height=5, selectmode='multiple', width=60, bg='#1b0f2e', fg=FG, relief='flat', exportselection=False)
         self.s_chats.grid(row=r, column=1, sticky='w', padx=6); r += 1
         ttk.Label(right, text='Или вставьте ссылку на чат').grid(row=r, column=0, sticky='w', padx=6)
         lk = ttk.Frame(right); lk.grid(row=r, column=1, sticky='w', padx=6, pady=2)
@@ -569,7 +575,7 @@ class App(tk.Tk):
         bar = ttk.Frame(f); bar.pack(fill='x', padx=8, pady=8)
         ttk.Button(bar, text='▶ Запустить', command=self._start).pack(side='left')
         ttk.Button(bar, text='■ Остановить', command=self._stop).pack(side='left', padx=8)
-        self.log = tk.Text(f, bg='#0b0716', fg=FG, relief='flat', state='disabled', wrap='word')
+        self.log = tk.Text(f, bg='#12071f', fg=FG, relief='flat', state='disabled', wrap='word')
         self.log.pack(fill='both', expand=True, padx=8, pady=(0, 8))
         self.q.put('Готово. Добавьте аккаунт, создайте скрипт и нажмите «Запустить». Программа работает, пока открыта (окно можно свернуть).')
 

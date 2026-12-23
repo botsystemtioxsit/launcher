@@ -16,16 +16,16 @@ import android.widget.TextView
 
 // Кирпичики интерфейса (всё рисуется кодом, как в лаунчере) в киберпанк-палитре проекта.
 object Pal {
-    val BG = Color.parseColor("#070314")
-    val PANEL = Color.parseColor("#170E36")
-    val LINE = Color.parseColor("#4A22A0")
-    val TEXT = Color.parseColor("#EAF8FF")
-    val MUTED = Color.parseColor("#A08FE0")
-    val CYAN = Color.parseColor("#00F0FF")
-    val PINK = Color.parseColor("#FF2E97")
-    val GREEN = Color.parseColor("#3CFF9A")
-    val RED = Color.parseColor("#FF3B5C")
-    val YELLOW = Color.parseColor("#FCEE0A")
+    val BG = Color.parseColor("#12071F")
+    val PANEL = Color.parseColor("#1B0F2E")
+    val LINE = Color.parseColor("#3B2A5C")
+    val TEXT = Color.parseColor("#F7F2FF")
+    val MUTED = Color.parseColor("#B8A8D8")
+    val CYAN = Color.parseColor("#F5C542")
+    val PINK = Color.parseColor("#8B5CF6")
+    val GREEN = Color.parseColor("#00BF63")
+    val RED = Color.parseColor("#FF3131")
+    val YELLOW = Color.parseColor("#F5C542")
 }
 
 class Ui(private val ctx: Context) {
@@ -66,7 +66,7 @@ class Ui(private val ctx: Context) {
     // Вложенная рамка (карточка сервера внутри карточки «Мои серверы»); selected — обведена голубым.
     fun inner(selected: Boolean, vararg views: View): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        background = box(Color.parseColor("#1E1245"), if (selected) Pal.CYAN else Pal.LINE)
+        background = box(Color.parseColor("#261640"), if (selected) Pal.CYAN else Pal.LINE)
         setPadding(dp(12), dp(10), dp(12), dp(8))
         for (v in views) addView(v)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6); bottomMargin = dp(4) }
@@ -82,7 +82,7 @@ class Ui(private val ctx: Context) {
         this.text = text; isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         when (kind) {
-            "primary" -> { setTextColor(Color.parseColor("#06050D")); background = box(Pal.CYAN, null); setTypeface(typeface, Typeface.BOLD) }
+            "primary" -> { setTextColor(Color.parseColor("#12071F")); background = box(Pal.CYAN, null); setTypeface(typeface, Typeface.BOLD) }
             "danger" -> { setTextColor(Pal.RED); background = box(Pal.PANEL, Pal.RED) }
             else -> { setTextColor(Pal.TEXT); background = box(Pal.PANEL, Pal.LINE) }
         }

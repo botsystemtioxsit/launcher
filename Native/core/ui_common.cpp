@@ -35,7 +35,7 @@ bool loadFonts(float scale) {
 }
 
 void setupStyle(float scale) {
-    // «как в Windows 11»: тёмная тема Fluent, мягкие углы, акцент Windows
+    // мягкие углы как в Windows 11, цвета — фирменные (Brand/)
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle();
     s.WindowRounding = 0; s.ChildRounding = 8; s.FrameRounding = 4; s.GrabRounding = 4; s.PopupRounding = 8; s.ScrollbarRounding = 6;
@@ -43,17 +43,18 @@ void setupStyle(float scale) {
     s.ItemSpacing = ImVec2(8, 8); s.FramePadding = ImVec2(12, 6); s.WindowPadding = ImVec2(24, 20);
     s.ScaleAllSizes(scale);
     ImVec4* c = s.Colors;
-    c[ImGuiCol_Text] = rgb(255, 255, 255); c[ImGuiCol_TextDisabled] = rgb(197, 197, 197);
-    c[ImGuiCol_WindowBg] = rgb(32, 32, 32); c[ImGuiCol_ChildBg] = rgb(43, 43, 43); c[ImGuiCol_PopupBg] = rgb(43, 43, 43);
-    c[ImGuiCol_Border] = rgb(61, 61, 61);
-    c[ImGuiCol_Button] = rgb(51, 51, 51); c[ImGuiCol_ButtonHovered] = rgb(61, 61, 61); c[ImGuiCol_ButtonActive] = rgb(41, 41, 41);
-    c[ImGuiCol_FrameBg] = rgb(51, 51, 51); c[ImGuiCol_FrameBgHovered] = rgb(61, 61, 61); c[ImGuiCol_FrameBgActive] = rgb(41, 41, 41);
-    c[ImGuiCol_SliderGrab] = rgb(96, 205, 255); c[ImGuiCol_SliderGrabActive] = rgb(76, 194, 255);
-    c[ImGuiCol_CheckMark] = rgb(96, 205, 255);
-    c[ImGuiCol_ScrollbarBg] = rgb(43, 43, 43, 0.f); c[ImGuiCol_ScrollbarGrab] = rgb(107, 107, 107); c[ImGuiCol_ScrollbarGrabHovered] = rgb(154, 154, 154); c[ImGuiCol_ScrollbarGrabActive] = rgb(181, 181, 181);
-    c[ImGuiCol_Header] = rgb(51, 51, 51); c[ImGuiCol_HeaderHovered] = rgb(61, 61, 61); c[ImGuiCol_HeaderActive] = rgb(76, 194, 255, 0.35f);
-    c[ImGuiCol_Separator] = rgb(61, 61, 61);
-    c[ImGuiCol_TextSelectedBg] = rgb(96, 205, 255, 0.35f);
+    // фирменные цвета владельца: тёмный #12071F, жёлтый #F5C542, фиолетовый #8B5CF6, красный #FF3131, зелёный #00BF63
+    c[ImGuiCol_Text] = rgb(247, 242, 255); c[ImGuiCol_TextDisabled] = rgb(184, 168, 216);
+    c[ImGuiCol_WindowBg] = rgb(18, 7, 31); c[ImGuiCol_ChildBg] = rgb(27, 15, 46); c[ImGuiCol_PopupBg] = rgb(27, 15, 46);
+    c[ImGuiCol_Border] = rgb(59, 42, 92);
+    c[ImGuiCol_Button] = rgb(38, 22, 64); c[ImGuiCol_ButtonHovered] = rgb(49, 32, 90); c[ImGuiCol_ButtonActive] = rgb(31, 18, 54);
+    c[ImGuiCol_FrameBg] = rgb(38, 22, 64); c[ImGuiCol_FrameBgHovered] = rgb(49, 32, 90); c[ImGuiCol_FrameBgActive] = rgb(31, 18, 54);
+    c[ImGuiCol_SliderGrab] = rgb(245, 197, 66); c[ImGuiCol_SliderGrabActive] = rgb(255, 214, 107);
+    c[ImGuiCol_CheckMark] = rgb(245, 197, 66);
+    c[ImGuiCol_ScrollbarBg] = rgb(27, 15, 46, 0.f); c[ImGuiCol_ScrollbarGrab] = rgb(75, 58, 117); c[ImGuiCol_ScrollbarGrabHovered] = rgb(107, 88, 160); c[ImGuiCol_ScrollbarGrabActive] = rgb(139, 118, 200);
+    c[ImGuiCol_Header] = rgb(38, 22, 64); c[ImGuiCol_HeaderHovered] = rgb(49, 32, 90); c[ImGuiCol_HeaderActive] = rgb(139, 92, 246, 0.45f);
+    c[ImGuiCol_Separator] = rgb(59, 42, 92);
+    c[ImGuiCol_TextSelectedBg] = rgb(139, 92, 246, 0.45f);
 }
 
 void rowTitle(const char* title, const char* hint) {
@@ -73,7 +74,7 @@ bool seg(const char* id, const char* const* labels, int n, int& sel) {
         if (i > 0) { if (x + w + 8 > avail) x = 0; else ImGui::SameLine(); }
         x += w + 8;
         bool on = sel == i;
-        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(96, 205, 255)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(0, 0, 0)); }
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, rgb(245, 197, 66)); ImGui::PushStyleColor(ImGuiCol_Text, rgb(18, 7, 31)); }
         ImGui::PushID(i);
         if (ImGui::Button(t) && !on) { sel = i; ch = true; }
         ImGui::PopID();

@@ -77,14 +77,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#070314")) }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#12071F")) }
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true            // чаты и персонажи хранятся в самой странице
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            setBackgroundColor(Color.parseColor("#070314"))
+            setBackgroundColor(Color.parseColor("#12071F"))
             addJavascriptInterface(Bridge(), "AiPlus")
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
@@ -137,12 +137,12 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        errorText = TextView(this).apply { setTextColor(Color.parseColor("#EAF8FF")); textSize = 16f; gravity = Gravity.CENTER }
+        errorText = TextView(this).apply { setTextColor(Color.parseColor("#F7F2FF")); textSize = 16f; gravity = Gravity.CENTER }
         errorBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 48, 48, 48)
-            setBackgroundColor(Color.parseColor("#070314"))
+            setBackgroundColor(Color.parseColor("#12071F"))
             visibility = android.view.View.GONE
             addView(errorText)
             addView(Button(context).apply { text = "Повторить"; setOnClickListener { load() } })

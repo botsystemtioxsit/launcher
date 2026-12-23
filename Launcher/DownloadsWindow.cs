@@ -68,7 +68,7 @@ sealed class DownloadsWindow : Window
     // Верхняя полоса: круглый значок и название слева, свернуть / развернуть / закрыть справа (как в главном окне)
     UIElement TopBar()
     {
-        var bar = new Grid { Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1C, 0x1C)) };
+        var bar = new Grid { Background = new SolidColorBrush(Color.FromRgb(0x0D, 0x05, 0x16)) };
         var left = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var circle = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Margin = new Thickness(0, 0, 10, 0), Child = Icons.Make("update", 15, null, false, false) };
         circle.SetResourceReference(Border.BackgroundProperty, "Panel2");
@@ -181,8 +181,8 @@ sealed class DownloadsWindow : Window
         var b = new Border
         {
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 2, 0, 2),
-            Background = new SolidColorBrush(enabled ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Color.FromRgb(0x77, 0x77, 0x77)),
-            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(0x1B, 0x1B, 0x1B)), TextAlignment = TextAlignment.Center },
+            Background = new SolidColorBrush(enabled ? Color.FromRgb(0xF5, 0xC5, 0x42) : Color.FromRgb(0x5A, 0x4A, 0x7A)),
+            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(0x12, 0x07, 0x1F)), TextAlignment = TextAlignment.Center },
         };
         if (click != null && enabled)
         {
@@ -210,7 +210,7 @@ sealed class DownloadsWindow : Window
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.Children.Add(LogoSquare(v, 112));
 
-        var dark = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(14, 0, 0, 0), Padding = new Thickness(12, 8, 12, 8), Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)) };
+        var dark = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(14, 0, 0, 0), Padding = new Thickness(12, 8, 12, 8), Background = new SolidColorBrush(Color.FromRgb(0x26, 0x16, 0x40)) };
         Grid.SetColumn(dark, 1);
         var inner = new Grid();
         inner.ColumnDefinitions.Add(new ColumnDefinition());
@@ -247,18 +247,18 @@ sealed class DownloadsWindow : Window
         double w = graph.ActualWidth, h = graph.ActualHeight;
         if (w < 20 || h < 20) return;
         for (var i = 1; i < 4; i++)
-            graph.Children.Add(new Line { X1 = 0, X2 = w, Y1 = h * i / 4, Y2 = h * i / 4, Stroke = new SolidColorBrush(Color.FromRgb(0x44, 0x44, 0x44)), StrokeThickness = 1 });
+            graph.Children.Add(new Line { X1 = 0, X2 = w, Y1 = h * i / 4, Y2 = h * i / 4, Stroke = new SolidColorBrush(Color.FromRgb(0x3B, 0x2A, 0x5C)), StrokeThickness = 1 });
         if (samples.Count < 2) return;
         var max = Math.Max(samples.Max(), 1_000_000.0);                   // шкала не меньше 1 МБ/с, чтобы тонкая струйка не растягивалась на всё окно
         var step = w / (MaxSamples - 1);
         var line = new PointCollection();
         for (var i = 0; i < samples.Count; i++)
             line.Add(new Point(w - (samples.Count - 1 - i) * step, h - 4 - (h - 8) * samples[i] / max));
-        var accent = (Application.Current.FindResource("Accent") as SolidColorBrush)?.Color ?? Color.FromRgb(0x60, 0xCD, 0xFF);
+        var accent = (Application.Current.FindResource("Accent") as SolidColorBrush)?.Color ?? Color.FromRgb(0xF5, 0xC5, 0x42);
         var fill = new PointCollection(line) { new Point(line[line.Count - 1].X, h), new Point(line[0].X, h) };
         graph.Children.Add(new Polygon { Points = fill, Fill = new SolidColorBrush(Color.FromArgb(0x40, accent.R, accent.G, accent.B)) });
         graph.Children.Add(new Polyline { Points = line, Stroke = new SolidColorBrush(accent), StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round });
-        var peak = new TextBlock { Text = DownloadMeter.Speed(max), FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99)) };
+        var peak = new TextBlock { Text = DownloadMeter.Speed(max), FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(0xB8, 0xA8, 0xD8)) };
         Canvas.SetLeft(peak, 2); Canvas.SetTop(peak, 0);
         graph.Children.Add(peak);
     }

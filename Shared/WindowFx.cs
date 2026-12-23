@@ -17,7 +17,7 @@ public static class WindowFx
 
     static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "appearance.json");
     static readonly List<WeakReference<Window>> windows = new();
-    static Color baseBg = Color.FromRgb(0x20, 0x20, 0x20);
+    static Color baseBg = Color.FromRgb(0x12, 0x07, 0x1F);
     static bool baseCaptured;
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);

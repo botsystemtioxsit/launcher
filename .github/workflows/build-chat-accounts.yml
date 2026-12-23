@@ -34,7 +34,7 @@ jobs:
           New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
           python -c "import app, rules; a = app.App(); a.update(); a.s_name.set('t'); a.update(); a._scr_collect(); a.destroy(); print('GUI ok')"
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --add-data "assets;assets" --name GhostShellChatAccounts app.py
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --add-data "assets;assets" --icon assets/ca.ico --name GhostShellChatAccounts app.py
       - name: Smoke test of the built exe (video-call library loads)
         shell: pwsh
         env:

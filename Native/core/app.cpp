@@ -88,12 +88,12 @@ struct App {
     void drawTitleBar() {
         ImGuiIO& io = ImGui::GetIO(); ImDrawList* dl = ImGui::GetWindowDrawList();
         float H = titleH(), W = io.DisplaySize.x; hot.clear();
-        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(28, 28, 28, (int)(255 * bgAlpha)));
-        dl->AddLine(ImVec2(0, H), ImVec2(W, H), IM_COL32(61, 61, 61, 255));
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(W, H), IM_COL32(13, 5, 22, (int)(255 * bgAlpha)));
+        dl->AddLine(ImVec2(0, H), ImVec2(W, H), IM_COL32(59, 42, 92, 255));
         // справа: кнопки окна (плашка) и левее — аккаунт
         float bw = 38 * scale, bh = 26 * scale, pad = 10 * scale, y0 = (H - bh) / 2;
         float groupW = bw * 3, gx = W - pad - groupW;
-        dl->AddRectFilled(ImVec2(gx, y0), ImVec2(gx + groupW, y0 + bh), IM_COL32(43, 43, 43, 255), 4 * scale);
+        dl->AddRectFilled(ImVec2(gx, y0), ImVec2(gx + groupW, y0 + bh), IM_COL32(38, 22, 64, 255), 4 * scale);
         bool zoomed = app_hwnd && IsZoomed(app_hwnd);
         const char* ids[3] = {"##min", "##max", "##close"};
         for (int i = 0; i < 3; i++) {
@@ -101,8 +101,8 @@ struct App {
             ImGui::SetCursorScreenPos(a);
             bool clicked = ImGui::InvisibleButton(ids[i], ImVec2(bw, bh));
             bool hov = ImGui::IsItemHovered();
-            if (hov) dl->AddRectFilled(a, b, i == 2 ? IM_COL32(196, 43, 28, 255) : IM_COL32(61, 61, 61, 255), 4 * scale);
-            ImVec2 c((a.x + b.x) / 2, (a.y + b.y) / 2); float r = 5 * scale; ImU32 col = IM_COL32(255, 255, 255, 255);
+            if (hov) dl->AddRectFilled(a, b, i == 2 ? IM_COL32(255, 49, 49, 255) : IM_COL32(49, 32, 90, 255), 4 * scale);
+            ImVec2 c((a.x + b.x) / 2, (a.y + b.y) / 2); float r = 5 * scale; ImU32 col = IM_COL32(247, 242, 255, 255);
             if (i == 0) dl->AddLine(ImVec2(c.x - r, c.y + r * 0.6f), ImVec2(c.x + r, c.y + r * 0.6f), col, 1.5f * scale);
             else if (i == 1) {
                 if (zoomed) { dl->AddRect(ImVec2(c.x - r + 2 * scale, c.y - r), ImVec2(c.x + r, c.y + r - 2 * scale), col, 0, 0, 1.4f * scale); dl->AddRect(ImVec2(c.x - r, c.y - r + 2 * scale), ImVec2(c.x + r - 2 * scale, c.y + r), col, 0, 0, 1.4f * scale); }
@@ -119,14 +119,14 @@ struct App {
         ImGui::SetCursorScreenPos(a);
         bool clicked = ImGui::InvisibleButton("##acct", ImVec2(aw, bh));
         bool hov = ImGui::IsItemHovered();
-        dl->AddRectFilled(a, b, hov ? IM_COL32(138, 143, 156, 255) : IM_COL32(43, 43, 43, 255), 4 * scale);
+        dl->AddRectFilled(a, b, hov ? IM_COL32(75, 58, 117, 255) : IM_COL32(38, 22, 64, 255), 4 * scale);
         ImVec2 cc(a.x + bh / 2, a.y + bh / 2);
-        dl->AddCircleFilled(cc, bh / 2 - 3 * scale, acctName.empty() ? IM_COL32(90, 90, 90, 255) : IM_COL32(96, 205, 255, 255));
+        dl->AddCircleFilled(cc, bh / 2 - 3 * scale, acctName.empty() ? IM_COL32(90, 75, 125, 255) : IM_COL32(245, 197, 66, 255));
         std::string ini = acctName.empty() ? "?" : initials(acctName);
         ImVec2 ts = ImGui::CalcTextSize(ini.c_str());
-        dl->AddText(ImVec2(cc.x - ts.x / 2, cc.y - ts.y / 2), IM_COL32(0, 0, 0, 255), ini.c_str());
+        dl->AddText(ImVec2(cc.x - ts.x / 2, cc.y - ts.y / 2), IM_COL32(18, 7, 31, 255), ini.c_str());
         dl->PushClipRect(ImVec2(a.x + bh, a.y), ImVec2(b.x - 6 * scale, b.y), true);
-        dl->AddText(ImVec2(a.x + bh + 4 * scale, a.y + (bh - ImGui::GetTextLineHeight()) / 2), IM_COL32(255, 255, 255, 255), label.c_str());
+        dl->AddText(ImVec2(a.x + bh + 4 * scale, a.y + (bh - ImGui::GetTextLineHeight()) / 2), IM_COL32(247, 242, 255, 255), label.c_str());
         dl->PopClipRect();
         addHot(a, b);
         if (clicked) { acctOpen = true; ImGui::OpenPopup("##acctpop"); }
@@ -142,7 +142,7 @@ struct App {
         }
         // название слева
         ImGui::SetCursorScreenPos(ImVec2(18 * scale, (H - ImGui::GetTextLineHeight()) / 2));
-        ImGui::PushFont(ui::mono()); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(255, 255, 255)); ImGui::TextUnformatted("Ghost Style"); ImGui::PopStyleColor(); ImGui::PopFont();
+        ImGui::PushFont(ui::mono()); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(247, 242, 255)); ImGui::TextUnformatted("Ghost Style"); ImGui::PopStyleColor(); ImGui::PopFont();
     }
 
     bool anyActive() const { for (auto& m : *modules) if (m->needsBackground()) return true; return false; }
@@ -284,7 +284,7 @@ struct App {
         drawTitleBar();
         ImGui::SetCursorPos(ImVec2(0, titleH() + 1));
         float side = 220.f * scale;
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::rgb(32, 32, 32, bgAlpha));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::rgb(18, 7, 31, bgAlpha));
         ImGui::BeginChild("##side", ImVec2(side, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
         ImGui::SetCursorPos(ImVec2(18 * scale, 12 * scale));
         ImGui::PushStyleColor(ImGuiCol_Text, ui::muted()); ImGui::TextUnformatted("made by AI"); ImGui::PopStyleColor();
@@ -294,12 +294,12 @@ struct App {
             ImGui::SetCursorPosX(10 * scale);
             ImGui::PushID(i);
             bool on = selected == i;
-            ImGui::PushStyleColor(ImGuiCol_Button, on ? ui::rgb(51, 51, 51) : ui::rgb(32, 32, 32, 0.f)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ui::rgb(58, 58, 58) : ui::rgb(43, 43, 43)); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(255, 255, 255));
+            ImGui::PushStyleColor(ImGuiCol_Button, on ? ui::rgb(38, 22, 64) : ui::rgb(18, 7, 31, 0.f)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? ui::rgb(49, 32, 90) : ui::rgb(49, 32, 90)); ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(247, 242, 255));
             ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5 * scale);
             std::string t0 = m.title();
             const char* gl = t0 == "Сезоны" ? "\xEE\x9C\x86" : t0 == "Обои" ? "\xEE\xA4\x9B" : t0 == "Панель" ? "\xEE\x9F\xB4" : t0 == "Значки" ? "\xEE\x9C\x9D" : t0 == "Курсор" ? "\xEE\xA5\xA2" : t0 == "Цвет" ? "\xEE\x9E\x90" : "\xEE\x9C\x93";   // E706 E91B E7F4 E71D E962 E790 E713
             std::string label = std::string(gl) + "   " + L(m.title());
-            if (m.active()) ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(96, 205, 255));
+            if (m.active()) ImGui::PushStyleColor(ImGuiCol_Text, ui::rgb(245, 197, 66));
             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
             if (ImGui::Button(label.c_str(), ImVec2(side - 20 * scale, 36 * scale))) selected = i;
             ImGui::PopStyleVar(2); ImGui::PopStyleColor(3);
