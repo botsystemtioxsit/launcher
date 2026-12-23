@@ -72,7 +72,8 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera'}}
+                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
+                       'board': True, 'boardMode': 'screen', 'voiceTime': True}}
 
 
 def validate(raw):
@@ -152,6 +153,9 @@ def validate(raw):
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')),
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
+                       'board': bool(rec.get('board', True)),
+                       'boardMode': 'camera' if rec.get('boardMode') == 'camera' else 'screen',
+                       'voiceTime': bool(rec.get('voiceTime', True)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
@@ -560,3 +564,86 @@ def simplify(script):
         rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
         rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []
     return script
+
+
+# ---------- учёт времени в видеочате (кто сколько просидел) ----------
+VT_KEEP_DAYS = 35            # сколько дней хранить (хватает на «неделю» и «месяц»)
+VT_MAX_GAP = 150             # если между замерами больше (облако перезапускали) — выдуманное время не добавляем
+
+
+def vt_day(ts, tz):
+    """Дата (ГГГГ-ММ-ДД) в часовом поясе скрипта."""
+    return (datetime.fromtimestamp(ts, timezone.utc) + timedelta(hours=tz)).strftime('%Y-%m-%d')
+
+
+def vt_add(vt, present, ts, tz):
+    """Один замер: present — {id: имя} тех, кто в видеочате сейчас. Время между замерами идёт тем, кто был и тогда, и сейчас;
+    вошедшему и вышедшему между замерами — по половине промежутка. Возвращает обновлённое состояние учёта."""
+    vt = dict(vt or {})
+    days = {k: dict(v) for k, v in (vt.get('days') or {}).items()}
+    names = dict(vt.get('names') or {})
+    last = float(vt.get('at') or 0)
+    gap = ts - last if last else 0
+    if gap < 0 or gap > VT_MAX_GAP:
+        gap = 0
+    prev = set(str(x) for x in (vt.get('on') or []))
+    day = days.setdefault(vt_day(ts, tz), {})
+    now_on = set()
+    for uid, nm in present.items():
+        k = str(uid); now_on.add(k); names[k] = nm
+        add = gap if k in prev else gap / 2
+        if add:
+            day[k] = round(day.get(k, 0) + add, 1)
+    for k in prev - now_on:                                    # вышел между замерами
+        if gap:
+            day[k] = round(day.get(k, 0) + gap / 2, 1)
+    for old in sorted(days)[:-VT_KEEP_DAYS]:
+        days.pop(old, None)
+    keep = {u for d in days.values() for u in d}
+    return {'at': ts, 'days': days, 'names': {k: v for k, v in names.items() if k in keep or k in now_on},
+            'on': sorted(now_on)}
+
+
+def vt_top(vt, ts, tz, days=1, limit=10):
+    """Рейтинг за последние N дней (1 — сегодня): [{'id', 'name', 'sec', 'on'}], по убыванию времени."""
+    vt = vt or {}
+    today = vt_day(ts, tz)
+    want = {vt_day(ts - i * 86400, tz) for i in range(days)}
+    tot = {}
+    for day, users in (vt.get('days') or {}).items():
+        if day in want:
+            for k, v in users.items():
+                tot[k] = tot.get(k, 0) + v
+    on = set(str(x) for x in (vt.get('on') or []))
+    rows = [{'id': k, 'name': (vt.get('names') or {}).get(k, 'без имени'), 'sec': int(v), 'on': k in on} for k, v in tot.items() if v >= 1]
+    rows.sort(key=lambda r: (-r['sec'], r['name']))
+    return rows[:limit]
+
+
+_TOP = re.compile(r'^\s*/(top|топ|rating|рейтинг)(@\w+)?\s*[.!]*\s*$', re.I)
+
+
+def is_top_text(text):
+    """Команда «/топ» (или /top, /рейтинг): показать, кто сколько просидел в видеочате."""
+    return bool(_TOP.match(str(text or '')[:40]))
+
+
+def vt_hm(sec):
+    sec = int(sec)
+    return f'{sec // 3600}ч {sec % 3600 // 60:02d}м'
+
+
+def vt_text(vt, ts, tz, short=False):
+    """Текст рейтинга для ответа на «/топ»: сегодня топ-10, неделя и месяц — по 3 (short — одна строка для сообщений видеочата, до ~120 знаков)."""
+    day = vt_top(vt, ts, tz, 1, 10)
+    if not day:
+        return 'Учёт времени в видеочате только начался: пока данных нет.'
+    if short:
+        return ('Топ дня: ' + ' · '.join(f'{i + 1} {r["name"][:12]} {vt_hm(r["sec"])}' for i, r in enumerate(day[:3])))[:120]
+    lines = ['🏆 Кто сколько просидел в видеочате']
+    lines += [f'{i + 1}. {r["name"]} — {vt_hm(r["sec"])}' + (' 🟢' if r['on'] else '') for i, r in enumerate(day)]
+    for label, n in (('Неделя', 7), ('Месяц', 30)):
+        top = vt_top(vt, ts, tz, n, 3)
+        if top:
+            lines.append(f'{label}: ' + ' · '.join(f'{r["name"]} {vt_hm(r["sec"])}' for r in top))
+    return '\n'.join(lines)

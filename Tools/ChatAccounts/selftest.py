@@ -1,7 +1,7 @@
 """Проверка собранной программы без окна и без Telegram (запускается CI: app.exe --selftest-join <файл>)."""
 def selftest_join(out):
     """Проверка собранной программы без окна и без Telegram: библиотека видеозвонков загружается, тишина строится."""
-    import asyncio, traceback, tempfile
+    import asyncio, os, traceback, tempfile
     try:
         import store, engine
         from ntgcalls import NTgCalls
@@ -26,6 +26,14 @@ def selftest_join(out):
             for mode in ('camera', 'screen'):
                 d2 = await StreamParams.get_stream_params(e._silence_stream(pic, mode))
                 assert (d2.camera if mode == 'camera' else d2.screen) is not None, f'нет видеопотока ({mode})'
+            import board                                            # табло: картинки вложены в программу, файл строится, поток принимается
+            path = os.path.join(store.DIR, 'board-test.yuv')
+            data = {'now': 1_800_000_000, 'tz': 3, 'rows': [{'id': '1', 'name': 'Вася', 'sec': 600, 'on': True}], 'online': 1, 'day_total': 1,
+                    'week': [], 'month': [], 'rec': {'on': True, 'started': 1_800_000_000 - 60, 'end': 1_800_000_000 + 600}}
+            board.write_video(path, data, n=2)
+            assert os.path.getsize(path) == board.frame_size() * 2, 'табло: файл не того размера'
+            d3 = await StreamParams.get_stream_params(e._silence_stream(None, 'screen', video_path=path))
+            assert d3.screen is not None, 'нет потока табло'
         asyncio.run(go())
         open(out, 'w').write('ok')
         return 0

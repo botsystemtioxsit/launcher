@@ -3,6 +3,8 @@
     python3 server.py add <имя>        добавить аккаунт (запросит api_id, api_hash, номер и код из Telegram)
     python3 server.py list             аккаунты и скрипты
     python3 server.py import <файл>    добавить скрипт(ы) из файла .json (тот же файл, что даёт «Экспорт» в окне)
+                                       или перенести всё из файла .gsbundle (входы и скрипты; спросит пароль файла)
+    python3 server.py export <файл>    сохранить входы и скрипты в файл .gsbundle под паролем — чтобы перенести на другое устройство
     python3 server.py run              запустить все включённые скрипты и держать их (по умолчанию)
     python3 server.py status           что сейчас записано в журнале
 
@@ -167,7 +169,45 @@ def cmd_add(name, log, ask=input, getpass=None):
             pass
 
 
-def cmd_import(path):
+def cmd_export(path, getpass=None):
+    import getpass as gp
+    import bundle
+    getpass = getpass or gp.getpass
+    pw = getpass('Пароль для файла (не короче 8 знаков): ')
+    if getpass('Повторите пароль: ') != pw:
+        print('Пароли не совпали.'); return 2
+    try:
+        n = bundle.export_file(path, pw)
+    except (bundle.BundleError, OSError) as e:
+        print(f'Не вышло: {e}'); return 1
+    print(f'Сохранено: {path} ({n // 1024 + 1} КБ). В файле входы в Telegram — не отдавайте его посторонним.')
+    print('Один и тот же вход нельзя держать запущенным на двух устройствах: остановите его на старом.')
+    return 0
+
+
+def cmd_import_bundle(path, getpass=None):
+    import getpass as gp
+    import bundle
+    getpass = getpass or gp.getpass
+    try:
+        n_acc, n_scr, skipped = bundle.import_file(path, getpass('Пароль файла: '))
+    except bundle.BundleError as e:
+        print(f'Не вышло: {e}'); return 1
+    for x in skipped[:10]:
+        print('Пропущено: ' + x)
+    print(f'Перенесено входов: {n_acc}, скриптов: {n_scr}. Дальше: python3 server.py run')
+    return 0 if (n_acc or n_scr) else 1
+
+
+def cmd_import(path, getpass=None):
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(16)
+        import bundle
+        if bundle.is_bundle(head):
+            return cmd_import_bundle(path, getpass)
+    except OSError as ex:
+        print(f'Файл не открылся: {ex}'); return 1
     try:
         with open(path, 'rb') as f:
             data = json.loads(f.read().decode('utf-8'))
@@ -217,6 +257,8 @@ def main(argv=None):
         return cmd_add(argv[1] if len(argv) > 1 else '', log)
     if cmd == 'import':
         return cmd_import(argv[1]) if len(argv) > 1 else (print('Укажите файл: import <файл.json>') or 2)
+    if cmd == 'export':
+        return cmd_export(argv[1]) if len(argv) > 1 else (print('Укажите файл: export <файл.gsbundle>') or 2)
     if cmd == 'list':
         return cmd_list()
     if cmd == 'status':
