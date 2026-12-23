@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.73.2"
+VERSION = "1.73.3"
 
 APP = {
     "id": "terminal",
@@ -78,6 +78,61 @@ def paths():
 
 class LauncherError(Exception):
     """Ошибка, текст которой можно показать человеку как есть."""
+    fix = ""                                   # готовая команда для терминала, если известно, что чинить
+
+
+# Какой пакет Debian/Ubuntu даёт библиотеку (по началу имени файла .so): чтобы по строке из журнала назвать точную команду
+_LIB_PKGS = [
+    ("libnss3", "libnss3"), ("libnspr4", "libnspr4"), ("libatk-bridge-2.0", "libatk-bridge2.0-0"), ("libatk-1.0", "libatk1.0-0"),
+    ("libatspi", "libatspi2.0-0"), ("libcups", "libcups2"), ("libdrm", "libdrm2"), ("libgtk-3", "libgtk-3-0"), ("libgdk-3", "libgtk-3-0"),
+    ("libgbm", "libgbm1"), ("libasound", "libasound2"), ("libXss", "libxss1"), ("libXtst", "libxtst6"), ("libxkbcommon", "libxkbcommon0"),
+    ("libXdamage", "libxdamage1"), ("libXrandr", "libxrandr2"), ("libXcomposite", "libxcomposite1"), ("libXfixes", "libxfixes3"),
+    ("libXext", "libxext6"), ("libXi.", "libxi6"), ("libX11-xcb", "libx11-xcb1"), ("libX11.", "libx11-6"), ("libxcb", "libxcb1"),
+    ("libpango-1.0", "libpango-1.0-0"), ("libpangocairo", "libpangocairo-1.0-0"), ("libcairo", "libcairo2"), ("libglib-2.0", "libglib2.0-0"),
+    ("libgobject-2.0", "libglib2.0-0"), ("libgio-2.0", "libglib2.0-0"), ("libdbus-1", "libdbus-1-3"), ("libexpat", "libexpat1"),
+    ("libfontconfig", "libfontconfig1"), ("libxshmfence", "libxshmfence1"), ("libwayland", "libwayland-client0"),
+]
+_ALL_LIBS = ("libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libgtk-3-0 libgbm1 libasound2 libxss1 libxtst6 "
+             "libxkbcommon0 libxdamage1 libxrandr2 libxcomposite1 libxfixes3 libxext6 libxi6 libx11-xcb1 libpango-1.0-0 libcairo2 "
+             "libglib2.0-0 libdbus-1-3 libexpat1 libfontconfig1 libxshmfence1")
+
+
+def diagnose_exit(code, log_text):
+    """По коду выхода и концу журнала приложения — понятная подсказка и (если есть) готовая команда: (текст, команда)."""
+    t = log_text or ""
+    libs = []
+    for m in re.finditer(r"error while loading shared libraries: (\S+?):", t):
+        name = m.group(1)
+        pkg = next((pk for pre, pk in _LIB_PKGS if name.startswith(pre)), None)
+        if pkg and pkg not in libs:
+            libs.append(pkg)
+        elif not pkg and name not in libs:
+            libs.append("")
+    named = [x for x in libs if x]
+    if named:
+        return ("Не хватает библиотек для окна приложения.", "sudo apt install -y " + " ".join(named))
+    if libs or code == 127:
+        # код 127 — «не найдено»: у Electron это почти всегда недостающие системные библиотеки (в «среде разработки Linux» их нет)
+        return ("Не хватает системных библиотек для окна приложения (код 127).", "sudo apt install -y " + _ALL_LIBS)
+    low = t.lower()
+    if "libfuse" in low or "require fuse" in low:
+        return ("Не хватает FUSE для запуска AppImage.", "sudo apt install -y libfuse2")
+    if "cannot open display" in low or "missing x server" in low or "$display" in low:
+        return ("Нет экрана: приложение нужно запускать из окна рабочего стола, а не из чистого терминала.", "")
+    if "sandbox" in low:
+        return ("Песочница Chromium не запустилась. Попробуйте запустить лаунчер от обычного пользователя, не от root.", "")
+    return ("", "")
+
+
+def _log_tail(path, n=6000):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 # ---------------------------------------------------------------- сеть
@@ -441,7 +496,11 @@ def run_terminal():
     time.sleep(4)  # AppImage без FUSE сначала распаковывается — даём время упасть, если упадёт
     code = proc.poll()
     if code is not None and code != 0:
-        raise LauncherError("Приложение закрылось сразу (код %s). Подробности — в файле %s" % (code, p["log"]))
+        why, fix = diagnose_exit(code, _log_tail(p["log"]))
+        err = LauncherError("Приложение закрылось сразу (код %s). %s%sПодробности — в файле %s" % (
+            code, (why + " ") if why else "", ("Выполните в терминале: " + fix + "\n") if fix else "", p["log"]))
+        err.fix = fix
+        raise err
     return True
 
 
@@ -1003,6 +1062,7 @@ def run_gui(on_ready=None):
             self.state_lbl.set_xalign(0)
             self.state_lbl.set_line_wrap(True)
             self.state_lbl.set_max_width_chars(46)
+            self.state_lbl.set_selectable(True)
             col.pack_start(self.state_lbl, False, False, 4)
             self.bar = Gtk.ProgressBar()
             col.pack_start(self.bar, False, False, 0)
@@ -1015,7 +1075,11 @@ def run_gui(on_ready=None):
             self.b_run.connect("clicked", lambda *_: self.on_run())
             self.b_del = Gtk.Button(label="Удалить")
             self.b_del.connect("clicked", lambda *_: self.on_remove())
-            for b in (self.b_main, self.b_run, self.b_del):
+            self.fix_cmd = ""
+            self.b_copy = Gtk.Button(label="Скопировать команду для терминала")
+            self.b_copy.set_no_show_all(True)
+            self.b_copy.connect("clicked", lambda *_: self.on_copy_fix())
+            for b in (self.b_main, self.b_run, self.b_del, self.b_copy):
                 btns.pack_start(b, False, False, 0)
 
             eh = Gtk.Label(label="Программы и расширения для Linux")
@@ -1243,11 +1307,19 @@ def run_gui(on_ready=None):
 
         def on_run(self):
             def done(res, err):
+                self.fix_cmd = getattr(err, "fix", "") if err else ""
+                self.b_copy.set_visible(bool(self.fix_cmd))
+                self.b_copy.set_no_show_all(not self.fix_cmd)
                 if err:
                     self.say(explain(err), "bad")
                 else:
                     self.say("Запущено. Окно приложения откроется через несколько секунд.", "ok")
             self.bg(run_terminal, done)
+
+        def on_copy_fix(self):
+            if self.fix_cmd:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.fix_cmd, -1)
+                self.say("Команда скопирована. Вставьте её в окно терминала Linux и нажмите Enter, потом снова «Запустить».", "ok")
 
         def on_remove(self):
             d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO,
