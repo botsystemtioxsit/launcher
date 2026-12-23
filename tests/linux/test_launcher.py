@@ -542,6 +542,55 @@ class T(unittest.TestCase):
         self.m.ca_remove()
         self.assertFalse(os.path.exists(self.m.ca_dir())); self.assertEqual(self.m.ca_state(), "none")
 
+    def test_ca_window_pauses_service_and_resumes(self):
+        self._ca_publish(); self._ca_env()
+        os.environ["DISPLAY"] = ":99"
+        orig = self.m.ca_start
+        self.m.ca_start = lambda: True
+        try:
+            self.m.ca_install()
+        finally:
+            self.m.ca_start = orig
+        d = self.m.ca_dir()
+        # вместо настоящего окна — маленькая программа, которая сразу выходит
+        with open(os.path.join(d, "app.py"), "w") as f:
+            f.write("import sys\nsys.exit(0)\n")
+        os.makedirs(os.path.join(d, "venv", "bin"), exist_ok=True)
+        py = os.path.join(d, "venv", "bin", "python")
+        if os.path.lexists(py):
+            os.remove(py)
+        with open(py, "w") as f:                               # «import tkinter» проходит; запуск app.py — настоящим Python
+            f.write('#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(py, 0o755)
+        events = []
+        self.m.ca_state = lambda: "running"
+        self.m.ca_stop = lambda: events.append("stop") or True
+        self.m.ca_start = lambda: events.append("start") or True
+        done = threading.Event()
+        was = self.m.ca_window_open(on_closed=done.set)
+        self.assertTrue(was)
+        self.assertTrue(done.wait(10))
+        self.assertEqual(events, ["stop", "start"])          # служба встала на время окна и вернулась после него
+
+    def test_ca_window_explains_missing_tk_and_display(self):
+        self._ca_publish(); self._ca_env()
+        orig = self.m.ca_start
+        self.m.ca_start = lambda: True
+        try:
+            self.m.ca_install()
+        finally:
+            self.m.ca_start = orig
+        d = self.m.ca_dir()
+        open(os.path.join(d, "app.py"), "w").write("pass\n")
+        os.makedirs(os.path.join(d, "venv", "bin"), exist_ok=True)
+        py = os.path.join(d, "venv", "bin", "python")
+        if os.path.lexists(py):
+            os.remove(py)
+        open(py, "w").write("#!/bin/sh\nexit 1\n"); os.chmod(py, 0o755)        # «import tkinter» не получается
+        with self.assertRaises(self.m.LauncherError) as cm:
+            self.m.ca_window_open()
+        self.assertIn("python3-tk", str(cm.exception))
+
     def test_ca_install_refuses_bad_download_and_keeps_nothing_half(self):
         self._ca_publish(); self._ca_env()
         del Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/engine.py"]

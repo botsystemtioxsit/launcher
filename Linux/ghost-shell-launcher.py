@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.75.0"
+VERSION = "1.76.0"
 
 APP = {
     "id": "terminal",
@@ -1177,7 +1177,7 @@ def check_everything(cat):
 
 
 # ---------------------------------------------------------------- Chat Accounts: сервер «24/7» (из Tools/ChatAccounts этого же репозитория)
-CA_FILES = ["server.py", "engine.py", "rules.py", "store.py", "version.py", "picture.py", "board.py", "bundle.py"]
+CA_FILES = ["server.py", "app.py", "engine.py", "rules.py", "store.py", "version.py", "picture.py", "board.py", "bundle.py"]
 CA_ASSETS = ["ghost.png", "wordmark.png"]
 CA_UNIT = "ghost-chat-accounts.service"
 
@@ -1319,6 +1319,48 @@ def ca_pids():
     except OSError:
         pass
     return res
+
+
+def ca_window_open(on_closed=None):
+    """Открывает то же окно Chat Accounts, что и .exe в Windows (app.py, tkinter).
+    Окно ведёт аккаунты само, поэтому фоновая служба на это время останавливается (один вход — одно место);
+    когда окно закрыли, служба запускается снова (on_closed вызывается после этого)."""
+    if not ca_installed():
+        raise LauncherError("Сначала нажмите «Установить сервер».")
+    d = ca_dir()
+    if not os.path.exists(os.path.join(d, "app.py")):
+        raise LauncherError("Окна в этой установке ещё нет. Нажмите «Обновить» у Chat Accounts и повторите.")
+    py = ca_python()
+    try:
+        ok = subprocess.run([py, "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        raise LauncherError("Для окна нужна библиотека Tk. Выполните в терминале Linux: sudo apt install -y python3-tk — и откройте окно ещё раз.")
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
+    was_running = ca_state() == "running"
+    if was_running:
+        ca_stop()
+    env = dict(os.environ)
+    os.makedirs(ca_data_dir(), exist_ok=True)
+    proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=env, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+    def wait():
+        proc.wait()
+        if was_running:
+            try:
+                ca_start()
+            except Exception:
+                pass
+        if on_closed:
+            on_closed()
+    threading.Thread(target=wait, daemon=True).start()
+    time.sleep(2)
+    if proc.poll() not in (None, 0):
+        raise LauncherError("Окно закрылось сразу (код %s). Подробности смотрите в журнале или запустите: %s %s" % (proc.returncode, py, os.path.join(d, "app.py")))
+    return was_running
 
 
 def ca_state():
@@ -2251,7 +2293,8 @@ def run_gui(on_ready=None):
             btns = []
             if not busy:
                 if installed:
-                    btns.append(btn("Добавить аккаунт", "primary", self.on_ca_add))
+                    btns.append(btn("Открыть окно", "primary", self.on_ca_window))
+                    btns.append(btn("Добавить аккаунт", None, self.on_ca_add))
                     btns.append(btn("Файл со скриптами…", None, self.on_ca_import))
                     btns.append(btn("Журнал", None, self.on_ca_log))
                     btns.append(btn("Остановить" if c["state"] == "running" else "Запустить", None, self.on_ca_toggle))
@@ -2262,7 +2305,7 @@ def run_gui(on_ready=None):
             status = self.hints.get("ca")
             if not status and installed:
                 status = ("Аккаунтов: %d · скриптов: %d" % (c["acc"], c["scr"]), None)
-            desc = "Аккаунт Telegram, который работает сам, без окна: рассылка по расписанию, ответы, запись видеочата. Служба стартует вместе с системой и сама перезапускается."
+            desc = "Та же программа, что Chat Accounts в Windows: окно с аккаунтами и скриптами. Без окна она работает сама, фоновой службой: рассылка, ответы, запись видеочата. Пока окно открыто, служба стоит."
             return self.tile("✉", "Chat Accounts · сервер 24/7", desc, "Работает, пока компьютер включён и не спит", chips, btns, status, busy, pct, "ca")
 
         def ui(self, fn):
@@ -2328,6 +2371,16 @@ def run_gui(on_ready=None):
                 op.note = "версия %s" % r["version"]
                 return True
             self.ops.enqueue("ca", "Chat Accounts (сервер)", "Обновление" if update else "Установка", fn)
+
+        def on_ca_window(self):
+            def work():
+                try:
+                    stopped = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
+                    msg = "Окно открыто. Фоновая служба остановлена, пока оно открыто." if stopped else "Окно открыто."
+                    GLib.idle_add(lambda: (self.toast(msg), self.load_ca(), False)[2])
+                except Exception as e:
+                    GLib.idle_add(lambda: (self.toast(explain(e)), False)[1])
+            threading.Thread(target=work, daemon=True).start()
 
         def on_ca_toggle(self):
             def work():
