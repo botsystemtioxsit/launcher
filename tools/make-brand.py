@@ -106,6 +106,13 @@ def main():
     # Linux
     save_png(gsl, "Linux/icons/ghost-shell-launcher.png", 256)
     save_png(gst, "Linux/icons/ghost-shell-terminal.png", 256)
+    tu, ph = circle(load("tu")), circle(load("placeholder"))
+    for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder")):
+        save_png(img, "Linux/icons/%s.png" % nm, 256)
+    # плитки Windows-лаунчера: круглые логотипы (вшиваются в exe) и заглушка для приложений без значка
+    for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc"):
+        save_png(circle(load(n)), "Launcher/logos/%s.png" % n, 256)
+    save_png(ph, "Launcher/placeholder.png", 256)
     # расширение для браузера
     for s in (16, 32, 48, 128):
         save_png(mp, "BrowserPlugins/MaskPlus/icons/%d.png" % s, s)

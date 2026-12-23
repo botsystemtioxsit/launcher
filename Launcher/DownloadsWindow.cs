@@ -197,7 +197,7 @@ sealed class DownloadsWindow : Window
 
     Border LogoSquare(OpView v, double size)
     {
-        var sq = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(8), Child = Icons.Make(iconOf(v), size * 0.42, null, false, false), VerticalAlignment = VerticalAlignment.Center };
+        var sq = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(8), Child = Icons.Make(iconOf(v), Icons.IsPicture(iconOf(v)) ? size * 0.8 : size * 0.42, null, false, false), VerticalAlignment = VerticalAlignment.Center };
         sq.SetResourceReference(Border.BackgroundProperty, "Panel2");
         return sq;
     }

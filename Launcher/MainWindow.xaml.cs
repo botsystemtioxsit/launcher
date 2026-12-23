@@ -716,7 +716,7 @@ public partial class MainWindow : Window
             col.Children.Add(new TextBlock { Text = why + (p.Installed == null ? " Нажмите «Скачать», чтобы попробовать ещё раз, или «Скачать файл вручную» — тогда распакуйте архив в любую папку и подключите её в браузере." : ""),
                 Foreground = Res("Red"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) });
         }
-        return Tile("ext", p.Def.Name, col, actions);
+        return Tile(LogoOf(p.Def.Id), p.Def.Name, col, actions);
     }
 
     static Button FirstButton(Button b) { b.Margin = new Thickness(0, 0, 0, 0); return b; }
@@ -893,7 +893,7 @@ public partial class MainWindow : Window
         });
         var row = new WrapPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(btn);
-        return Tile(d.Platform.Contains("Android", StringComparison.OrdinalIgnoreCase) ? "phone" : "update", d.Name, left, row);
+        return Tile(LogoOf(d.Id), d.Name, left, row);
     }
 
     UIElement AppCard(AppInfo a)
@@ -1382,21 +1382,29 @@ public partial class MainWindow : Window
     }
 
     // Какой значок у приложения / плагина (по названию и разделу)
+    // Логотип приложения (круг с логотипом владельца); нет своего — заглушка
+    static string LogoOf(string id)
+    {
+        var l = id.ToLowerInvariant();
+        if (l.Contains("admin") || l.Contains("terminal")) return "logo:gst";
+        if (l.Contains("ghost-style")) return "logo:ghst";
+        if (l.Contains("dns")) return "logo:dnsplus";
+        if (l.Contains("gateway")) return "logo:gp";
+        if (l.Contains("chat-accounts")) return "logo:ca";
+        if (l.Contains("mask")) return "logo:mp";
+        if (l.Contains("tab-unloader")) return "logo:tu";
+        if (l.Contains("lockscreen-pcstats")) return "logo:lspc";
+        if (l.Contains("lockscreen")) return "logo:lsp";
+        return "placeholder";
+    }
+
     static string IconOfApp(string id)
     {
         var l = id.ToLowerInvariant();
         if (l.Contains("video")) return "video";
-        if (l.Contains("admin") || l.Contains("terminal")) return "admin";
-        if (l.Contains("troll") || l.Contains("battle") || l.Contains("game")) return "game";
-        return "placeholder";
+        if (l.Contains("troll") || l.Contains("battle") && !l.Contains("admin") || l.Contains("game")) return "game";
+        return LogoOf(id);
     }
 
-    static string IconOfPlugin(AppDef d)
-    {
-        var l = d.Id.ToLowerInvariant();
-        if (l.Contains("skin")) return "skins";
-        if (l.Contains("dns") || l.Contains("gateway")) return "globe";
-        if (l.Contains("chat") || l.Contains("ai")) return "ai";
-        return Catalog.CategoryOf(d) switch { "net" => "net", "style" => "style", _ => "placeholder" };
-    }
+    static string IconOfPlugin(AppDef d) => LogoOf(d.Id);
 }
