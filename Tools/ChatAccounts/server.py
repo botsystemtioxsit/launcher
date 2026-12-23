@@ -1,5 +1,6 @@
 """Ghost Shell · Chat Accounts — режим «сервер» (без окна): для старого ноутбука, который просто работает.
 
+    python3 server.py add-json <имя>   то же для окна лаунчера (строки JSON вместо вопросов)
     python3 server.py add <имя>        добавить аккаунт (запросит api_id, api_hash, номер и код из Telegram)
     python3 server.py list             аккаунты и скрипты
     python3 server.py import <файл>    добавить скрипт(ы) из файла .json (тот же файл, что даёт «Экспорт» в окне)
@@ -169,6 +170,52 @@ def cmd_add(name, log, ask=input, getpass=None):
             pass
 
 
+def _emit(**kw):
+    print(json.dumps(kw, ensure_ascii=False), flush=True)
+
+
+def _read_json(readline):
+    line = readline()
+    if not line:
+        return {}
+    try:
+        d = json.loads(line)
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+def cmd_add_json(name, log, readline=None, engine_factory=None):
+    """То же, что add, но для окна лаунчера: вопросы и ответы — строками JSON (stdin/stdout), без подсказок для человека.
+    Окно присылает {api_id, api_hash, phone} → получает {event: code_sent}; присылает {code} → {event: done} или
+    {event: need_password} (тогда присылает {password}); любая беда — {event: error, text}."""
+    rl = readline or sys.stdin.readline
+    if not store.ACC_RE.match(name or ''):
+        _emit(event='error', text='Имя: 1–40 знаков, буквы, цифры, пробел, точка, дефис.'); return 2
+    first = _read_json(rl)
+    api_id, api_hash, phone = str(first.get('api_id', '')).strip(), str(first.get('api_hash', '')).strip(), str(first.get('phone', '')).strip()
+    why = rules.api_id_problem(api_id)
+    if why or len(api_hash) < 16 or not phone.startswith('+'):
+        _emit(event='error', text=why or 'Проверьте данные: api_hash — длинная строка, номер начинается с «+».'); return 2
+    e = (engine_factory or Engine)(log)
+    try:
+        how = e.submit(e.login_send_code(name, api_id, api_hash, phone)).result(60)
+        _emit(event='code_sent', how=str(how))
+        code = str(_read_json(rl).get('code', '')).strip()
+        res = e.submit(e.login_confirm(name, rules.extract_code(code), None)).result(60)
+        if res == 'password':
+            _emit(event='need_password')
+            res = e.submit(e.login_confirm(name, '', str(_read_json(rl).get('password', '')))).result(60)
+        _emit(event='done', result=str(res)); return 0
+    except Exception as ex:
+        _emit(event='error', text=explain(ex)); return 1
+    finally:
+        try:
+            e.submit(e.stop()).result(10)
+        except Exception:
+            pass
+
+
 def cmd_export(path, getpass=None):
     import getpass as gp
     import bundle
@@ -255,6 +302,13 @@ def main(argv=None):
     log = Logger()
     if cmd == 'add':
         return cmd_add(argv[1] if len(argv) > 1 else '', log)
+    if cmd == 'add-json':
+        return cmd_add_json(argv[1] if len(argv) > 1 else '', Logger(echo=False))
+    if cmd == 'import-json':           # для окна лаунчера: пароль файла (если он нужен) приходит первой строкой JSON {password}
+        if len(argv) < 2:
+            return 2
+        pw = str(_read_json(sys.stdin.readline).get('password', ''))
+        return cmd_import(argv[1], getpass=lambda *_: pw)
     if cmd == 'import':
         return cmd_import(argv[1]) if len(argv) > 1 else (print('Укажите файл: import <файл.json>') or 2)
     if cmd == 'export':
