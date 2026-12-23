@@ -190,6 +190,24 @@ class T(unittest.TestCase):
             self.m.run_terminal()
         self.assertIn("закрылось сразу", str(e.exception))
 
+    def test_missing_libs_hint(self):
+        """Код 127 и строка про библиотеку в журнале — называем пакет и даём готовую команду."""
+        why, fix = self.m.diagnose_exit(127, "x\n./app: error while loading shared libraries: libnss3.so: cannot open shared object file: No such file\n")
+        self.assertEqual(fix, "sudo apt install -y libnss3"); self.assertIn("библиотек", why)
+        why, fix = self.m.diagnose_exit(127, "")                                  # журнал пустой, но код 127 — даём полный набор
+        self.assertTrue(fix.startswith("sudo apt install -y libnss3 ")); self.assertIn("libgbm1", fix)
+        self.assertEqual(self.m.diagnose_exit(1, "всё хорошо")[1], "")            # чужие ошибки не выдумываем
+        self.assertIn("libfuse2", self.m.diagnose_exit(1, "dlopen(): error loading libfuse.so.2")[1])
+
+    def test_failed_run_gives_fix_command(self):
+        if self.m.platform_machine() not in ("x86_64", "amd64"):
+            self.skipTest("не x86_64")
+        Fake.app_bytes = b"#!/bin/sh\necho 'app: error while loading shared libraries: libgbm.so.1: cannot open' >&2\nexit 127\n"
+        self.m.install_terminal()
+        with self.assertRaises(self.m.LauncherError) as e:
+            self.m.run_terminal()
+        self.assertEqual(e.exception.fix, "sudo apt install -y libgbm1"); self.assertIn("Выполните в терминале: sudo apt install -y libgbm1", str(e.exception))
+
     # --- сам лаунчер
     def test_self_install_and_update(self):
         self.m.self_install()
