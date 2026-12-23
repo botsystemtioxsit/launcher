@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.77.0"
+VERSION = "1.77.1"
 
 APP = {
     "id": "terminal",
@@ -1259,6 +1259,29 @@ def ca_drop_old_service():
         pass
 
 
+CA_BIN = "ghost-chat-accounts"
+
+
+def ca_shortcut_paths():
+    p = paths()
+    return os.path.join(p["bin"], CA_BIN), os.path.join(p["applications"], CA_BIN + ".desktop")
+
+
+def ca_make_shortcut():
+    """Команда и ярлык «Ghost Shell Chat Accounts» в меню приложений: окно открывается и без лаунчера."""
+    exe, desk = ca_shortcut_paths()
+    d = ca_dir()
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    os.makedirs(os.path.dirname(desk), exist_ok=True)
+    data = ca_data_dir()
+    with open(exe, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\nmkdir -p "%s"\ncd "%s" && exec "%s" "%s" "$@" >> "%s" 2>&1\n' % (data, d, ca_python(), os.path.join(d, "app.py"), ca_window_log()))
+    os.chmod(exe, 0o755)
+    icon = os.path.join(d, "assets", "ghost.png")
+    with open(desk, "w", encoding="utf-8") as f:
+        f.write(desktop_entry("Ghost Shell Chat Accounts", "Аккаунты Telegram, скрипты и запись видеочата", _exec_quote(exe), icon if os.path.exists(icon) else "utilities-terminal"))
+
+
 def ca_install(progress=None, note=None):
     """Скачивает программу и ставит окружение Python. Возвращает {version}."""
     note = note or (lambda t: None)
@@ -1290,6 +1313,10 @@ def ca_install(progress=None, note=None):
             raise LauncherError("Не поставились библиотеки Telegram: " + " | ".join(tail)[:300])
     progress(90)
     ca_drop_old_service()
+    try:
+        ca_make_shortcut()
+    except OSError:
+        pass                      # ярлык — удобство; без него окно открывается из лаунчера
     progress(100)
     return {"version": ca_version()}
 
@@ -1322,9 +1349,33 @@ def ca_state():
     return "running" if ca_pids() else "stopped"
 
 
+def _ca_fail(text, fix=""):
+    err = LauncherError(text)
+    err.fix = fix
+    return err
+
+
+def ca_window_log():
+    return os.path.join(ca_data_dir(), "window.log")
+
+
+def ca_diagnose(code, tail):
+    """По концу журнала окна — понятная причина и готовая команда (если она есть)."""
+    low = (tail or "").lower()
+    if "no display name" in low or "couldn't connect to display" in low or "cannot connect to x server" in low or ("display" in low and "tclerror" in low):
+        return "Не получилось открыть окно: нет доступа к экрану (запустите лаунчер на рабочем столе, а не по SSH).", ""
+    if "no module named 'tkinter'" in low or "no module named '_tkinter'" in low or "libtk" in low or "libtcl" in low:
+        return "Не хватает библиотеки Tk для окна.", "sudo apt install -y python3-tk"
+    m = re.search(r"no module named '([^']+)'", low)
+    if m:
+        return "Не хватает библиотеки Python «%s». Нажмите «Обновить» у Chat Accounts — она доставится." % m.group(1), ""
+    return "Окно закрылось сразу (код %s)." % code, ""
+
+
 def ca_window_open(on_closed=None):
     """Открывает окно Chat Accounts — то же самое приложение, что .exe в Windows (app.py, tkinter).
-    Возвращает False, если окно уже открыто; on_closed вызывается, когда окно закрыли."""
+    Возвращает False, если окно уже открыто; on_closed вызывается, когда окно закрыли.
+    Всё, что окно пишет об ошибках, лежит в файле window.log (показываем его конец, если окно не открылось)."""
     if not ca_installed():
         raise LauncherError("Сначала нажмите «Установить».")
     if ca_pids():
@@ -1336,21 +1387,32 @@ def ca_window_open(on_closed=None):
     except (OSError, subprocess.SubprocessError):
         ok = False
     if not ok:
-        raise LauncherError("Для окна нужна библиотека Tk. Выполните в терминале Linux: sudo apt install -y python3-tk — и откройте окно ещё раз.")
+        raise _ca_fail("Для окна нужна библиотека Tk. Выполните в терминале Linux: sudo apt install -y python3-tk — и откройте окно ещё раз.", "sudo apt install -y python3-tk")
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
     os.makedirs(ca_data_dir(), exist_ok=True)
-    proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    log = open(ca_window_log(), "wb")
+    try:
+        proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    finally:
+        log.close()
 
     def wait():
         proc.wait()
         if on_closed:
             on_closed()
     threading.Thread(target=wait, daemon=True).start()
-    time.sleep(2)
+    for _ in range(30):                                    # до 3 секунд: если окно упадёт при запуске, это видно сразу
+        time.sleep(0.1)
+        if proc.poll() is not None:
+            break
     if proc.poll() not in (None, 0):
-        raise LauncherError("Окно закрылось сразу (код %s). Запустите в терминале, чтобы увидеть причину: %s %s" % (proc.returncode, py, os.path.join(d, "app.py")))
+        tail = _log_tail(ca_window_log()) if os.path.exists(ca_window_log()) else ""
+        why, fix = ca_diagnose(proc.returncode, tail)
+        lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
+        more = ("\nПоследние строки журнала (%s):\n%s" % (ca_window_log(), "\n".join(lines))) if lines else ""
+        raise _ca_fail((why + (" Выполните в терминале: " + fix if fix else "") + more).strip(), fix)
     return True
 
 
@@ -1374,6 +1436,11 @@ def ca_remove():
         except OSError:
             pass
     ca_drop_old_service()
+    for f in ca_shortcut_paths():
+        try:
+            os.remove(f)
+        except OSError:
+            pass
     shutil.rmtree(ca_dir(), ignore_errors=True)
 
 
@@ -1753,6 +1820,7 @@ def run_gui(on_ready=None):
             self.toast_id = 0
             self.busy_ui = {}
             self.ca = {"state": "none", "ver": None, "remote": None, "acc": 0, "scr": 0}
+            self.ca_fix = ""
             icon = next((os.path.join(d, "ghost-shell-launcher.png") for d in _icon_sources() if os.path.isfile(os.path.join(d, "ghost-shell-launcher.png"))), None)
             if icon:
                 try:
@@ -2212,6 +2280,8 @@ def run_gui(on_ready=None):
             if not busy:
                 if installed:
                     btns.append(btn("Открыть", "primary", self.on_ca_window))
+                    if self.ca_fix:
+                        btns.append(btn("Скопировать команду", None, self.on_ca_copy_fix))
                     btns.append(btn("Обновить", None, self.on_ca_install))
                     btns.append(btn("Удалить", "danger", self.on_ca_remove))
                 else:
@@ -2228,7 +2298,7 @@ def run_gui(on_ready=None):
 
             def fn(op):
                 r = ca_install(op.set_pct, op.set_phase)
-                tips = ["Версия %s. Нажмите «Открыть»: окно, как в Windows." % r["version"]]
+                tips = ["Версия %s. Нажмите «Открыть» (или найдите «Ghost Shell Chat Accounts» в меню приложений Linux)." % r["version"]]
                 try:
                     tk_ok = subprocess.run([ca_python(), "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
                 except (OSError, subprocess.SubprocessError):
@@ -2243,13 +2313,27 @@ def run_gui(on_ready=None):
             self.ops.enqueue("ca", "Chat Accounts", "Обновление" if update else "Установка", fn)
 
         def on_ca_window(self):
+            self.ca_fix = ""
+            self.set_hint("ca", None)
+
             def work():
                 try:
                     opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
                     GLib.idle_add(lambda: (self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[2])
                 except Exception as e:
-                    GLib.idle_add(lambda: (self.toast(explain(e)), False)[1])
+                    fix = getattr(e, "fix", "")
+
+                    def show():
+                        self.ca_fix = fix
+                        self.set_hint("ca", explain(e), "bad")       # остаётся в плитке, а не пропадает, как всплывающая подсказка
+                        return False
+                    GLib.idle_add(show)
             threading.Thread(target=work, daemon=True).start()
+
+        def on_ca_copy_fix(self):
+            if self.ca_fix:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.ca_fix, -1)
+                self.toast("Команда скопирована. Вставьте её в терминал Linux.")
 
         def on_ca_remove(self):
             m = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO,
