@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.73.2"
 
 APP = {
     "id": "terminal",
@@ -913,23 +913,30 @@ USAGE = """Ghost Shell Launcher %s (Linux)
 # ---------------------------------------------------------------- окно (GTK 3)
 
 CSS = b"""
-window { background-color: #070314; }
-.card { background-color: #0d0822; border: 1px solid #4A22A0; padding: 18px; }
-label { color: #EAF8FF; }
-.muted { color: #A08FE0; }
-.title { color: #00F0FF; font-family: monospace; font-size: 20px; font-weight: bold; }
-.name { color: #EAF8FF; font-family: monospace; font-size: 17px; font-weight: bold; }
-.ok { color: #3CFF9A; }
-.warn { color: #FCEE0A; }
-.bad { color: #FF3B5C; }
-button { background-image: none; background-color: #0d0822; color: #00F0FF; border: 1px solid #00F0FF; border-radius: 3px; padding: 8px 16px; font-family: monospace; }
-button:hover { background-color: #14103a; border-color: #FF2A9D; color: #FF2A9D; }
-button:disabled { color: #4A22A0; border-color: #4A22A0; }
-button.primary { background-color: #00F0FF; color: #070314; font-weight: bold; }
-button.primary:hover { background-color: #FF2A9D; color: #070314; border-color: #FF2A9D; }
-button.primary:disabled { background-color: #1a1442; color: #4A22A0; }
-progressbar trough { background-color: #14103a; min-height: 8px; border-radius: 0; }
-progressbar progress { background-color: #00F0FF; min-height: 8px; border-radius: 0; }
+window { background-color: #202020; }
+label { color: #FFFFFF; font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", sans-serif; font-size: 14px; }
+.card { background-color: #2B2B2B; border: 1px solid #3A3A3A; border-radius: 8px; padding: 18px; }
+.tile { background-color: #2B2B2B; border: 1px solid #3A3A3A; border-radius: 8px; padding: 16px; }
+.tile:hover { border-color: #60CDFF; }
+.muted { color: #9D9D9D; font-size: 13px; }
+.title { color: #FFFFFF; font-size: 26px; font-weight: 600; }
+.name { color: #FFFFFF; font-size: 17px; font-weight: 600; }
+.badge { color: #60CDFF; font-size: 12px; }
+.ok { color: #6CCB5F; }
+.warn { color: #FCE100; }
+.bad { color: #FF99A4; }
+button { background-image: none; background-color: #333333; color: #FFFFFF; border: 1px solid #454545; border-radius: 4px; padding: 7px 16px; box-shadow: none; text-shadow: none; }
+button label { color: #FFFFFF; }
+button:hover { background-color: #3C3C3C; border-color: #606060; }
+button:disabled, button:disabled label { color: #7A7A7A; background-color: #2B2B2B; border-color: #3A3A3A; }
+button.primary { background-color: #60CDFF; border-color: #60CDFF; }
+button.primary label { color: #000000; font-weight: 600; }
+button.primary:hover { background-color: #8AD9FF; border-color: #8AD9FF; }
+button.primary:disabled { background-color: #2B3C44; border-color: #2B3C44; }
+button.primary:disabled label { color: #7A7A7A; }
+progressbar trough { background-color: #3A3A3A; min-height: 4px; border-radius: 2px; border: none; }
+progressbar progress { background-color: #60CDFF; min-height: 4px; border-radius: 2px; border: none; }
+scrollbar slider { background-color: #4A4A4A; border-radius: 4px; min-width: 6px; }
 """
 
 
@@ -941,7 +948,7 @@ def run_gui(on_ready=None):
     class Win(Gtk.Window):
         def __init__(self):
             super().__init__(title="Ghost Shell Launcher")
-            self.set_default_size(600, 700)
+            self.set_default_size(820, 720)
             self.set_resizable(True)
             self.set_border_width(0)
             self.busy = False
@@ -960,7 +967,7 @@ def run_gui(on_ready=None):
             outer.set_border_width(20)
             self.add(outer)
 
-            head = Gtk.Label(label="GHOST SHELL LAUNCHER")
+            head = Gtk.Label(label="Ghost Shell Launcher")
             head.get_style_context().add_class("title")
             head.set_xalign(0)
             outer.pack_start(head, False, False, 0)
@@ -1016,6 +1023,7 @@ def run_gui(on_ready=None):
             eh.set_xalign(0)
             outer.pack_start(eh, False, False, 0)
             self.extras_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.tiles = None
             sw = Gtk.ScrolledWindow()
             sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             sw.set_min_content_height(230)
@@ -1056,23 +1064,38 @@ def run_gui(on_ready=None):
             for c in self.extras_box.get_children():
                 self.extras_box.remove(c)
             self.extra_rows = {}
+            self.tiles = Gtk.FlowBox()                       # плитки, как в лаунчере для Windows: две в ряд, на узком окне — одна
+            self.tiles.set_selection_mode(Gtk.SelectionMode.NONE)
+            self.tiles.set_homogeneous(True)
+            self.tiles.set_min_children_per_line(1)
+            self.tiles.set_max_children_per_line(3)
+            self.tiles.set_row_spacing(12)
+            self.tiles.set_column_spacing(12)
+            self.extras_box.pack_start(self.tiles, False, False, 0)
             for it in cat:
-                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                row.get_style_context().add_class("card")
-                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+                row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                row.get_style_context().add_class("tile")
+                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
                 row.pack_start(col, True, True, 0)
-                nm = Gtk.Label(label=it["name"] + "  ·  " + {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера"}[it["kind"]])
+                nm = Gtk.Label(label=it["name"])
                 nm.get_style_context().add_class("name")
                 nm.set_xalign(0)
                 nm.set_line_wrap(True)
                 col.pack_start(nm, False, False, 0)
-                col.pack_start(self._muted(it["desc"]), False, False, 0)
+                kind = Gtk.Label(label={"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера"}[it["kind"]])
+                kind.get_style_context().add_class("badge")
+                kind.set_xalign(0)
+                col.pack_start(kind, False, False, 0)
+                dl = self._muted(it["desc"])
+                dl.set_max_width_chars(30)
+                col.pack_start(dl, False, False, 4)
                 st = Gtk.Label(label="")
                 st.set_xalign(0)
                 st.set_line_wrap(True)
+                st.set_max_width_chars(30)
                 st.set_selectable(True)
                 col.pack_start(st, False, False, 2)
-                btns = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
                 b_get = Gtk.Button(label="Скачать")
                 b_get.get_style_context().add_class("primary")
                 b_open = Gtk.Button(label="Открыть папку")
@@ -1084,7 +1107,7 @@ def run_gui(on_ready=None):
                 b_open.connect("clicked", lambda _b, it=it: self.on_extra_open(it))
                 b_del.connect("clicked", lambda _b, it=it: self.on_extra_drop(it))
                 self.extra_rows[it["id"]] = {"st": st, "get": b_get, "open": b_open, "del": b_del}
-                self.extras_box.pack_start(row, False, False, 0)
+                self.tiles.add(row)
                 self.refresh_extra(it)
             self.extras_box.show_all()
             for it in cat:
