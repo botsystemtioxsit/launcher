@@ -73,7 +73,7 @@ def default_script():
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
                        'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
-                       'board': True, 'boardMode': 'screen', 'voiceTime': True}}
+                       'board': True, 'boardMode': 'screen', 'voiceTime': True, 'cleanCalls': True}}
 
 
 def validate(raw):
@@ -156,6 +156,7 @@ def validate(raw):
                        'board': bool(rec.get('board', True)),
                        'boardMode': 'camera' if rec.get('boardMode') == 'camera' else 'screen',
                        'voiceTime': bool(rec.get('voiceTime', True)),
+                       'cleanCalls': bool(rec.get('cleanCalls', True)),
                        'restartMin': 0}
         rm = _int(rec.get('restartMin', 180), 0, 720, 'перезапуск видеочата, минут')
         if rm and rm < RESTART_MIN:
