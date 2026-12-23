@@ -11,6 +11,12 @@ import store
 from engine import Engine, explain
 
 from version import VERSION
+REC_NOTE = ('Как это работает: когда в выбранном чате начинается видеочат, аккаунт включает запись средствами самого Telegram (нужно право '
+            '«Управление видеочатами»). Когда видеочат закончится, запись приходит в «Избранное» аккаунта — программа выкладывает её в выбранный чат. '
+            '«Управлять видеочатом» — если видеочата нет, аккаунт его создаёт, а раз в N минут завершает и начинает новый: каждая запись '
+            'выкладывается отдельно. Чат можно добавить по ссылке (аккаунт должен уже в нём состоять — сама программа никуда не вступает). '
+            '«Сидеть в видеочате молча» — аккаунт заходит в видеочат участником и ничего не говорит (звук не слушается и не записывается у вас), '
+            'видеочат не пустует, запись идёт. Экран не показывается. Telegram показывает участникам, что запись идёт, — предупреждайте людей.')
 NOT_DOING = ('Чего программа НЕ делает (зашито, не настраивается): не собирает списки участников, не пишет людям в личку, '
              'не вступает в чужие чаты, не добавляет людей, не выполняет произвольный код. Скрипт — только настройки.')
 BG, FG, ACC = '#0b0716', '#eaf8ff', '#00f0ff'
@@ -310,6 +316,34 @@ class App(tk.Tk):
         ttk.Button(right, text='Выбрать…', command=lambda: self.s_image.set(filedialog.askopenfilename(filetypes=[('Картинки и видео', '*.jpg *.jpeg *.png *.gif *.webp *.mp4')]) or self.s_image.get())).grid(row=r, column=2, padx=4); r += 1
         ttk.Label(right, text='Ответы по словам\n(слово1, слово2 => ответ)').grid(row=r, column=0, sticky='nw', padx=6, pady=(8, 0))
         self.s_replies = self._text(right, 4); self.s_replies.grid(row=r, column=1, padx=6, pady=(8, 0)); r += 1
+        self.v_rec = tk.BooleanVar()
+        ttk.Checkbutton(right, text='Запись видеочата Telegram', variable=self.v_rec).grid(row=r, column=0, columnspan=2, sticky='w', padx=6, pady=(10, 0)); r += 1
+        ttk.Label(right, text='Выкладывать запись в чат').grid(row=r, column=0, sticky='w', padx=6)
+        self.s_rec_target = ttk.Combobox(right, width=58); self.s_rec_target.grid(row=r, column=1, sticky='w', padx=6); r += 1
+        ttk.Label(right, text='…или ссылка на чат / канал').grid(row=r, column=0, sticky='w', padx=6)
+        lk2 = ttk.Frame(right); lk2.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        self.s_link2 = tk.StringVar(); ttk.Entry(lk2, textvariable=self.s_link2, width=44).pack(side='left')
+        ttk.Button(lk2, text='Выбрать', command=lambda: self._scr_add_link(self.s_link2, 'target')).pack(side='left', padx=4); r += 1
+        self.v_rec_join = tk.BooleanVar(value=True)
+        ttk.Checkbutton(right, text='Сидеть в видеочате молча (аккаунт заходит как участник)', variable=self.v_rec_join).grid(row=r, column=1, sticky='w', padx=6); r += 1
+        self.rec_picture = ''                                  # картинка base64 (JPEG 640×360) или пусто
+        self.v_pic_mode = tk.StringVar(value='camera'); self.v_pic_info = tk.StringVar(value='картинка не выбрана')
+        prow = ttk.Frame(right); prow.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        ttk.Button(prow, text='Картинка для видеочата…', command=self._pick_picture).pack(side='left')
+        ttk.Button(prow, text='Убрать', command=self._clear_picture).pack(side='left', padx=4)
+        ttk.Radiobutton(prow, text='как камера', variable=self.v_pic_mode, value='camera').pack(side='left', padx=(8, 0))
+        ttk.Radiobutton(prow, text='как экран', variable=self.v_pic_mode, value='screen').pack(side='left', padx=4)
+        ttk.Label(prow, textvariable=self.v_pic_info).pack(side='left', padx=6); r += 1
+        self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
+        mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
+        ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
+        ttk.Label(mrow, text='перезапуск каждые, мин (0 — нет)').pack(side='left'); ttk.Entry(mrow, textvariable=self.s_rec_restart, width=5).pack(side='left', padx=2); r += 1
+        row2 = ttk.Frame(right); row2.grid(row=r, column=1, sticky='w', padx=6, pady=3)
+        self.v_rec_video = tk.BooleanVar(); self.s_rec_title = tk.StringVar(); self.s_rec_wait = tk.StringVar(value='30')
+        ttk.Checkbutton(row2, text='с видео', variable=self.v_rec_video).pack(side='left', padx=(0, 8))
+        ttk.Label(row2, text='название записи').pack(side='left'); ttk.Entry(row2, textvariable=self.s_rec_title, width=18).pack(side='left', padx=(2, 8))
+        ttk.Label(row2, text='ждать запись, мин').pack(side='left'); ttk.Entry(row2, textvariable=self.s_rec_wait, width=4).pack(side='left', padx=2); r += 1
+        ttk.Label(right, text=REC_NOTE, style='Dim.TLabel', wraplength=520, justify='left').grid(row=r, column=0, columnspan=2, sticky='w', padx=6); r += 1
         ttk.Button(right, text='Сохранить скрипт', command=self._scr_save).grid(row=r, column=1, sticky='w', padx=6, pady=8)
         ttk.Label(right, text=f'Лимиты: сообщения не чаще раза в {rules.MIN_EVERY_MIN} мин. и не больше {rules.MAX_PER_DAY} в сутки на чат; ответы — раз в минуту; всё с задержками.',
                   style='Dim.TLabel', wraplength=520, justify='left').grid(row=r + 1, column=0, columnspan=2, sticky='w', padx=6)
@@ -338,6 +372,11 @@ class App(tk.Tk):
         self.s_image.set(p.get('image', ''))
         self.s_replies.delete('1.0', 'end')
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
+        rc = s.get('record') or rules.default_script()['record']
+        self.rec_picture = rc.get('picture', ''); self.v_pic_mode.set(rc.get('picMode', 'camera')); self._pic_info()
+        self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
+        self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
+        self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
 
     def _scr_pick(self):
         s = self.scr_list.curselection()
@@ -351,6 +390,7 @@ class App(tk.Tk):
         def ok(lst):
             keep = {self._chat_id(self.s_chats.get(i)) for i in self.s_chats.curselection()}
             self.chat_map = dict(lst)
+            self.s_rec_target['values'] = [f'{t}  [{c}]' for c, t in lst]
             self.s_chats.delete(0, 'end')
             for cid, title in lst:
                 self.s_chats.insert('end', f'{title}  [{cid}]')
@@ -367,9 +407,12 @@ class App(tk.Tk):
             cid, title = res
             self.chat_map[cid] = title
             label = f'{title}  [{cid}]'
-            if label not in self.s_chats.get(0, 'end'):
-                self.s_chats.insert('end', label)
-            idx = list(self.s_chats.get(0, 'end')).index(label); self.s_chats.selection_set(idx)
+            if where == 'chats':
+                if label not in self.s_chats.get(0, 'end'):
+                    self.s_chats.insert('end', label)
+                idx = list(self.s_chats.get(0, 'end')).index(label); self.s_chats.selection_set(idx)
+            else:
+                self.s_rec_target.set(label)
             var.set('')
         self._bg(self.engine.submit(self.engine.resolve_link(acc, text)), ok)
 
@@ -387,7 +430,29 @@ class App(tk.Tk):
                 'chats': [self._chat_id(self.s_chats.get(i)) for i in self.s_chats.curselection()],
                 'post': {'enabled': self.v_post.get(), 'variants': self.s_variants.get('1.0', 'end').splitlines(), 'order': self.s_order.get(),
                          'everyMin': self.s_every.get(), 'perDay': self.s_perday.get(), 'from': self.s_from.get(), 'to': self.s_to.get(), 'tz': self.s_tz.get(), 'image': self.s_image.get().strip()},
-                'replies': replies}
+                'replies': replies,
+                'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
+                           'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
+                           'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get(),
+                           'picture': self.rec_picture, 'picMode': self.v_pic_mode.get()}}
+
+    def _pic_info(self):
+        self.v_pic_info.set('картинка выбрана ✓ (нужна галочка «Сидеть в видеочате»)' if self.rec_picture else 'картинка не выбрана')
+
+    def _pick_picture(self):
+        path = filedialog.askopenfilename(title='Картинка для видеочата', filetypes=[('Картинки', '*.jpg *.jpeg *.png *.gif *.webp')])
+        if not path:
+            return
+        try:
+            import picture
+            self.rec_picture = picture.prepare(path)
+        except Exception as ex:
+            messagebox.showerror('Картинка', str(ex))
+            return
+        self._pic_info()
+
+    def _clear_picture(self):
+        self.rec_picture = ''; self._pic_info()
 
     def _scr_save(self):
         try:
@@ -482,4 +547,8 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] in ('--run', '--server'):      # без окна: для ноутбука-сервера (ярлык в «Автозагрузке» Windows)
         import server
         sys.exit(server.main(['run']))
+    if len(sys.argv) > 2 and sys.argv[1] == '--selftest-join':
+        os.environ.setdefault('GS_ALLOW_PLAIN', '1')
+        import selftest
+        sys.exit(selftest.selftest_join(sys.argv[2]))
     App().mainloop()

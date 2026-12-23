@@ -8,13 +8,14 @@ BASE="${GS_CA_BASE:-https://raw.githubusercontent.com/botsystemtioxsit/launcher/
 DIR="${GS_CA_HOME:-$HOME/ghost-chat-accounts}"
 command -v python3 >/dev/null 2>&1 || { echo "Нужен Python 3 (sudo apt install python3 python3-venv)."; exit 1; }
 mkdir -p "$DIR" && cd "$DIR"
-for f in server.py engine.py rules.py store.py version.py; do
+for f in server.py engine.py rules.py store.py version.py picture.py; do
   curl -fsSL -o "$f.new" "$BASE/$f" && mv "$f.new" "$f" || { echo "Не скачался файл $f"; exit 1; }
 done
 if [ ! -x venv/bin/python ]; then
   python3 -m venv venv || { echo "Не создалось окружение. Попробуйте: sudo apt install python3-venv"; exit 1; }
 fi
-venv/bin/pip install -q --disable-pip-version-check "telethon==1.45.0"
+venv/bin/pip install -q --disable-pip-version-check "telethon==1.45.0" "py-tgcalls==3.0.1" "pillow==11.1.0"
+command -v ffmpeg >/dev/null 2>&1 || echo "Для записи видеочата нужен ffmpeg: sudo apt install ffmpeg"
 cat > ghost-chat-accounts <<EOS
 #!/bin/sh
 cd "$DIR" && exec venv/bin/python server.py "\$@"
