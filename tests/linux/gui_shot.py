@@ -1,5 +1,5 @@
 # Снимки окна лаунчера на виртуальном экране (xvfb) с «поддельным GitHub». Запуск: xvfb-run -a /usr/bin/python3 tests/linux/gui_shot.py <папка>
-import importlib.util, os, sys, tempfile, threading, time
+import hashlib, importlib.util, os, sys, tempfile, threading
 here = os.path.dirname(os.path.abspath(__file__))
 out = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()
 os.makedirs(out, exist_ok=True)
@@ -9,24 +9,44 @@ tmp = tempfile.mkdtemp()
 os.environ.update({"GSL_TEST_BASE": "http://127.0.0.1:%d" % srv.server_address[1], "GSL_HOME": tmp + "/home", "GSL_BIN": tmp + "/bin", "GSL_APPLICATIONS": tmp + "/apps", "GSL_ICONS": tmp + "/icons"})
 spec = importlib.util.spec_from_file_location("gsl", os.path.join(here, "..", "..", "Linux", "ghost-shell-launcher.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 tl.Fake.app_bytes = b"#!/bin/sh\nsleep 5\n"
+tl.Fake.launcher_tar = b"not-a-real-archive"; tl.Fake.launcher_sha = hashlib.sha256(tl.Fake.launcher_tar).hexdigest()
+# «выпуски» программ: у каждой есть файл и контрольная сумма
+EX = {"solitaire-linux.deb": b"deb-1", "phonecast-linux.tar.gz": b"x", "tab-unloader.zip": b"z", "MaskPlus-extension.zip": b"z2"}
+def put(name, body):
+    for repo in ("game-linux", "Remote", "sstr", "launcher"):
+        pth = "/botsystemtioxsit/%s/releases/latest/download/%s" % (repo, name)
+        tl.Fake.files[pth] = body
+        tl.Fake.files[pth + ".sha256"] = (hashlib.sha256(body).hexdigest() + "  " + name + "\n").encode()
+for k, v in EX.items(): put(k, v)
 
 def ready(w, Gtk, GLib, Gdk):
-    def shot(name):
-        win = w.get_window()
+    def shot(name, which=None):
+        win = (which or w).get_window()
         pb = Gdk.pixbuf_get_from_window(win, 0, 0, win.get_width(), win.get_height())
         pb.savev(os.path.join(out, name), "png", [], [])
         print("снимок", name, flush=True)
         return False
-    seq = [(2500, lambda: shot("1-not-installed.png")),
-           (2600, lambda: (w.on_main(), False)[1]),
-           (6500, lambda: shot("2-installed.png")),
-           (6600, lambda: (setattr(tl.Fake, "version", "1.0.8"), setattr(tl.Fake, "app_bytes", b"#!/bin/sh\nsleep 5\n#v8\n"), w.refresh_state(check_net=True), False)[3]),
-           (9000, lambda: shot("3-update.png")),
-           (9100, lambda: (w.on_run(), False)[1]),
-           (11500, lambda: shot("4-run.png")),
-           (11600, lambda: (w.get_window() and None, False)[1]),
-           (12500, lambda: shot("5-extras.png")),
-           (13000, lambda: (Gtk.main_quit(), False)[1])]
+    def update_state():
+        tl.Fake.version = "1.0.8"; tl.Fake.app_bytes = b"#!/bin/sh\nsleep 5\n#v8\n" + b"x" * 30_000_000; tl.Fake.launcher_version = "9.9.9"
+        w.check_now(True)
+        return False
+    seq = [(3500, lambda: shot("1-not-installed.png")),
+           (3600, lambda: (w.on_main(), False)[1]),
+           (7500, lambda: shot("2-installed.png")),
+           (7600, update_state),
+           (9500, lambda: shot("3-update.png")),
+           (9600, lambda: (w.on_update_all(), False)[1]),
+           (9700, lambda: (w.open_ops(), w.ops_win.move(40, 40), False)[2]),
+           (9900, lambda: shot("4-queue.png", w.ops_win)),
+           (10100, lambda: (w.ops_win.destroy(), False)[1]),
+           (10500, lambda: (print("ОЧЕРЕДЬ:", [(o.key, o.state, o.error, o.note) for o in w.ops.snapshot()], flush=True), False)[1]),
+           (12500, lambda: (w.show_view("ext"), False)[1]),
+           (13000, lambda: shot("5-extensions.png")),
+           (13100, lambda: (w.show_view("apps"), False)[1]),
+           (13500, lambda: shot("6-apps-done.png")),
+           (13800, lambda: (print("СОСТОЯНИЕ:", m.status(), w.tchk and w.tchk[:2]), False)[1]),
+           (14200, lambda: shot("7-final.png")),
+           (14600, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 

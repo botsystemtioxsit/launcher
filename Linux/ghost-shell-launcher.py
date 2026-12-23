@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.73.3"
+VERSION = "1.74.0"
 
 APP = {
     "id": "terminal",
@@ -418,7 +418,7 @@ def check_update():
     return cur, newer, rel
 
 
-def install_terminal(progress=None, note=None):
+def install_terminal(progress=None, note=None, on_release=None):
     """Ставит (или обновляет) Ghost Shell Terminal. Возвращает установленную версию."""
     note = note or (lambda t: None)
     p = paths()
@@ -426,6 +426,8 @@ def install_terminal(progress=None, note=None):
         raise LauncherError("Сейчас приложение есть только для 64-разрядных Linux на Intel/AMD (x86_64). У вас: %s." % platform_machine())
     note("Узнаю, что вышло…")
     rel = find_release()
+    if on_release:
+        on_release(rel)
     os.makedirs(p["tmp"], exist_ok=True)
     os.makedirs(p["apps"], exist_ok=True)
     tmpfile = os.path.join(p["tmp"], rel["name"] + ".part")
@@ -565,12 +567,12 @@ def check_launcher_update():
     return (ver if version_key(ver) > version_key(VERSION) else None), ver, url, sha
 
 
-def self_update(note=None):
+def self_update(note=None, force=False):
     """Заменяет файлы лаунчера на новые (только если мы запущены из папки установки). Возвращает новую версию или None."""
     note = note or (lambda t: None)
     p = paths()
     here = os.path.dirname(os.path.abspath(__file__))
-    if os.path.abspath(here) != os.path.abspath(p["launcher"]):
+    if not force and os.path.abspath(here) != os.path.abspath(p["launcher"]):
         raise LauncherError("Лаунчер запущен не из папки установки. Установите его командой: python3 ghost-shell-launcher.py install-self")
     newer, ver, url, sha = check_launcher_update()
     if not newer:
@@ -825,6 +827,7 @@ def install_extra(item, progress=None, note=None):
         if kind == "deb":
             dest = os.path.join(downloads_dir(), item["asset"])
             shutil.move(tmp, dest)
+            _remember_extra(item, digest)
             return {"path": dest, "verified": verified, "hint": "Установить (нужен пароль администратора):\n  sudo apt install %s" % _sh_quote(dest)}
         target = extra_dir(item)
         stage = target + ".new"
@@ -856,6 +859,7 @@ def install_extra(item, progress=None, note=None):
         else:
             hint = ("Подключить в браузере: откройте chrome://extensions, включите «Режим разработчика», нажмите «Загрузить распакованное расширение» "
                     "и выберите папку:\n  %s\nПосле обновления нажмите круглую стрелку у расширения." % target)
+        _remember_extra(item, digest)
         return {"path": target, "verified": verified, "hint": hint}
     finally:
         try:
@@ -866,6 +870,7 @@ def install_extra(item, progress=None, note=None):
 
 def remove_extra(item):
     p = extra_state(item)
+    _forget_extra(item)
     if not p:
         return False
     if os.path.isdir(p):
@@ -873,6 +878,302 @@ def remove_extra(item):
     else:
         os.remove(p)
     return True
+
+
+# ---------------------------------------------------------------- какая версия скачана, размеры, очередь (как «Загрузки» в лаунчере для Windows)
+
+def _extras_file():
+    return os.path.join(paths()["root"], "extras.json")
+
+
+def read_extras_state():
+    """{id программы: sha256 скачанного файла}. Мусор в файле игнорируется."""
+    try:
+        with open(_extras_file(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return {k: v.lower() for k, v in d.items() if isinstance(k, str) and _ID_RE.match(k) and isinstance(v, str) and re.fullmatch(r"[0-9a-fA-F]{64}", v)}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _write_extras_state(d):
+    os.makedirs(paths()["root"], exist_ok=True)
+    tmp = _extras_file() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, _extras_file())
+
+
+def _remember_extra(item, digest):
+    try:
+        d = read_extras_state()
+        d[item["id"]] = digest
+        _write_extras_state(d)
+    except OSError:
+        pass
+
+
+def _forget_extra(item):
+    try:
+        d = read_extras_state()
+        if d.pop(item["id"], None) is not None:
+            _write_extras_state(d)
+    except OSError:
+        pass
+
+
+def extra_remote_sha(item):
+    """Контрольная сумма файла в выпуске (файл .sha256 рядом) или None, если её нет."""
+    try:
+        t = http_get(extra_url(item, ".sha256"), max_bytes=4096).decode("utf-8", "replace").split()
+        if t and re.fullmatch(r"[0-9a-fA-F]{64}", t[0]):
+            return t[0].lower()
+    except Exception:
+        pass
+    return None
+
+
+def extra_update_state(item):
+    """'none' — не скачано · 'ok' — последняя · 'newer' — в выпуске другой файл · 'unknown' — не удалось понять."""
+    if not extra_state(item):
+        return "none"
+    local = read_extras_state().get(item["id"])
+    remote = extra_remote_sha(item)
+    if not local or not remote:
+        return "unknown"
+    return "ok" if local == remote else "newer"
+
+
+_SIZE_CACHE = {}
+
+
+def head_size(url):
+    """Сколько весит файл по адресу (заголовок Content-Length), без скачивания. None — не узнали."""
+    if url in _SIZE_CACHE:
+        return _SIZE_CACHE[url]
+    n = None
+    try:
+        if _host_ok(url):
+            req = urllib.request.Request(url, headers=_ua(), method="HEAD")
+            with urllib.request.urlopen(req, timeout=15) as r:
+                if _host_ok(r.geturl()):
+                    n = int(r.headers.get("Content-Length") or 0) or None
+    except Exception:
+        n = None
+    if n:
+        _SIZE_CACHE[url] = n
+    return n
+
+
+def fmt_size(n):
+    if not n:
+        return "—"
+    if n >= 1024 * 1024:
+        return ("%.1f МБ" % (n / 1048576.0)).replace(".", ",")
+    return "%d КБ" % max(1, n // 1024)
+
+
+def fmt_speed(bps):
+    return "—" if not bps else (("%.1f МБ/с" % (bps / 1048576.0)).replace(".", ",") if bps >= 1048576 else "%d КБ/с" % max(1, int(bps // 1024)))
+
+
+def terminal_running():
+    """Запущен ли сейчас Ghost Shell Terminal (смотрим процессы этого пользователя: путь AppImage в аргументах или в APPIMAGE=)."""
+    root = paths()["apps"] + os.sep
+    try:
+        pids = [x for x in os.listdir("/proc") if x.isdigit()]
+    except OSError:
+        return False
+    me = str(os.getpid())
+    for pid in pids:
+        if pid == me:
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                first = f.read(4096).split(b"\0")[0].decode("utf-8", "replace")
+            if first.startswith(root):
+                return True
+            with open("/proc/%s/environ" % pid, "rb") as f:
+                if ("APPIMAGE=" + root).encode() in f.read(65536):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+class Op:
+    """Одна задача очереди: установка, обновление, обновление лаунчера. Состояния: queued, running, done, failed, cancelled."""
+
+    def __init__(self, key, title, kind, fn):
+        self.key, self.title, self.kind, self.fn = key, title, kind, fn
+        self.state = "queued"
+        self.phase = ""
+        self.pct = None
+        self.note = ""
+        self.error = ""
+        self.size = 0
+        self.t0 = 0.0
+        self.samples = []
+        self.speeds = []
+
+    def set_phase(self, text):
+        self.phase = text
+
+    def set_pct(self, pct):
+        self.pct = pct
+        self.samples.append((time.monotonic(), pct))
+        del self.samples[:-12]
+
+    def speed(self):
+        """Байт в секунду по последним замерам (нужен размер файла), иначе None."""
+        if not self.size or len(self.samples) < 2:
+            return None
+        t1, p1 = self.samples[-1]
+        t0, p0 = next(((t, p) for t, p in self.samples if t1 - t >= 1.0), self.samples[0])
+        if t1 - t0 < 0.3 or p1 <= p0:
+            return None
+        return (p1 - p0) / 100.0 * self.size / (t1 - t0)
+
+    def eta(self):
+        sp = self.speed()
+        if not sp or self.pct is None:
+            return None
+        return max(0, int((100 - self.pct) / 100.0 * self.size / sp))
+
+
+class OpQueue:
+    """Всё, что скачивается и ставится, идёт строго по одной (как в лаунчере для Windows). Окно получает снимки и сигнал on_change."""
+
+    def __init__(self, on_change=None):
+        self.items = []
+        self.lock = threading.RLock()
+        self.on_change = on_change
+        self.thread = None
+        self.stop_flag = False
+
+    def _changed(self):
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:
+                pass
+
+    def find(self, key):
+        """Идущая или ожидающая задача с таким ключом."""
+        with self.lock:
+            return next((i for i in self.items if i.key == key and i.state in ("queued", "running")), None)
+
+    def enqueue(self, key, title, kind, fn):
+        with self.lock:
+            if self.find(key):
+                return None  # повторное нажатие — не плодим дубли
+            op = Op(key, title, kind, fn)
+            self.items.append(op)
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._worker, daemon=True)
+                self.thread.start()
+        self._changed()
+        return op
+
+    def _worker(self):
+        while True:
+            with self.lock:
+                op = next((i for i in self.items if i.state == "queued"), None)
+                if not op:
+                    self.thread = None
+                    return
+                op.state = "running"
+                op.t0 = time.monotonic()
+            self._changed()
+            ok = True
+            try:
+                ok = op.fn(op) is not False
+            except Exception as e:  # человеку — понятная причина
+                op.error = explain(e)
+                ok = False
+            with self.lock:
+                op.state = "done" if ok else "failed"
+                if ok:
+                    op.pct = 100
+                if not ok and not op.error:
+                    op.error = "Не вышло."
+            self._changed()
+
+    def cancel_queued(self):
+        n = 0
+        with self.lock:
+            for i in self.items:
+                if i.state == "queued":
+                    i.state = "cancelled"
+                    n += 1
+        if n:
+            self._changed()
+        return n
+
+    def remove(self, key):
+        """Убрать из очереди ожидающую задачу (идущую трогать нельзя — она меняет файлы)."""
+        with self.lock:
+            op = next((i for i in self.items if i.key == key and i.state == "queued"), None)
+            if not op:
+                return False
+            op.state = "cancelled"
+        self._changed()
+        return True
+
+    def move_up(self, key):
+        with self.lock:
+            q = [i for i in self.items if i.state == "queued"]
+            op = next((i for i in q if i.key == key), None)
+            if not op or q[0] is op:
+                return False
+            prev = q[q.index(op) - 1]
+            a, b = self.items.index(prev), self.items.index(op)
+            self.items[a], self.items[b] = self.items[b], self.items[a]
+        self._changed()
+        return True
+
+    def clear_finished(self):
+        with self.lock:
+            self.items = [i for i in self.items if i.state in ("queued", "running")]
+        self._changed()
+
+    def busy(self):
+        with self.lock:
+            return any(i.state in ("queued", "running") for i in self.items)
+
+    def snapshot(self):
+        with self.lock:
+            return list(self.items)
+
+    def wait_idle(self, timeout=30):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if not self.busy():
+                return True
+            time.sleep(0.02)
+        return False
+
+
+def check_everything(cat):
+    """Что нового сразу по всему: Terminal, скачанные программы и расширения, сам лаунчер. Каждая часть — отдельно, сбой одной не мешает остальным."""
+    out = {"terminal": None, "terminal_err": None, "extras": {}, "launcher": None, "launcher_err": None}
+    try:
+        out["terminal"] = check_update()
+    except Exception as e:
+        out["terminal_err"] = e
+    for it in cat:
+        try:
+            out["extras"][it["id"]] = extra_update_state(it)
+        except Exception:
+            out["extras"][it["id"]] = "unknown"
+    try:
+        newer, ver, _url, _sha = check_launcher_update()
+        out["launcher"] = ver if newer else None
+    except Exception as e:
+        out["launcher_err"] = e
+    return out
 
 
 def find_extra(cat, key):
@@ -909,6 +1210,24 @@ def cli(argv):
         elif cmd == "check":
             cur, newer, rel = check_update()
             say("Установлена: %s · вышла: %s%s" % (cur or "нет", rel["version"], " — есть обновление" if newer and cur else ""))
+        elif cmd == "update-all":
+            cat = extras_catalog()
+            chk = check_everything(cat)
+            todo = 0
+            if chk["terminal"] and chk["terminal"][0] and chk["terminal"][1]:
+                say("Обновляю %s…" % APP["name"])
+                install_terminal(bar, say)
+                todo += 1
+            for it in cat:
+                if chk["extras"].get(it["id"]) == "newer":
+                    say("Обновляю %s…" % it["name"])
+                    install_extra(it, bar, say)
+                    todo += 1
+            if chk["launcher"]:
+                say("Обновляю лаунчер до %s…" % chk["launcher"])
+                self_update(say)
+                todo += 1
+            say("Готово: обновлено %d." % todo if todo else "Всё уже последней версии.")
         elif cmd == "list":
             for it in extras_catalog():
                 st = extra_state(it)
@@ -959,6 +1278,7 @@ USAGE = """Ghost Shell Launcher %s (Linux)
   ghost-shell-launcher install    установить Ghost Shell Terminal
   ghost-shell-launcher update     обновить, если вышла новая версия
   ghost-shell-launcher check      узнать, что вышло
+  ghost-shell-launcher update-all обновить всё, что установлено и скачано (и сам лаунчер)
   ghost-shell-launcher run        запустить
   ghost-shell-launcher remove     удалить приложение (лаунчер остаётся)
   ghost-shell-launcher list       программы и расширения для Linux (Косынка, Phonecast, Tab Unloader, Mask Plus)
@@ -972,18 +1292,40 @@ USAGE = """Ghost Shell Launcher %s (Linux)
 # ---------------------------------------------------------------- окно (GTK 3)
 
 CSS = b"""
-window { background-color: #202020; }
-label { color: #FFFFFF; font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", sans-serif; font-size: 14px; }
-.card { background-color: #2B2B2B; border: 1px solid #3A3A3A; border-radius: 8px; padding: 18px; }
-.tile { background-color: #2B2B2B; border: 1px solid #3A3A3A; border-radius: 8px; padding: 16px; }
-.tile:hover { border-color: #60CDFF; }
+* { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; }
+window { background-color: #272727; }
+label { color: #FFFFFF; font-size: 14px; }
+headerbar { background-image: none; background-color: #1C1C1C; border: none; box-shadow: none; min-height: 44px; padding: 0 6px; }
+headerbar label { font-size: 12px; }
+headerbar button.titlebutton { background-image: none; background-color: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 30px; padding: 0; border-radius: 4px; }
+headerbar button.titlebutton:hover { background-color: #333333; }
+headerbar button.titlebutton.close:hover { background-color: #C42B1C; }
+.sidebar { background-color: #202020; padding: 18px 12px 14px 12px; }
+.brand { font-size: 14px; font-weight: 600; }
+.navbtn { background-image: none; background-color: transparent; border: none; box-shadow: none; border-radius: 4px; padding: 9px 10px; }
+.navbtn:hover { background-color: #2B2B2B; }
+.navbtn.selected { background-color: #333333; }
+.navbtn:disabled label { color: #6A6A6A; }
+.glyph { color: #60CDFF; font-size: 15px; }
+.navbtn:disabled .glyph { color: #3E5560; }
+.page-title { font-size: 22px; font-weight: 600; }
 .muted { color: #9D9D9D; font-size: 13px; }
-.title { color: #FFFFFF; font-size: 26px; font-weight: 600; }
+.small { color: #9D9D9D; font-size: 12px; }
 .name { color: #FFFFFF; font-size: 17px; font-weight: 600; }
-.badge { color: #60CDFF; font-size: 12px; }
+.tile { background-color: #2D2D2D; border: 1px solid #3A3A3A; border-radius: 8px; }
+.tile:hover { border-color: #4F6F80; }
+.bigglyph { color: #60CDFF; font-size: 120px; opacity: 0.12; margin: -18px -22px 0 0; }
+.tile button { padding: 6px 12px; font-size: 13px; }
+.tile button label { font-size: 13px; }
+.chip { border: 1px solid #6B6B6B; border-radius: 4px; padding: 3px 12px; font-size: 12px; }
+.chip-ok { border-color: #6CCB5F; color: #6CCB5F; }
+.chip-new { background-color: #FCE100; border-color: #FCE100; color: #000000; font-weight: 600; }
 .ok { color: #6CCB5F; }
 .warn { color: #FCE100; }
 .bad { color: #FF99A4; }
+.updbar { background-color: #3A3300; border-bottom: 1px solid #FCE100; padding: 8px 14px; }
+.updtext { color: #FCE100; font-weight: 600; }
+.toast { background-color: #333333; border: 1px solid #454545; border-radius: 8px; padding: 10px 18px; }
 button { background-image: none; background-color: #333333; color: #FFFFFF; border: 1px solid #454545; border-radius: 4px; padding: 7px 16px; box-shadow: none; text-shadow: none; }
 button label { color: #FFFFFF; }
 button:hover { background-color: #3C3C3C; border-color: #606060; }
@@ -993,25 +1335,204 @@ button.primary label { color: #000000; font-weight: 600; }
 button.primary:hover { background-color: #8AD9FF; border-color: #8AD9FF; }
 button.primary:disabled { background-color: #2B3C44; border-color: #2B3C44; }
 button.primary:disabled label { color: #7A7A7A; }
+button.danger { background-color: #3A2A2C; border-color: #6A3A3E; }
+button.danger label { color: #FF99A4; }
+button.danger:hover { background-color: #47292D; }
+button.warn { background-color: #FCE100; border-color: #FCE100; }
+button.warn label { color: #000000; font-weight: 600; }
+button.warn:hover { background-color: #FFEC4D; }
+button.flat { background-color: transparent; border-color: transparent; }
+button.flat:hover { background-color: #333333; }
 progressbar trough { background-color: #3A3A3A; min-height: 4px; border-radius: 2px; border: none; }
 progressbar progress { background-color: #60CDFF; min-height: 4px; border-radius: 2px; border: none; }
 scrollbar slider { background-color: #4A4A4A; border-radius: 4px; min-width: 6px; }
+.dl-card { background-color: #2D2D2D; border: 1px solid #3A3A3A; border-radius: 8px; padding: 16px; }
+.dl-icon { background-color: #343434; border-radius: 8px; }
+.dl-icon label { color: #60CDFF; font-size: 44px; }
+.pill { background-color: #FFFFFF; color: #000000; border-radius: 18px; padding: 6px 20px; font-size: 14px; }
+.bar { background-color: #60CDFF; border-radius: 1px; }
+.barbox { background-color: #2A3A44; border-radius: 4px; }
 """
 
 
 def run_gui(on_ready=None):
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, GLib, Gdk, GdkPixbuf
+    from gi.repository import Gtk, GLib, Gdk, GdkPixbuf, Pango
+
+    def lbl(text="", cls=None, xalign=0.0, wrap=False, sel=False):
+        l = Gtk.Label(label=text)
+        l.set_xalign(xalign)
+        if cls:
+            for c in cls.split():
+                l.get_style_context().add_class(c)
+        if wrap:
+            l.set_line_wrap(True)
+        if sel:
+            l.set_selectable(True)
+        return l
+
+    def btn(text, cls=None, cb=None):
+        b = Gtk.Button(label=text)
+        if cls:
+            b.get_style_context().add_class(cls)
+        if cb:
+            b.connect("clicked", lambda *_: cb())
+        return b
+
+    def clear(box):
+        for c in box.get_children():
+            box.remove(c)
+
+    class OpsWin(Gtk.Window):
+        """Окно «Очередь»: что качается сейчас (с графиком скорости), что ждёт, чем закончилось."""
+
+        def __init__(self, main):
+            super().__init__(title="Очередь")
+            self.main = main
+            self.set_default_size(760, 620)
+            self.set_transient_for(main)
+            hb = Gtk.HeaderBar()
+            hb.set_show_close_button(True)
+            hb.set_decoration_layout(":minimize,maximize,close")
+            hb.pack_start(lbl("Очередь"))
+            self.set_titlebar(hb)
+            sw = Gtk.ScrolledWindow()
+            sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            self.body.set_border_width(22)
+            sw.add(self.body)
+            self.add(sw)
+            self.chart = None
+            self.tick_id = GLib.timeout_add(1000, self.tick)
+            self.connect("destroy", self.on_destroy)
+            self.render()
+
+        def on_destroy(self, *_):
+            if self.tick_id:
+                GLib.source_remove(self.tick_id)
+                self.tick_id = 0
+            self.main.ops_win = None
+
+        def tick(self):
+            for op in self.main.ops.snapshot():
+                if op.state == "running":
+                    op.speeds.append(op.speed() or 0)
+                    del op.speeds[:-60]
+            self.render()
+            return True
+
+        def render(self):
+            clear(self.body)
+            snap = self.main.ops.snapshot()
+            cur = next((o for o in snap if o.state == "running"), None)
+            queued = [o for o in snap if o.state == "queued"]
+            done = [o for o in snap if o.state in ("done", "failed", "cancelled")]
+            if cur:
+                card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+                card.get_style_context().add_class("dl-card")
+                icon = Gtk.Box()
+                icon.get_style_context().add_class("dl-icon")
+                icon.set_size_request(110, 110)
+                icon.set_valign(Gtk.Align.START)
+                g = lbl(self.main.glyph_for(cur.key), None, 0.5)
+                icon.pack_start(g, True, True, 0)
+                card.pack_start(icon, False, False, 0)
+                mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                head = "%s · %s" % (cur.title, cur.phase or cur.kind)
+                if cur.pct is not None and cur.state == "running" and not (cur.phase or "").endswith("%"):
+                    head += " %d%%" % cur.pct
+                mid.pack_start(lbl(head, "name", wrap=True), False, False, 0)
+                sp = cur.speed()
+                mid.pack_start(lbl(fmt_speed(sp) if sp else "…", "small"), False, False, 0)
+                bar = Gtk.ProgressBar()
+                bar.set_fraction((cur.pct or 0) / 100.0)
+                mid.pack_start(bar, False, False, 6)
+                # график скорости: столбики за последнюю минуту
+                chart = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+                chart.get_style_context().add_class("barbox")
+                chart.set_size_request(-1, 64)
+                chart.set_valign(Gtk.Align.END)
+                sp_hist = (cur.speeds + [sp or 0])[-60:]
+                top = max(sp_hist + [1.0])
+                for v in [0] * (60 - len(sp_hist)) + sp_hist:
+                    b = Gtk.Box()
+                    b.get_style_context().add_class("bar")
+                    b.set_size_request(5, max(1, int(60 * v / top)))
+                    b.set_valign(Gtk.Align.END)
+                    chart.pack_start(b, True, True, 0)
+                mid.pack_start(chart, True, True, 0)
+                card.pack_start(mid, True, True, 0)
+                side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                eta = cur.eta()
+                side.pack_start(lbl("Осталось: %s" % (("%d с" % eta) if eta is not None else "—"), "pill", 0.5), False, False, 0)
+                side.pack_start(lbl("Скорость: %s" % fmt_speed(sp), "pill", 0.5), False, False, 0)
+                side.set_valign(Gtk.Align.CENTER)
+                card.pack_start(side, False, False, 0)
+                self.body.pack_start(card, False, False, 0)
+            elif not queued and not done:
+                self.body.pack_start(lbl("Сейчас ничего не скачивается и не ждёт своей очереди.", "muted", wrap=True), False, False, 0)
+            if queued:
+                self.body.pack_start(lbl("В очереди · %d" % len(queued), "muted"), False, False, 6)
+                for i, o in enumerate(queued):
+                    r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+                    r.get_style_context().add_class("dl-card")
+                    ic = Gtk.Box()
+                    ic.get_style_context().add_class("dl-icon")
+                    ic.set_size_request(64, 64)
+                    g = lbl(self.main.glyph_for(o.key), None, 0.5)
+                    ic.pack_start(g, True, True, 0)
+                    r.pack_start(ic, False, False, 0)
+                    t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                    t.set_valign(Gtk.Align.CENTER)
+                    t.pack_start(lbl(o.title, "name"), False, False, 0)
+                    t.pack_start(lbl("%s · %s" % (o.kind, "следующий" if i == 0 else "ждёт"), "muted"), False, False, 0)
+                    r.pack_start(t, True, True, 0)
+                    bx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    up = btn("▲ Выше", None, lambda k=o.key: self.main.ops.move_up(k))
+                    up.set_sensitive(i > 0)
+                    bx.pack_start(up, False, False, 0)
+                    bx.pack_start(btn("Убрать", None, lambda k=o.key: self.main.ops.remove(k)), False, False, 0)
+                    r.pack_start(bx, False, False, 0)
+                    self.body.pack_start(r, False, False, 0)
+            if done:
+                self.body.pack_start(lbl("Готово", "muted"), False, False, 10)
+                grid = Gtk.Grid()
+                grid.set_column_spacing(24)
+                grid.set_row_spacing(8)
+                for n, o in enumerate(reversed(done)):
+                    grid.attach(lbl(o.title, "name"), 0, n, 1, 1)
+                    if o.state == "done":
+                        grid.attach(lbl("Готово" + (" — " + o.note if o.note else ""), "ok", wrap=True), 1, n, 1, 1)
+                    elif o.state == "failed":
+                        grid.attach(lbl("Не вышло: " + o.error, "bad", wrap=True), 1, n, 1, 1)
+                    else:
+                        grid.attach(lbl("Отменено", "muted"), 1, n, 1, 1)
+                self.body.pack_start(grid, False, False, 0)
+                self.body.pack_start(btn("Очистить список", "flat", lambda: self.main.ops.clear_finished()), False, False, 6)
+            self.body.show_all()
 
     class Win(Gtk.Window):
         def __init__(self):
             super().__init__(title="Ghost Shell Launcher")
-            self.set_default_size(820, 720)
-            self.set_resizable(True)
-            self.set_border_width(0)
-            self.busy = False
+            self.set_default_size(1100, 740)
+            self.set_size_request(760, 520)
             self.release = None
+            self.cat = []
+            self.view = "apps"
+            self.tchk = None            # (текущая, новая|None, выпуск) или None
+            self.xstate = {}            # id → none/ok/newer/unknown
+            self.sizes = {}             # адрес → размер
+            self.hints = {}             # ключ → (текст, класс)
+            self.fix_cmd = ""
+            self.launcher_newer = None
+            self.chk_fail = 0
+            self.chk_busy = False
+            self.ops_win = None
+            self.ops = OpQueue(self.on_ops_change)
+            self.redraw_id = 0
+            self.toast_id = 0
+            self.busy_ui = {}
             icon = next((os.path.join(d, "ghost-shell-launcher.png") for d in _icon_sources() if os.path.isfile(os.path.join(d, "ghost-shell-launcher.png"))), None)
             if icon:
                 try:
@@ -1022,304 +1543,474 @@ def run_gui(on_ready=None):
             prov.load_from_data(CSS)
             Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            outer.set_border_width(20)
-            self.add(outer)
+            hb = Gtk.HeaderBar()
+            hb.set_show_close_button(True)
+            hb.set_decoration_layout(":minimize,maximize,close")
+            hb.pack_start(lbl("Ghost Shell Launcher"))
+            self.set_titlebar(hb)
 
-            head = Gtk.Label(label="Ghost Shell Launcher")
-            head.get_style_context().add_class("title")
-            head.set_xalign(0)
-            outer.pack_start(head, False, False, 0)
-            sub = Gtk.Label(label="Установка и запуск Ghost Shell Terminal на этом компьютере. Создано нейросетью.")
-            sub.get_style_context().add_class("muted")
-            sub.set_xalign(0)
-            sub.set_line_wrap(True)
-            outer.pack_start(sub, False, False, 0)
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.add(root)
+            # плашка «вышла новая версия лаунчера»
+            self.upd_rev = Gtk.Revealer()
+            ub = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            ub.get_style_context().add_class("updbar")
+            ub.set_halign(Gtk.Align.FILL)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            inner.set_halign(Gtk.Align.CENTER)
+            self.upd_text = lbl("", "updtext")
+            inner.pack_start(self.upd_text, False, False, 0)
+            self.upd_btn = btn("Обновить сейчас", "warn", self.on_launcher_update)
+            inner.pack_start(self.upd_btn, False, False, 0)
+            ub.pack_start(inner, True, True, 0)
+            self.upd_rev.add(ub)
+            root.pack_start(self.upd_rev, False, False, 0)
 
-            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-            card.get_style_context().add_class("card")
-            outer.pack_start(card, False, False, 0)
-            ip = next((os.path.join(d, "ghost-shell-terminal.png") for d in _icon_sources() if os.path.isfile(os.path.join(d, "ghost-shell-terminal.png"))), None)
-            if ip:
-                try:
-                    pb = GdkPixbuf.Pixbuf.new_from_file_at_size(ip, 72, 72)
-                    card.pack_start(Gtk.Image.new_from_pixbuf(pb), False, False, 0)
-                except Exception:
-                    pass
-            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            card.pack_start(col, True, True, 0)
-            name = Gtk.Label(label=APP["name"])
-            name.get_style_context().add_class("name")
-            name.set_xalign(0)
-            col.pack_start(name, False, False, 0)
-            desc = Gtk.Label(label=APP["desc"])
-            desc.get_style_context().add_class("muted")
-            desc.set_xalign(0)
-            desc.set_line_wrap(True)
-            desc.set_max_width_chars(46)
-            col.pack_start(desc, False, False, 0)
-            self.state_lbl = Gtk.Label(label="Проверяю…")
-            self.state_lbl.set_xalign(0)
-            self.state_lbl.set_line_wrap(True)
-            self.state_lbl.set_max_width_chars(46)
-            self.state_lbl.set_selectable(True)
-            col.pack_start(self.state_lbl, False, False, 4)
-            self.bar = Gtk.ProgressBar()
-            col.pack_start(self.bar, False, False, 0)
-            btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            col.pack_start(btns, False, False, 6)
-            self.b_main = Gtk.Button(label="Установить")
-            self.b_main.get_style_context().add_class("primary")
-            self.b_main.connect("clicked", lambda *_: self.on_main())
-            self.b_run = Gtk.Button(label="Запустить")
-            self.b_run.connect("clicked", lambda *_: self.on_run())
-            self.b_del = Gtk.Button(label="Удалить")
-            self.b_del.connect("clicked", lambda *_: self.on_remove())
-            self.fix_cmd = ""
-            self.b_copy = Gtk.Button(label="Скопировать команду для терминала")
-            self.b_copy.set_no_show_all(True)
-            self.b_copy.connect("clicked", lambda *_: self.on_copy_fix())
-            for b in (self.b_main, self.b_run, self.b_del, self.b_copy):
-                btns.pack_start(b, False, False, 0)
+            body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            root.pack_start(body, True, True, 0)
 
-            eh = Gtk.Label(label="Программы и расширения для Linux")
-            eh.get_style_context().add_class("name")
-            eh.set_xalign(0)
-            outer.pack_start(eh, False, False, 0)
-            self.extras_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            self.tiles = None
+            # --- боковое меню
+            side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            side.get_style_context().add_class("sidebar")
+            side.set_size_request(200, -1)
+            brand = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            brand.set_margin_start(6)
+            brand.set_margin_bottom(20)
+            brand.pack_start(lbl("Ghost Shell", "brand"), False, False, 0)
+            brand.pack_start(lbl("создано нейросетью", "small"), False, False, 0)
+            side.pack_start(brand, False, False, 0)
+            self.nav = {}
+            self.nav["apps"] = self.nav_button("▦", "Приложения", lambda: self.show_view("apps"))
+            self.nav["ext"] = self.nav_button("✚", "Расширения", lambda: self.show_view("ext"))
+            side.pack_start(self.nav["apps"], False, False, 0)
+            side.pack_start(self.nav["ext"], False, False, 8)
+            side.pack_start(Gtk.Box(), True, True, 0)
+            self.q_btn = self.nav_button("☰", "Очередь", self.open_ops)
+            self.all_btn = self.nav_button("⟳", "Обновить всё", self.on_update_all)
+            self.run_btn = self.nav_button("▶", "Запустить всё", self.on_launch_all)
+            side.pack_start(self.q_btn, False, False, 0)
+            side.pack_start(self.all_btn, False, False, 6)
+            side.pack_start(self.run_btn, False, False, 0)
+            ver = lbl("Версия %s" % VERSION, "small")
+            ver.set_margin_start(6)
+            ver.set_margin_top(14)
+            side.pack_start(ver, False, False, 0)
+            body.pack_start(side, False, False, 0)
+
+            # --- страница
+            ov = Gtk.Overlay()
+            body.pack_start(ov, True, True, 0)
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            page.set_border_width(30)
+            ov.add(page)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.title = lbl("Приложения", "page-title")
+            self.sub = lbl("", "muted", wrap=True)
+            self.sub.set_max_width_chars(54)
+            tbox.pack_start(self.title, False, False, 0)
+            tbox.pack_start(self.sub, False, False, 0)
+            head.pack_start(tbox, True, True, 0)
+            hb2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hb2.set_valign(Gtk.Align.START)
+            self.h_update = btn("Обновить все", "primary", self.on_update_all)
+            self.h_launch = btn("Запустить все", None, self.on_launch_all)
+            self.h_check = btn("Проверить обновления", "flat", self.check_now)
+            for b in (self.h_update, self.h_launch, self.h_check):
+                hb2.pack_start(b, False, False, 0)
+            head.pack_end(hb2, False, False, 0)
+            page.pack_start(head, False, False, 0)
+            sp = Gtk.Box()
+            sp.set_size_request(-1, 18)
+            page.pack_start(sp, False, False, 0)
             sw = Gtk.ScrolledWindow()
             sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-            sw.set_min_content_height(230)
-            sw.add(self.extras_box)
-            outer.pack_start(sw, True, True, 0)
-            self.extras_box.pack_start(self._muted("Загружаю список…"), False, False, 0)
-            self.extra_rows = {}
-
-            foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            outer.pack_start(foot, False, False, 0)
-            self.foot_lbl = Gtk.Label(label="Лаунчер %s" % VERSION)
-            self.foot_lbl.get_style_context().add_class("muted")
-            self.foot_lbl.set_xalign(0)
-            foot.pack_start(self.foot_lbl, True, True, 0)
-            self.b_self = Gtk.Button(label="Проверить обновление лаунчера")
-            self.b_self.connect("clicked", lambda *_: self.on_self())
-            foot.pack_end(self.b_self, False, False, 0)
+            self.tiles = Gtk.Grid()
+            self.tiles.set_row_spacing(16)
+            self.tiles.set_column_spacing(16)
+            self.tiles.set_valign(Gtk.Align.START)
+            self.tiles.set_halign(Gtk.Align.START)
+            self.tile_list = []
+            self.cols = 0
+            sw.connect("size-allocate", self.on_page_size)
+            sw.add(self.tiles)
+            page.pack_start(sw, True, True, 0)
+            # всплывающее сообщение
+            self.toast_rev = Gtk.Revealer()
+            self.toast_rev.set_halign(Gtk.Align.CENTER)
+            self.toast_rev.set_valign(Gtk.Align.END)
+            self.toast_rev.set_margin_bottom(20)
+            self.toast_rev.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+            tb = Gtk.Box()
+            tb.get_style_context().add_class("toast")
+            self.toast_lbl = lbl("", None, 0.0, True)
+            self.toast_lbl.set_max_width_chars(70)
+            tb.pack_start(self.toast_lbl, False, False, 0)
+            self.toast_rev.add(tb)
+            ov.add_overlay(self.toast_rev)
 
             self.connect("destroy", Gtk.main_quit)
-            self.refresh_state(check_net=True)
-            self.load_extras()
+            self.show_view("apps")
+            self.render()
+            self.load_all()
+            GLib.timeout_add_seconds(900, self.periodic)   # как в лаунчере для Windows: раз в 15 минут
+            GLib.timeout_add(400, self.tick_progress)
 
-        # --- программы и расширения (скачать и разложить; ничего не запускается и не ставится в систему без вашего шага)
-        def _muted(self, text):
-            l = Gtk.Label(label=text)
-            l.get_style_context().add_class("muted")
-            l.set_xalign(0)
-            l.set_line_wrap(True)
-            return l
+        # ---------------------------------------------------------------- мелочи
+        def nav_button(self, glyph, text, cb):
+            b = Gtk.Button()
+            b.get_style_context().add_class("navbtn")
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            g = lbl(glyph, "glyph", 0.5)
+            g.set_size_request(22, -1)
+            row.pack_start(g, False, False, 0)
+            t = lbl(text)
+            row.pack_start(t, False, False, 0)
+            b.add(row)
+            b._text = t
+            b.connect("clicked", lambda *_: cb())
+            return b
 
-        def load_extras(self, catalog=None):
+        def glyph_for(self, key):
+            return self.kind_glyph(key[2:]) if key.startswith("x:") else "▦"
+
+        def kind_glyph(self, xid):
+            it = next((i for i in self.cat if i["id"] == xid), None)
+            return "✚" if it and it["kind"] == "ext" else "▦"
+
+        def toast(self, text, secs=6):
+            self.toast_lbl.set_text(text)
+            self.toast_rev.set_reveal_child(True)
+            if self.toast_id:
+                GLib.source_remove(self.toast_id)
+            self.toast_id = GLib.timeout_add_seconds(secs, lambda: (self.toast_rev.set_reveal_child(False), setattr(self, "toast_id", 0), False)[2])
+
+        def show_view(self, v):
+            self.view = v
+            for k, b in self.nav.items():
+                ctx = b.get_style_context()
+                (ctx.add_class if k == v else ctx.remove_class)("selected")
+            if v == "apps":
+                self.title.set_text("Приложения")
+                self.sub.set_text("Ghost Shell Terminal и программы для Linux. Установка и обновление идут по очереди, по одной.")
+            else:
+                self.title.set_text("Расширения")
+                self.sub.set_text("Расширения для Chrome, Edge и Brave. Лаунчер скачивает и распаковывает их, а подключаете их вы сами в браузере.")
+            self.h_launch.set_visible(v == "apps")
+            self.render()
+
+        def open_ops(self):
+            if self.ops_win is None:
+                self.ops_win = OpsWin(self)
+                self.ops_win.show_all()
+            else:
+                self.ops_win.present()
+
+        # ---------------------------------------------------------------- очередь → окно
+        def on_ops_change(self):
+            GLib.idle_add(self.schedule_redraw)
+
+        def schedule_redraw(self):
+            if not self.redraw_id:
+                self.redraw_id = GLib.timeout_add(200, self.do_redraw)
+            return False
+
+        def do_redraw(self):
+            self.redraw_id = 0
+            self.render()
+            if self.ops_win:
+                self.ops_win.render()
+            snap = self.ops.snapshot()
+            active = [o for o in snap if o.state in ("queued", "running")]
+            self.q_btn._text.set_text("Очередь · %d" % len(active) if active else "Очередь")
+            for o in snap:                                   # обновление самого лаунчера кончилось — перезапускаем себя
+                if o.key == "launcher" and o.state == "done" and not getattr(o, "_handled", False):
+                    o._handled = True
+                    self.toast("Лаунчер обновлён. Перезапускаюсь…")
+                    GLib.timeout_add(1500, self.restart)
+            return False
+
+        def restart(self):
+            target = os.path.join(paths()["launcher"], "ghost-shell-launcher.py")
+            try:
+                os.execv(sys.executable, [sys.executable, target] + sys.argv[1:])
+            except Exception:
+                self.toast("Лаунчер обновлён. Закройте его и откройте снова.")
+            return False
+
+        def tick_progress(self):
+            """Полоска и подпись в плитке идущей задачи обновляются на месте, остальное не перерисовывается."""
+            for key, (bl, pb) in list(self.busy_ui.items()):
+                op = self.ops.find(key)
+                if not op or op.state != "running":
+                    continue
+                bl.set_text(op.phase or "Работаю…")
+                if op.pct is not None:
+                    pb.set_fraction(op.pct / 100.0)
+                else:
+                    pb.pulse()
+            return True
+
+        # ---------------------------------------------------------------- проверка новых версий
+        def periodic(self):
+            self.check_now(quiet=True)
+            return True
+
+        def load_all(self):
             def work():
-                cat = catalog if catalog is not None else extras_catalog()
-                GLib.idle_add(lambda: (self.build_extras(cat), False)[1])
+                cat = extras_catalog()
+                GLib.idle_add(lambda: (self.set_cat(cat), False)[1])
+                self.check_worker(cat, quiet=True)
             threading.Thread(target=work, daemon=True).start()
 
-        def build_extras(self, cat):
-            for c in self.extras_box.get_children():
-                self.extras_box.remove(c)
-            self.extra_rows = {}
-            self.tiles = Gtk.FlowBox()                       # плитки, как в лаунчере для Windows: две в ряд, на узком окне — одна
-            self.tiles.set_selection_mode(Gtk.SelectionMode.NONE)
-            self.tiles.set_homogeneous(True)
-            self.tiles.set_min_children_per_line(1)
-            self.tiles.set_max_children_per_line(3)
-            self.tiles.set_row_spacing(12)
-            self.tiles.set_column_spacing(12)
-            self.extras_box.pack_start(self.tiles, False, False, 0)
-            for it in cat:
-                row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-                row.get_style_context().add_class("tile")
-                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                row.pack_start(col, True, True, 0)
-                nm = Gtk.Label(label=it["name"])
-                nm.get_style_context().add_class("name")
-                nm.set_xalign(0)
-                nm.set_line_wrap(True)
-                col.pack_start(nm, False, False, 0)
-                kind = Gtk.Label(label={"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера"}[it["kind"]])
-                kind.get_style_context().add_class("badge")
-                kind.set_xalign(0)
-                col.pack_start(kind, False, False, 0)
-                dl = self._muted(it["desc"])
-                dl.set_max_width_chars(30)
-                col.pack_start(dl, False, False, 4)
-                st = Gtk.Label(label="")
-                st.set_xalign(0)
-                st.set_line_wrap(True)
-                st.set_max_width_chars(30)
-                st.set_selectable(True)
-                col.pack_start(st, False, False, 2)
-                btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-                b_get = Gtk.Button(label="Скачать")
-                b_get.get_style_context().add_class("primary")
-                b_open = Gtk.Button(label="Открыть папку")
-                b_del = Gtk.Button(label="Убрать")
-                for b in (b_get, b_open, b_del):
-                    btns.pack_start(b, False, False, 0)
-                row.pack_end(btns, False, False, 0)
-                b_get.connect("clicked", lambda _b, it=it: self.on_extra_get(it))
-                b_open.connect("clicked", lambda _b, it=it: self.on_extra_open(it))
-                b_del.connect("clicked", lambda _b, it=it: self.on_extra_drop(it))
-                self.extra_rows[it["id"]] = {"st": st, "get": b_get, "open": b_open, "del": b_del}
-                self.tiles.add(row)
-                self.refresh_extra(it)
-            self.extras_box.show_all()
-            for it in cat:
-                self.refresh_extra(it)
+        def set_cat(self, cat):
+            self.cat = cat
+            self.render()
 
-        def refresh_extra(self, it, text=None, cls=None):
-            r = self.extra_rows.get(it["id"])
-            if not r:
+        def check_now(self, quiet=False):
+            if self.chk_busy:
                 return
+            threading.Thread(target=lambda: self.check_worker(self.cat or extras_catalog(), quiet), daemon=True).start()
+
+        def check_worker(self, cat, quiet):
+            self.chk_busy = True
+            try:
+                res = check_everything(cat)
+            finally:
+                self.chk_busy = False
+            GLib.idle_add(lambda: (self.apply_check(res, quiet), False)[1])
+            for it in cat:                                   # размеры — после, чтобы не задерживать список
+                u = extra_url(it)
+                if u not in self.sizes:
+                    n = head_size(u)
+                    if n:
+                        self.sizes[u] = n
+                        GLib.idle_add(self.schedule_redraw)
+
+        def apply_check(self, res, quiet):
+            self.tchk = res["terminal"]
+            if self.tchk:
+                self.release = self.tchk[2]
+                if self.release.get("size"):
+                    self.sizes["terminal"] = self.release["size"]
+            self.xstate = res["extras"]
+            bad = res["terminal_err"] or res["launcher_err"]
+            if bad:
+                self.chk_fail += 1
+                if self.chk_fail == 3 or (not quiet and self.chk_fail >= 1):
+                    self.toast("Не удалось проверить обновления: " + explain(bad))
+            else:
+                self.chk_fail = 0
+                if not quiet:
+                    self.toast("Проверка закончена.")
+            self.launcher_newer = res["launcher"]
+            if self.launcher_newer:
+                self.upd_text.set_text("Вышел лаунчер %s — нужно обновить." % self.launcher_newer)
+                self.upd_rev.set_reveal_child(True)
+            else:
+                self.upd_rev.set_reveal_child(False)
+            self.render()
+
+        # ---------------------------------------------------------------- плитки
+        def tile(self, glyph, title, desc, meta, chips, buttons, status=None, busy=None, pct=None, key=None):
+            outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            outer.get_style_context().add_class("tile")
+            outer.set_size_request(304, 258)
+            outer.set_halign(Gtk.Align.START)
+            ov = Gtk.Overlay()
+            outer.pack_start(ov, True, True, 0)
+            big = lbl(glyph, "bigglyph")
+            big.set_halign(Gtk.Align.END)
+            big.set_valign(Gtk.Align.START)
+            ov.add_overlay(big)
+            ov.set_overlay_pass_through(big, True)
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            col.set_margin_start(18)
+            col.set_margin_end(18)
+            col.set_margin_top(16)
+            col.set_margin_bottom(14)
+            ov.add(col)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            head.pack_start(lbl(glyph, "glyph"), False, False, 0)
+            nm = lbl(title, "name", wrap=True)
+            nm.set_max_width_chars(22)
+            head.pack_start(nm, False, False, 0)
+            col.pack_start(head, False, False, 8)
+            d = lbl(desc, "muted", wrap=True)
+            d.set_lines(4)
+            d.set_ellipsize(Pango.EllipsizeMode.END)
+            d.set_max_width_chars(32)
+            col.pack_start(d, False, False, 8)
+            col.pack_start(lbl(meta, "small", wrap=True), False, False, 8)
+            if chips:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                for text, cls in chips:
+                    row.pack_start(lbl(text, "chip " + cls if cls else "chip", 0.5), False, False, 0)
+                col.pack_start(row, False, False, 4)
+            if busy:
+                bl = lbl(busy, "warn", wrap=True)
+                col.pack_start(bl, False, False, 4)
+                pb = Gtk.ProgressBar()
+                if pct is not None:
+                    pb.set_fraction(pct / 100.0)
+                else:
+                    pb.pulse()
+                col.pack_start(pb, False, False, 2)
+                if key:
+                    self.busy_ui[key] = (bl, pb)
+            elif status:
+                st = lbl(status[0], status[1], wrap=True, sel=True)
+                st.set_max_width_chars(34)
+                col.pack_start(st, False, False, 4)
+            col.pack_start(Gtk.Box(), True, True, 0)
+            if buttons:
+                rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                for i in range(0, len(buttons), 3):
+                    br = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                    for b in buttons[i:i + 3]:
+                        br.pack_start(b, False, False, 0)
+                    rows.pack_start(br, False, False, 0)
+                col.pack_start(rows, False, False, 12)
+            return outer
+
+        def op_busy(self, key):
+            op = self.ops.find(key)
+            if not op:
+                return None, None
+            if op.state == "queued":
+                return "В очереди…", None
+            return ((op.phase or "Работаю…"), op.pct)
+
+        def terminal_tile(self):
+            st = status()
+            installed = st["installed"]
+            rel = self.release
+            latest = rel["version"] if rel else None
+            newer = bool(self.tchk and self.tchk[0] and self.tchk[1])
+            chips = []
+            if installed:
+                chips.append(("Установлено %s" % st["version"], "chip-ok"))
+                if newer:
+                    chips.append(("▲ Доступно %s" % latest, "chip-new"))
+            else:
+                chips.append(("Не установлено", ""))
+                if latest:
+                    chips.append(("Последняя %s" % latest, ""))
+            busy, pct = self.op_busy("terminal")
+            btns = []
+            if not busy:
+                if installed:
+                    btns.append(btn("Запустить", "primary", self.on_run))
+                    btns.append(btn("Обновить", None, self.on_main))
+                    btns.append(btn("Удалить", "danger", self.on_remove))
+                else:
+                    btns.append(btn("Установить", "primary", self.on_main))
+            if self.fix_cmd and not busy:
+                btns.append(btn("Скопировать команду", None, self.on_copy_fix))
+            meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get("terminal")), st["version"] if installed else (latest or "—"))
+            return self.tile("▦", APP["name"], APP["desc"], meta, chips, btns, self.hints.get("terminal"), busy, pct, "terminal")
+
+        def extra_tile(self, it):
+            key = "x:" + it["id"]
             have = extra_state(it)
-            ctx = r["st"].get_style_context()
-            for c in ("ok", "warn", "bad"):
-                ctx.remove_class(c)
-            if cls:
-                ctx.add_class(cls)
-            r["st"].set_text(text if text is not None else ("Скачано: " + have if have else ""))
-            r["get"].set_label("Скачать заново" if have else "Скачать")
-            r["open"].set_visible(bool(have))
-            r["open"].set_no_show_all(not have)
-            r["del"].set_visible(bool(have))
-            r["del"].set_no_show_all(not have)
+            stt = self.xstate.get(it["id"])
+            chips = []
+            if have:
+                chips.append(("Скачано", "chip-ok"))
+                if stt == "newer":
+                    chips.append(("▲ Вышла новая версия", "chip-new"))
+            else:
+                chips.append(("Не скачано", ""))
+            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение"}[it["kind"]]
+            chips.append((kind, ""))
+            busy, pct = self.op_busy(key)
+            btns = []
+            if not busy:
+                if have:
+                    btns.append(btn("Открыть папку", "primary", lambda it=it: self.on_extra_open(it)))
+                    btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    btns.append(btn("Убрать", "danger", lambda it=it: self.on_extra_drop(it)))
+                else:
+                    btns.append(btn("Скачать", "primary", lambda it=it: self.on_extra_get(it)))
+            ver = "—" if it["tag"] == "latest" else it["tag"]
+            meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get(extra_url(it))), ver)
+            return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, self.hints.get(key), busy, pct, key)
 
-        def on_extra_get(self, it):
-            rw = self.extra_rows[it["id"]]
-            rw["get"].set_sensitive(False)
+        def on_page_size(self, sw, alloc):
+            cols = max(1, min(4, (alloc.width + 16) // (304 + 16)))
+            if cols != self.cols:
+                self.cols = cols
+                GLib.idle_add(lambda: (self.layout_tiles(), False)[1])
 
+        def layout_tiles(self):
+            clear(self.tiles)
+            for i, t in enumerate(self.tile_list):
+                self.tiles.attach(t, i % max(1, self.cols), i // max(1, self.cols), 1, 1)
+            self.tiles.show_all()
+
+        def render(self):
+            self.busy_ui = {}
+            if self.view == "apps":
+                lst = [self.terminal_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext"]
+            else:
+                lst = [self.extra_tile(it) for it in self.cat if it["kind"] == "ext"] or [lbl("Загружаю список…" if not self.cat else "Расширений пока нет.", "muted")]
+            self.tile_list = lst
+            self.layout_tiles()
+            n_upd = (1 if (self.tchk and self.tchk[0] and self.tchk[1]) else 0) + sum(1 for v in self.xstate.values() if v == "newer")
+            self.h_update.set_label("Обновить все (%d)" % n_upd if n_upd else "Обновить все")
+
+        # ---------------------------------------------------------------- действия
+        def set_hint(self, key, text, cls=None):
+            if text:
+                self.hints[key] = (text, cls)
+            else:
+                self.hints.pop(key, None)
+            self.schedule_redraw()
+
+        def on_main(self):
+            self.fix_cmd = ""
+            self.set_hint("terminal", None)
+
+            def fn(op):
+                was_running = terminal_running()
+                cur, newer, rel = check_update()
+                op.size = rel.get("size") or 0
+                if cur and not newer:
+                    op.note = "уже последняя версия (%s)" % cur
+                    return True
+                op.set_phase("Скачиваю версию %s" % rel["version"])
+                v = install_terminal(op.set_pct, op.set_phase, lambda r: setattr(op, "size", r.get("size") or 0))
+                op.note = "версия %s" % v
+                if was_running:
+                    op.note += ". Приложение сейчас открыто — закройте и откройте его, чтобы заработала новая версия"
+                GLib.idle_add(lambda: (self.check_now(True), False)[1])
+                return True
+            have = status()["installed"]
+            self.ops.enqueue("terminal", APP["name"], "Обновление" if have else "Установка", fn)
+
+        def on_run(self):
             def work():
-                return install_extra(it, None, lambda m: GLib.idle_add(lambda: (self.refresh_extra(it, m), False)[1]))
-
-            def run():
                 try:
-                    res, err = work(), None
+                    run_terminal()
+                    res, err = True, None
                 except Exception as e:
                     res, err = None, e
 
                 def done():
-                    rw["get"].set_sensitive(True)
+                    self.fix_cmd = getattr(err, "fix", "") if err else ""
                     if err:
-                        self.refresh_extra(it, "Не вышло: " + explain(err), "bad")
+                        self.set_hint("terminal", explain(err), "bad")
                     else:
-                        self.refresh_extra(it, res["hint"] + ("" if res["verified"] else "\n(контрольной суммы в релизе нет — файл не сверялся)"), "ok")
+                        self.set_hint("terminal", "Запущено. Окно приложения откроется через несколько секунд.", "ok")
                     return False
                 GLib.idle_add(done)
-            threading.Thread(target=run, daemon=True).start()
-
-        def on_extra_open(self, it):
-            p = extra_state(it)
-            if p:
-                try:
-                    subprocess.Popen(["xdg-open", p if os.path.isdir(p) else os.path.dirname(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except OSError:
-                    self.refresh_extra(it, "Не получилось открыть папку: " + p, "warn")
-
-        def on_extra_drop(self, it):
-            remove_extra(it)
-            self.refresh_extra(it, "Убрано.", None)
-
-        # --- помощники
-        def say(self, text, cls=None):
-            ctx = self.state_lbl.get_style_context()
-            for c in ("ok", "warn", "bad"):
-                ctx.remove_class(c)
-            if cls:
-                ctx.add_class(cls)
-            self.state_lbl.set_text(text)
-
-        def set_busy(self, busy):
-            self.busy = busy
-            inst = status()["installed"]
-            self.b_main.set_sensitive(not busy)
-            self.b_self.set_sensitive(not busy)
-            self.b_run.set_sensitive(inst and not busy)
-            self.b_del.set_sensitive(inst and not busy)
-
-        def bg(self, work, done):
-            """Работа в потоке, результат — в потоке окна."""
-            self.set_busy(True)
-
-            def run():
-                try:
-                    res = (work(), None)
-                except Exception as e:
-                    res = (None, e)
-                GLib.idle_add(lambda: (self.set_busy(False), done(*res), False)[2])
-            threading.Thread(target=run, daemon=True).start()
-
-        def progress(self, pct):
-            GLib.idle_add(lambda: (self.bar.set_fraction(pct / 100.0), False)[1])
-
-        def note(self, text):
-            GLib.idle_add(lambda: (self.say(text), False)[1])
-
-        # --- состояние
-        def refresh_state(self, check_net=False):
-            st = status()
-            self.bar.set_fraction(0)
-            if st["installed"]:
-                self.say("Установлено: версия %s." % st["version"], "ok")
-                self.b_main.set_label("Обновить")
-                self.b_run.set_sensitive(True)
-                self.b_del.set_sensitive(True)
-            else:
-                self.say("Не установлено.", None)
-                self.b_main.set_label("Установить")
-                self.b_run.set_sensitive(False)
-                self.b_del.set_sensitive(False)
-            if check_net:
-                def done(res, err):
-                    if err:
-                        self.say(self.state_lbl.get_text() + "\nНе удалось проверить обновления: " + explain(err), "warn")
-                        return
-                    cur, newer, rel = res
-                    self.release = rel
-                    if cur and newer:
-                        self.say("Установлено: %s. Вышла новая версия: %s." % (cur, newer), "warn")
-                    elif cur:
-                        self.say("Установлено: версия %s. Это последняя." % cur, "ok")
-                    else:
-                        self.say("Не установлено. Доступна версия %s." % rel["version"], None)
-                self.bg(check_update, done)
-
-        # --- действия
-        def on_main(self):
-            self.bar.set_fraction(0)
-
-            def done(res, err):
-                if err:
-                    self.say("Не вышло: " + explain(err), "bad")
-                else:
-                    self.refresh_state()
-                    self.say("Готово: версия %s. Нажмите «Запустить»." % res, "ok")
-            self.bg(lambda: install_terminal(self.progress, self.note), done)
-
-        def on_run(self):
-            def done(res, err):
-                self.fix_cmd = getattr(err, "fix", "") if err else ""
-                self.b_copy.set_visible(bool(self.fix_cmd))
-                self.b_copy.set_no_show_all(not self.fix_cmd)
-                if err:
-                    self.say(explain(err), "bad")
-                else:
-                    self.say("Запущено. Окно приложения откроется через несколько секунд.", "ok")
-            self.bg(run_terminal, done)
+            self.set_hint("terminal", "Запускаю…", "warn")
+            threading.Thread(target=work, daemon=True).start()
 
         def on_copy_fix(self):
             if self.fix_cmd:
                 Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.fix_cmd, -1)
-                self.say("Команда скопирована. Вставьте её в окно терминала Linux и нажмите Enter, потом снова «Запустить».", "ok")
+                self.toast("Команда скопирована. Вставьте её в окно терминала Linux и нажмите Enter, потом снова нажмите «Запустить».")
 
         def on_remove(self):
             d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO,
@@ -1329,36 +2020,90 @@ def run_gui(on_ready=None):
             d.destroy()
             if r != Gtk.ResponseType.YES:
                 return
+            try:
+                remove_terminal()
+                self.tchk = None
+                self.fix_cmd = ""
+                self.set_hint("terminal", "Удалено.", "ok")
+                self.check_now(True)
+            except Exception as e:
+                self.set_hint("terminal", "Не вышло: " + explain(e), "bad")
+            self.render()
 
-            def done(res, err):
-                self.refresh_state()
-                self.say("Удалено." if not err else "Не вышло: " + explain(err), "ok" if not err else "bad")
-            self.bg(remove_terminal, done)
+        def on_extra_get(self, it):
+            key = "x:" + it["id"]
+            self.set_hint(key, None)
 
-        def on_self(self):
-            def work():
-                newer, ver, url, sha = check_launcher_update()
-                if not newer:
-                    return ("none", ver)
-                if os.path.abspath(os.path.dirname(os.path.abspath(__file__))) != os.path.abspath(paths()["launcher"]):
-                    return ("manual", ver)
-                return ("ok", self_update(self.note))
+            def fn(op):
+                op.size = head_size(extra_url(it)) or 0
+                res = install_extra(it, op.set_pct, op.set_phase)
+                note = res["hint"] + ("" if res["verified"] else "\n(контрольной суммы в релизе нет — файл не сверен)")
+                GLib.idle_add(lambda: (self.set_hint(key, note, "ok"), self.check_now(True), False)[2])
+                op.note = "скачано"
+                return True
+            self.ops.enqueue(key, it["name"], "Обновление" if extra_state(it) else "Скачивание", fn)
 
-            def done(res, err):
-                if err:
-                    self.say("Не вышло: " + explain(err), "bad")
-                    return
-                kind, ver = res
-                if kind == "none":
-                    self.foot_lbl.set_text("Лаунчер %s — это последняя версия." % VERSION)
-                elif kind == "manual":
-                    self.foot_lbl.set_text("Вышел лаунчер %s. Обновите его: ghost-shell-launcher install-self (из новой папки)." % ver)
+        def on_extra_open(self, it):
+            p = extra_state(it)
+            if p:
+                try:
+                    subprocess.Popen(["xdg-open", p if os.path.isdir(p) else os.path.dirname(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError:
+                    self.set_hint("x:" + it["id"], "Не получилось открыть папку: " + p, "warn")
+
+        def on_extra_drop(self, it):
+            remove_extra(it)
+            self.xstate[it["id"]] = "none"
+            self.set_hint("x:" + it["id"], "Убрано.", None)
+            self.render()
+
+        def on_update_all(self):
+            todo = []
+            if self.tchk and self.tchk[0] and self.tchk[1]:
+                todo.append("terminal")
+            for it in self.cat:
+                if self.xstate.get(it["id"]) == "newer":
+                    todo.append(it)
+            if not todo:
+                self.toast("Всё уже последней версии." if self.tchk else "Сначала проверяю, что вышло… Нажмите ещё раз через пару секунд.")
+                if not self.tchk:
+                    self.check_now(True)
+                return
+            for t in todo:
+                if t == "terminal":
+                    self.on_main()
                 else:
-                    self.foot_lbl.set_text("Лаунчер обновлён до %s. Закройте и откройте его снова." % ver)
-            self.bg(work, done)
+                    self.on_extra_get(t)
+            self.toast("Поставил в очередь обновлений: %d. Смотрите «Очередь»." % len(todo))
+
+        def on_launch_all(self):
+            if not status()["installed"]:
+                self.toast("Запускать нечего: Ghost Shell Terminal не установлен.")
+                return
+            if terminal_running():
+                self.toast("Ghost Shell Terminal уже запущен.")
+                return
+            self.on_run()
+
+        def on_launcher_update(self):
+            if self.ops.find("launcher"):
+                return
+
+            def fn(op):
+                op.set_phase("Скачиваю новый лаунчер")
+                if os.path.abspath(os.path.dirname(os.path.abspath(__file__))) != os.path.abspath(paths()["launcher"]):
+                    op.set_phase("Устанавливаю лаунчер в папку приложений")
+                    self_install()
+                    v = self_update(op.set_phase, force=True)
+                else:
+                    v = self_update(op.set_phase)
+                op.note = ("версия %s" % v) if v else "уже последняя"
+                return True
+            self.ops.enqueue("launcher", "Ghost Shell Launcher", "Обновление лаунчера", fn)
 
     w = Win()
     w.show_all()
+    w.upd_rev.set_reveal_child(False)
     if on_ready:  # только для проверок (снимки окна)
         on_ready(w, Gtk, GLib, Gdk)
     Gtk.main()

@@ -1,6 +1,6 @@
 # Проверки Linux-лаунчера без настоящего GitHub: локальный сервер изображает релизы.
 # Запуск: python3 -m unittest discover -s tests/linux -v
-import base64, hashlib, http.server, importlib.util, io, json, os, shutil, socketserver, sys, tarfile, tempfile, threading, unittest, zipfile
+import time, base64, hashlib, http.server, importlib.util, io, json, os, shutil, socketserver, sys, tarfile, tempfile, threading, unittest, zipfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 SRC = os.path.join(ROOT, "Linux", "ghost-shell-launcher.py")
@@ -38,7 +38,11 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         p = self.path
@@ -91,6 +95,7 @@ class T(unittest.TestCase):
         self.m = load(self.env)
         Fake.version = "1.0.7"; Fake.app_bytes = b"#!/bin/sh\necho fake-terminal \"$@\"\n"; Fake.yml_override = None
         Fake.redirect_to = None; Fake.corrupt_app = False; Fake.files = {}
+        Fake.launcher_version = "9.9.9"; Fake.launcher_tar = b""; Fake.launcher_sha = ""
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -348,6 +353,160 @@ class T(unittest.TestCase):
         self.assertEqual(self.m.cli(["get", "нет-такого"]), 2)
         self.assertEqual(self.m.cli(["drop", "tab-unloader"]), 0)
         self.assertIsNone(self.m.extra_state(self._item("tab-unloader")))
+
+    # --- версии скачанного, размеры, очередь (как «Загрузки» в лаунчере для Windows)
+    def test_extra_update_state_tracks_downloaded_file(self):
+        it = self._item("tab-unloader")
+        self.assertEqual(self.m.extra_update_state(it), "none")
+        self._publish("sstr", "tab-unloader.zip", self._zip({"manifest.json": b"{}", "a.js": b"1"}))
+        self.m.install_extra(it)
+        self.assertEqual(self.m.extra_update_state(it), "ok")
+        self._publish("sstr", "tab-unloader.zip", self._zip({"manifest.json": b"{}", "a.js": b"2"}))   # в выпуске другой файл
+        self.assertEqual(self.m.extra_update_state(it), "newer")
+        self.m.install_extra(it)
+        self.assertEqual(self.m.extra_update_state(it), "ok")
+        self.m.remove_extra(it)
+        self.assertEqual(self.m.extra_update_state(it), "none")
+        self.assertNotIn("tab-unloader", self.m.read_extras_state())
+
+    def test_extra_update_unknown_without_checksum_in_release(self):
+        it = self._item("tab-unloader")
+        self._publish("sstr", "tab-unloader.zip", self._zip({"manifest.json": b"{}"}), with_sum=False)
+        self.m.install_extra(it)
+        self.assertEqual(self.m.extra_update_state(it), "unknown")
+
+    def test_extras_state_garbage_ignored(self):
+        os.makedirs(os.path.dirname(self.m._extras_file()), exist_ok=True)
+        with open(self.m._extras_file(), "w") as f:
+            json.dump({"../evil": "a" * 64, "ok-id": "b" * 64, "short": "abc", "x": 5}, f)
+        self.assertEqual(self.m.read_extras_state(), {"ok-id": "b" * 64})
+        with open(self.m._extras_file(), "w") as f:
+            f.write("{не json")
+        self.assertEqual(self.m.read_extras_state(), {})
+
+    def test_head_size_and_formats(self):
+        self._publish("sstr", "tab-unloader.zip", b"z" * 3000)
+        it = self._item("tab-unloader")
+        self.assertEqual(self.m.head_size(self.m.extra_url(it)), 3000)
+        self.assertIsNone(self.m.head_size(self.base + "/нет/такого"))
+        self.assertEqual(self.m.fmt_size(None), "—")
+        self.assertEqual(self.m.fmt_size(2048), "2 КБ")
+        self.assertEqual(self.m.fmt_size(int(12.4 * 1048576)), "12,4 МБ")
+        self.assertEqual(self.m.fmt_speed(None), "—")
+        self.assertEqual(self.m.fmt_speed(5 * 1048576), "5,0 МБ/с")
+        self.assertEqual(self.m.fmt_speed(2048), "2 КБ/с")
+
+    def test_check_everything(self):
+        self._publish("sstr", "tab-unloader.zip", self._zip({"manifest.json": b"{}"}))
+        self.m.install_extra(self._item("tab-unloader"))
+        self.m.install_terminal()
+        Fake.version = "1.0.8"
+        Fake.launcher_version = "9.9.9"; Fake.launcher_tar = b"zz"; Fake.launcher_sha = hashlib.sha256(b"zz").hexdigest()
+        r = self.m.check_everything(self.m.extras_catalog())
+        self.assertEqual(r["terminal"][:2], ("1.0.7", "1.0.8"))
+        self.assertEqual(r["extras"]["tab-unloader"], "ok")
+        self.assertEqual(r["extras"]["phonecast"], "none")
+        self.assertEqual(r["launcher"], "9.9.9")
+        self.assertIsNone(r["terminal_err"]); self.assertIsNone(r["launcher_err"])
+
+    def test_check_everything_one_failure_does_not_hide_others(self):
+        Fake.launcher_sha = "плохо"
+        r = self.m.check_everything(self.m.extras_catalog())
+        self.assertIsNotNone(r["launcher_err"])
+        self.assertIsNotNone(r["terminal"])
+
+    def test_cli_update_all(self):
+        self.m.install_terminal()
+        Fake.version = "1.0.8"; Fake.app_bytes = b"#!/bin/sh\necho new\n"
+        Fake.launcher_version = self.m.VERSION          # лаунчер последний
+        self.assertEqual(self.m.cli(["update-all"]), 0)
+        self.assertEqual(self.m.status()["version"], "1.0.8")
+        self.assertEqual(self.m.cli(["update-all"]), 0)  # второй раз ничего не делает
+
+    def test_self_update_force_from_other_folder(self):
+        tgz = io.BytesIO()
+        with tarfile.open(fileobj=tgz, mode="w:gz") as tf:
+            data = b"VERSION = 'new'\n"
+            ti = tarfile.TarInfo("ghost-shell-launcher.py"); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+        Fake.launcher_version = "9.9.9"; Fake.launcher_tar = tgz.getvalue(); Fake.launcher_sha = hashlib.sha256(Fake.launcher_tar).hexdigest()
+        with self.assertRaises(self.m.LauncherError):
+            self.m.self_update()                          # запущены не из папки установки — без force отказ
+        os.makedirs(self.m.paths()["launcher"], exist_ok=True)
+        self.assertEqual(self.m.self_update(force=True), "9.9.9")
+        self.assertIn("new", open(os.path.join(self.m.paths()["launcher"], "ghost-shell-launcher.py")).read())
+
+    def test_terminal_running_false_when_nothing_runs(self):
+        self.assertFalse(self.m.terminal_running())
+
+    def test_opqueue_runs_one_by_one_in_order(self):
+        order, active, peak = [], [0], [0]
+        lock = threading.Lock()
+        def mk(n):
+            def fn(op):
+                with lock:
+                    active[0] += 1; peak[0] = max(peak[0], active[0]); order.append(n)
+                time.sleep(0.05)
+                with lock:
+                    active[0] -= 1
+                return True
+            return fn
+        q = self.m.OpQueue()
+        for n in "abc":
+            q.enqueue(n, n, "Установка", mk(n))
+        self.assertTrue(q.wait_idle(10))
+        self.assertEqual(order, ["a", "b", "c"]); self.assertEqual(peak[0], 1)
+        self.assertEqual([o.state for o in q.snapshot()], ["done"] * 3)
+
+    def test_opqueue_dedupe_cancel_move_remove(self):
+        gate = threading.Event()
+        q = self.m.OpQueue()
+        q.enqueue("first", "первая", "Установка", lambda op: gate.wait(5) or True)
+        time.sleep(0.1)
+        self.assertIsNone(q.enqueue("first", "первая", "Установка", lambda op: True))          # дубль не плодим
+        q.enqueue("b", "b", "x", lambda op: True); q.enqueue("c", "c", "x", lambda op: True); q.enqueue("d", "d", "x", lambda op: True)
+        self.assertTrue(q.move_up("c"))
+        names = [o.key for o in q.snapshot() if o.state == "queued"]
+        self.assertEqual(names, ["c", "b", "d"])
+        self.assertTrue(q.remove("b"))
+        self.assertFalse(q.remove("first"))                # идущую убрать нельзя
+        self.assertEqual(q.cancel_queued(), 2)             # c и d
+        gate.set()
+        self.assertTrue(q.wait_idle(10))
+        st = {o.key: o.state for o in q.snapshot()}
+        self.assertEqual(st, {"first": "done", "b": "cancelled", "c": "cancelled", "d": "cancelled"})
+        q.clear_finished()
+        self.assertEqual(q.snapshot(), [])
+
+    def test_opqueue_failure_is_explained_and_next_runs(self):
+        ran = []
+        q = self.m.OpQueue()
+        def boom(op):
+            raise self.m.LauncherError("Нет связи.")
+        q.enqueue("a", "A", "x", boom)
+        q.enqueue("b", "B", "x", lambda op: ran.append("b") or True)
+        q.enqueue("c", "C", "x", lambda op: False)
+        self.assertTrue(q.wait_idle(10))
+        st = {o.key: (o.state, o.error) for o in q.snapshot()}
+        self.assertEqual(st["a"], ("failed", "Нет связи.")); self.assertEqual(st["b"][0], "done"); self.assertEqual(st["c"][0], "failed")
+        self.assertEqual(ran, ["b"])
+
+    def test_op_speed_and_eta(self):
+        op = self.m.Op("k", "t", "x", None)
+        op.size = 10 * 1048576
+        self.assertIsNone(op.speed())
+        now = time.monotonic()
+        op.samples = [(now - 2.0, 10), (now, 30)]            # 20% за 2 с = 1 МБ/с
+        op.pct = 30
+        self.assertAlmostEqual(op.speed() / 1048576.0, 1.0, places=1)
+        self.assertEqual(op.eta(), 7)
+
+    def test_opqueue_change_callback_fires(self):
+        hits = []
+        q = self.m.OpQueue(lambda: hits.append(1))
+        q.enqueue("a", "A", "x", lambda op: True)
+        q.wait_idle(5)
+        time.sleep(0.05)
+        self.assertGreaterEqual(len(hits), 3)               # поставили, началась, закончилась
 
 
 if __name__ == "__main__":
