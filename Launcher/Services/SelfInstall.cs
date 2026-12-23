@@ -94,6 +94,31 @@ static class SelfInstall
     [DllImport("shell32.dll")]
     static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
 
+    // Просит Windows забыть старые значки: SHChangeNotify, а на Windows 10/11 ещё ie4uinit (иначе Пуск, рабочий стол и панель
+    // задач могут месяцами показывать картинку, которая была у файла раньше). Работает в фоне, окон не показывает.
+    public static void RefreshShellIcons()
+    {
+        try { SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero); } catch { }
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var exe = Path.Combine(Environment.SystemDirectory, "ie4uinit.exe");
+                if (!File.Exists(exe)) return;
+                foreach (var arg in new[] { "-show", "-ClearIconCache" })
+                {
+                    using var p = Process.Start(new ProcessStartInfo(exe, arg) { UseShellExecute = false, CreateNoWindow = true });
+                    p?.WaitForExit(8000);
+                }
+            }
+            catch { }
+        });
+    }
+
+    // «Поколение» значков: поднимается, когда у приложений поменялся логотип. Один раз на компьютер ярлыки пересоздаются
+    // (у лаунчера и у установленных Terminal/плагинов), а кэш значков Windows сбрасывается — даже если версия лаунчера та же.
+    const int IconGeneration = 2;
+
     // После самообновления версия в списке программ должна быть актуальной, а значок — новым:
     // при первом запуске новой версии ярлыки пересоздаются и Windows просят сбросить кэш значков
     // (иначе Пуск и рабочий стол могут месяцами показывать старую картинку).
@@ -104,10 +129,14 @@ static class SelfInstall
         {
             var previous = InstalledVersion();
             WriteRegistry();
-            if (previous == SelfUpdate.CurrentVersion) return;
+            int gen;
+            using (var k = Registry.CurrentUser.OpenSubKey(RegKey)) gen = k?.GetValue("IconGeneration") is int g ? g : 0;
+            if (previous == SelfUpdate.CurrentVersion && gen >= IconGeneration) return;
             if (File.Exists(StartMenuLink)) MakeShortcut(StartMenuLink);
             if (File.Exists(DesktopLink)) MakeShortcut(DesktopLink);
-            SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+            NativeInstaller.RefreshShortcuts();
+            RefreshShellIcons();
+            using (var k = Registry.CurrentUser.CreateSubKey(RegKey)) k.SetValue("IconGeneration", IconGeneration, RegistryValueKind.DWord);
         }
         catch { /* не критично */ }
     }

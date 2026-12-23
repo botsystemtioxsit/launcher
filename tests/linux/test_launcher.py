@@ -109,6 +109,23 @@ class T(unittest.TestCase):
         k = self.m.version_key
         self.assertTrue(k("1.0.10") > k("1.0.9")); self.assertTrue(k("2.0.0") > k("1.99.99")); self.assertEqual(k("1.0.7"), k("1.0.7"))
 
+    # --- значки (после обновления в меню приложений не остаётся старый логотип)
+    def test_refresh_icons_replaces_stale_copy(self):
+        p = self.m.paths()
+        os.makedirs(p["icons"], exist_ok=True)
+        dst = os.path.join(p["icons"], "ghost-shell-terminal.png")
+        open(dst, "wb").write(b"OLD")
+        # первым берётся значок, лежащий рядом с самим скриптом (в проверке — Linux/icons из репозитория)
+        want = open(os.path.join(os.path.dirname(self.m.__file__), "icons", "ghost-shell-terminal.png"), "rb").read()
+        self.assertTrue(self.m.refresh_icons())
+        self.assertEqual(open(dst, "rb").read(), want)
+        self.assertFalse(self.m.refresh_icons())   # второй раз ничего не меняется
+
+    def test_refresh_icons_does_not_create_shortcut_icons(self):
+        p = self.m.paths()
+        self.assertFalse(self.m.refresh_icons())
+        self.assertFalse(os.path.exists(os.path.join(p["icons"], "ghost-shell-terminal.png")))
+
     # --- поиск релиза
     def test_find_release(self):
         r = self.m.find_release()
