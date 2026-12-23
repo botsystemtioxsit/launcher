@@ -513,6 +513,8 @@ class App(tk.Tk):
         ttk.Radiobutton(brow, text='как экран', variable=self.v_board_mode, value='screen').pack(side='left', padx=(8, 0))
         ttk.Radiobutton(brow, text='как камера', variable=self.v_board_mode, value='camera').pack(side='left', padx=4); r += 1
         ttk.Checkbutton(right, text='Считать время в видеочате и отвечать на «/топ»', variable=self.v_vtime).grid(row=r, column=1, sticky='w', padx=6); r += 1
+        self.v_clean = tk.BooleanVar(value=True)
+        ttk.Checkbutton(right, text='Стирать служебные «начал(а) / завершил(а) видеочат» (нужно право «Удаление сообщений»)', variable=self.v_clean).grid(row=r, column=1, sticky='w', padx=6); r += 1
         self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
         mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
         ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
@@ -553,7 +555,7 @@ class App(tk.Tk):
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
         self.rec_picture = rc.get('picture', ''); self.v_pic_mode.set(rc.get('picMode', 'camera')); self._pic_info()
-        self.v_board.set(rc.get('board', True)); self.v_board_mode.set(rc.get('boardMode', 'screen')); self.v_vtime.set(rc.get('voiceTime', True))
+        self.v_board.set(rc.get('board', True)); self.v_board_mode.set(rc.get('boardMode', 'screen')); self.v_vtime.set(rc.get('voiceTime', True)); self.v_clean.set(rc.get('cleanCalls', True))
         self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
@@ -615,7 +617,7 @@ class App(tk.Tk):
                            'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
                            'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get(),
                            'picture': self.rec_picture, 'picMode': self.v_pic_mode.get(),
-                           'board': self.v_board.get(), 'boardMode': self.v_board_mode.get(), 'voiceTime': self.v_vtime.get()}}
+                           'board': self.v_board.get(), 'boardMode': self.v_board_mode.get(), 'voiceTime': self.v_vtime.get(), 'cleanCalls': self.v_clean.get()}}
 
     def _pic_info(self):
         self.v_pic_info.set('картинка выбрана ✓ (нужна галочка «Сидеть в видеочате»)' if self.rec_picture else 'картинка не выбрана')

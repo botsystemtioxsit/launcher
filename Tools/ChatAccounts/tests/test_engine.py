@@ -951,3 +951,31 @@ class TitleText(unittest.TestCase):
         s = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
                             'record': {'enabled': True, 'target': '-100888', 'manage': True}})
         self.assertEqual(s['record']['restartMin'], 180); self.assertTrue(s['record']['timer'])
+
+class CleanCallsTest(unittest.TestCase):
+    def test_service_call_messages_are_deleted_others_kept(self):
+        from telethon.tl import types as tt
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        deleted = []
+        class C:
+            async def delete_messages(self, chat, ids): deleted.append((chat, list(ids)))
+        class M:
+            def __init__(self, i, action): self.id = i; self.action = action
+        class Ev:
+            def __init__(self, i, action): self.message = M(i, action); self.chat_id = -100123; self.client = C()
+        real_sleep = asyncio.sleep
+        async def fast(_): return None
+        E.asyncio.sleep = fast
+        try:
+            h = e._clean_calls_handler('a', script())
+            asyncio.run_coroutine_threadsafe(h(Ev(5, tt.MessageActionGroupCall(call=tt.InputGroupCall(id=1, access_hash=2)))), e.loop).result(10)
+            asyncio.run_coroutine_threadsafe(h(Ev(6, None)), e.loop).result(10)
+            asyncio.run_coroutine_threadsafe(h(Ev(7, tt.MessageActionPinMessage())), e.loop).result(10)
+        finally:
+            E.asyncio.sleep = real_sleep
+        self.assertEqual(deleted, [(-100123, [5])])
+    def test_default_on_and_can_be_switched_off(self):
+        self.assertTrue(rules.default_script()['record']['cleanCalls'])
+        d = rules.default_script(); d['record']['cleanCalls'] = False
+        d['name'] = 'x'; d['account'] = 'a'; d['chats'] = ['-100123']; d['record']['enabled'] = True; d['record']['target'] = '-100123'
+        self.assertFalse(rules.validate(d)['record']['cleanCalls'])

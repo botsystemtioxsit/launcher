@@ -487,6 +487,8 @@ class Engine:
                 client.add_event_handler(self._vc_diag_handler(s), events.Raw())
         if rec.get('enabled') and rec.get('voiceTime', True) is not False:
             client.add_event_handler(self._top_handler(name, s), events.NewMessage(chats=chats, incoming=True, pattern=rules._TOP))
+        if rec.get('enabled') and rec.get('cleanCalls', True) is not False:
+            client.add_event_handler(self._clean_calls_handler(name, s), events.NewMessage(chats=chats))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 
@@ -1757,6 +1759,23 @@ class Engine:
                 raise
             except Exception:
                 continue                                   # человека нет в видеочате — подтвердим при следующей проверке
+
+    def _clean_calls_handler(self, name, s):
+        async def h(ev):
+            """Служебные «начал(а) видеочат» / «завершил(а) видеочат (3 часа)» стираются через несколько секунд (нужно право «Удаление сообщений»)."""
+            try:
+                m = ev.message
+                if not self.running or not isinstance(getattr(m, 'action', None), types.MessageActionGroupCall):
+                    return
+                await asyncio.sleep(3)
+                await ev.client.delete_messages(ev.chat_id, [m.id])
+            except errors.ChatAdminRequiredError:
+                if ('cc', ev.chat_id) not in self.dead:
+                    self.dead.add(('cc', ev.chat_id))
+                    self.log(f'«{s["name"]}»: не могу стереть служебное «начал(а) видеочат» — дайте аккаунту право «Удаление сообщений» в чате')
+            except Exception as e:
+                self.log(f'«{s["name"]}»: служебное сообщение о видеочате не стёрлось — {type(e).__name__}')
+        return h
 
     def _top_handler(self, name, s):
         async def h(ev):
