@@ -96,6 +96,55 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(server.cmd_import(p), 0)             # повтор не плодит копии
         self.assertEqual(len(store.load_json('scripts.json', [])), 1)
 
+    def _json_session(self, lines, engine):
+        import io, contextlib
+        it = iter(lines)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = server.cmd_add_json('acc', self.log, readline=lambda: next(it, ''), engine_factory=lambda log: engine)
+        return code, [json.loads(l) for l in out.getvalue().splitlines() if l.strip()]
+
+    def _login_engine(self, results, fail=None):
+        class E(FakeEngine):
+            def __init__(s, log=None):
+                s.log = log; s.calls = []; s.res = list(results)
+
+            async def login_send_code(s, name, api_id, api_hash, phone):
+                if fail:
+                    raise RuntimeError(fail)
+                s.calls.append(('send', name, api_id, phone)); return 'SentCodeTypeApp'
+
+            async def login_confirm(s, name, code, password=None):
+                s.calls.append(('confirm', code, password)); return s.res.pop(0)
+        return E()
+
+    GOOD = json.dumps({'api_id': '12345', 'api_hash': 'a' * 32, 'phone': '+491511234567'})
+
+    def test_add_json_happy_path(self):
+        e = self._login_engine(['ok:Вася'])
+        code, ev = self._json_session([self.GOOD, json.dumps({'code': 'Код: 1 2 3 4 5'})], e)
+        self.assertEqual(code, 0)
+        self.assertEqual([x['event'] for x in ev], ['code_sent', 'done'])
+        self.assertEqual(ev[1]['result'], 'ok:Вася')
+        self.assertEqual(e.calls[1][1], '12345')       # цифры из текста выбраны
+
+    def test_add_json_asks_for_password(self):
+        e = self._login_engine(['password', 'ok:Петя'])
+        code, ev = self._json_session([self.GOOD, json.dumps({'code': '11111'}), json.dumps({'password': 'секрет'})], e)
+        self.assertEqual(code, 0)
+        self.assertEqual([x['event'] for x in ev], ['code_sent', 'need_password', 'done'])
+        self.assertEqual(e.calls[-1], ('confirm', '', 'секрет'))
+
+    def test_add_json_bad_input_and_errors(self):
+        e = self._login_engine([])
+        code, ev = self._json_session([json.dumps({'api_id': '1', 'api_hash': 'коротко', 'phone': '123'})], e)
+        self.assertEqual((code, ev[0]['event']), (2, 'error'))
+        self.assertEqual(e.calls, [])                  # до Telegram даже не дошли
+        code, ev = self._json_session([self.GOOD], self._login_engine([], fail='нет связи'))
+        self.assertEqual((code, ev[-1]['event']), (1, 'error'))
+        code, ev = self._json_session(['не json'], self._login_engine([]))
+        self.assertEqual(ev[0]['event'], 'error')
+
     @unittest.skipIf(sys.platform == 'win32', 'права файлов — только Linux')
     def test_linux_store_files_are_private(self):
         store.save_account('acc', 1, 'a' * 32, '+1', 'сессия')

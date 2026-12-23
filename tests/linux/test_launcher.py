@@ -1,6 +1,6 @@
 # Проверки Linux-лаунчера без настоящего GitHub: локальный сервер изображает релизы.
 # Запуск: python3 -m unittest discover -s tests/linux -v
-import time, base64, hashlib, http.server, importlib.util, io, json, os, shutil, socketserver, sys, tarfile, tempfile, threading, unittest, zipfile
+import re, time, base64, hashlib, http.server, importlib.util, io, json, os, shutil, socketserver, sys, tarfile, tempfile, threading, unittest, zipfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 SRC = os.path.join(ROOT, "Linux", "ghost-shell-launcher.py")
@@ -507,6 +507,105 @@ class T(unittest.TestCase):
         q.wait_idle(5)
         time.sleep(0.05)
         self.assertGreaterEqual(len(hits), 3)               # поставили, началась, закончилась
+
+    # --- Chat Accounts: сервер, который работает сам
+    def _ca_publish(self):
+        d = os.path.join(ROOT, "Tools", "ChatAccounts")
+        for n in self.m.CA_FILES + ["assets/" + a for a in self.m.CA_ASSETS]:
+            with open(os.path.join(d, n), "rb") as f:
+                Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/" + n] = f.read()
+
+    def _ca_env(self):
+        self.m  # модуль уже загружен
+        os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_DIR": os.path.join(self.tmp, "units"),
+                           "GS_CA_DIR": os.path.join(self.tmp, "cadata")})
+
+    def test_ca_install_remove_and_unit(self):
+        self._ca_publish(); self._ca_env()
+        self.assertEqual(self.m.ca_state(), "none")
+        # без systemd установка не падает: служба не включилась, процесс запускается напрямую (в проверке без Telethon он сам завершится)
+        calls = []
+        orig = self.m.ca_start
+        self.m.ca_start = lambda: calls.append("start") or True
+        try:
+            r = self.m.ca_install()
+        finally:
+            self.m.ca_start = orig
+        self.assertTrue(re.fullmatch(r"\d+\.\d+\.\d+", r["version"]))
+        self.assertFalse(r["service"]); self.assertEqual(calls, ["start"])
+        self.assertTrue(self.m.ca_installed())
+        unit = open(os.path.join(self.tmp, "units", self.m.CA_UNIT)).read()
+        self.assertIn("Restart=always", unit); self.assertIn("server.py", unit); self.assertIn(" run", unit)
+        for n in self.m.CA_FILES:
+            self.assertTrue(os.path.isfile(os.path.join(self.m.ca_dir(), n)), n)
+        self.assertTrue(os.path.isfile(os.path.join(self.m.ca_dir(), "assets", "ghost.png")))
+        self.m.ca_remove()
+        self.assertFalse(os.path.exists(self.m.ca_dir())); self.assertEqual(self.m.ca_state(), "none")
+
+    def test_ca_install_refuses_bad_download_and_keeps_nothing_half(self):
+        self._ca_publish(); self._ca_env()
+        del Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/engine.py"]
+        with self.assertRaises(Exception):
+            self.m.ca_install()
+        self.assertFalse(self.m.ca_installed())
+
+    def test_ca_counts_and_log(self):
+        self._ca_env()
+        self.assertEqual(self.m.ca_counts(), (0, 0))
+        os.makedirs(self.m.ca_data_dir(), exist_ok=True)
+        json.dump({"a": {}, "b": {}}, open(os.path.join(self.m.ca_data_dir(), "accounts.json"), "w"))
+        json.dump([{"name": "x"}], open(os.path.join(self.m.ca_data_dir(), "scripts.json"), "w"))
+        self.assertEqual(self.m.ca_counts(), (2, 1))
+        self.assertIn("ещё не запускали", self.m.ca_log_tail())
+        open(os.path.join(self.m.ca_data_dir(), "server.log"), "w").write("\n".join("строка %d" % i for i in range(200)))
+        tail = self.m.ca_log_tail(5).splitlines()
+        self.assertEqual(tail, ["строка %d" % i for i in range(195, 200)])
+        open(os.path.join(self.m.ca_data_dir(), "accounts.json"), "w").write("не json")
+        self.assertEqual(self.m.ca_counts()[0], 0)
+
+    def test_ca_remote_version_and_installed_version(self):
+        self._ca_publish(); self._ca_env()
+        self.assertTrue(re.fullmatch(r"\d+\.\d+\.\d+", self.m.ca_remote_version()))
+        self.assertIsNone(self.m.ca_version())
+        os.makedirs(self.m.ca_dir(), exist_ok=True)
+        open(os.path.join(self.m.ca_dir(), "version.py"), "w").write("VERSION = '1.2.3'\n")
+        self.assertEqual(self.m.ca_version(), "1.2.3")
+
+    def test_ca_pids_finds_only_our_server(self):
+        self._ca_env()
+        self.assertEqual(self.m.ca_pids(), [])
+
+    @unittest.skipUnless(importlib.util.find_spec("telethon"), "нужен telethon (server.py его подключает)")
+    def test_ca_json_import_runs_real_server_script(self):
+        """Настоящий server.py из репозитория: import-json кладёт скрипт, пароль приходит строкой JSON."""
+        self._ca_publish(); self._ca_env()
+        d = self.m.ca_dir()
+        os.makedirs(d, exist_ok=True)
+        for n in self.m.CA_FILES:
+            shutil.copy(os.path.join(ROOT, "Tools", "ChatAccounts", n), os.path.join(d, n))
+        os.makedirs(os.path.join(d, "venv", "bin"), exist_ok=True)
+        os.symlink(sys.executable, os.path.join(d, "venv", "bin", "python"))
+        script = {"name": "тест", "account": "acc", "chats": ["-1001234567"], "enabled": True,
+                  "post": {"enabled": True, "variants": ["привет"], "order": "random", "everyMin": 60, "perDay": 12, "from": 0, "to": 24, "tz": 3, "image": ""},
+                  "replies": []}
+        f = os.path.join(self.tmp, "s.json")
+        json.dump(script, open(f, "w"), ensure_ascii=False)
+        env_backup = dict(os.environ)
+        try:
+            code, ev, text = self.m.ca_run_json(["import-json", f], [json.dumps({"password": ""})])
+        finally:
+            os.environ.clear(); os.environ.update(env_backup)
+        self.assertIn("Добавлено скриптов: 1", text)
+        saved = json.load(open(os.path.join(self.m.ca_data_dir(), "scripts.json")))
+        self.assertEqual(saved[0]["name"], "тест")
+        with self.assertRaises(self.m.LauncherError):
+            shutil.rmtree(d); self.m.ca_run_json(["list"], [])
+
+    def test_cli_chat_accounts_status_and_usage(self):
+        self._ca_env()
+        self.assertEqual(self.m.cli(["chat-accounts", "status"]), 0)
+        self.assertEqual(self.m.cli(["chat-accounts", "что-то"]), 2)
+        self.assertEqual(self.m.cli(["chat-accounts", "add", "x"]), 1)    # не установлено — понятная ошибка, а не трассировка
 
 
 if __name__ == "__main__":

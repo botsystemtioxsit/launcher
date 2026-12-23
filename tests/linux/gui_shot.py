@@ -19,6 +19,16 @@ def put(name, body):
         tl.Fake.files[pth + ".sha256"] = (hashlib.sha256(body).hexdigest() + "  " + name + "\n").encode()
 for k, v in EX.items(): put(k, v)
 
+# Chat Accounts: настоящие файлы из репозитория отдаёт «поддельный GitHub»; библиотеки Telegram и systemd в проверке не нужны
+os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_DIR": tmp + "/units", "GS_CA_DIR": tmp + "/cadata"})
+_cad = os.path.join(here, "..", "..", "Tools", "ChatAccounts")
+for _n in m.CA_FILES + ["assets/" + a for a in m.CA_ASSETS]:
+    tl.Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/" + _n] = open(os.path.join(_cad, _n), "rb").read()
+m.ca_start = lambda: True     # в проверке сервер не запускаем (в окружении нет Telethon)
+os.makedirs(tmp + "/cadata", exist_ok=True)
+import json as _j
+_j.dump({"основной": {}}, open(tmp + "/cadata/accounts.json", "w")); _j.dump([{"name": "запись"}], open(tmp + "/cadata/scripts.json", "w"))
+
 def ready(w, Gtk, GLib, Gdk):
     def shot(name, which=None):
         win = (which or w).get_window()
@@ -46,7 +56,10 @@ def ready(w, Gtk, GLib, Gdk):
            (13500, lambda: shot("6-apps-done.png")),
            (13800, lambda: (print("СОСТОЯНИЕ:", m.status(), w.tchk and w.tchk[:2]), False)[1]),
            (14200, lambda: shot("7-final.png")),
-           (14600, lambda: (Gtk.main_quit(), False)[1])]
+           (14300, lambda: (w.on_ca_install(), False)[1]),
+           (18500, lambda: (print("CA:", w.ca, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "ca"], flush=True), False)[1]),
+           (19000, lambda: shot("8-chat-accounts.png")),
+           (19500, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 
