@@ -517,7 +517,7 @@ class T(unittest.TestCase):
 
     def _ca_env(self):
         self.m  # модуль уже загружен
-        os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_DIR": os.path.join(self.tmp, "units"),
+        os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_CA_PYTHON": sys.executable, "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_DIR": os.path.join(self.tmp, "units"),
                            "GS_CA_DIR": os.path.join(self.tmp, "cadata")})
 
     def test_ca_install_remove_no_service(self):
@@ -596,20 +596,121 @@ class T(unittest.TestCase):
         self.assertIn("window.log", msg)
         self.assertTrue(os.path.isfile(self.m.ca_window_log()))
 
-    def test_ca_window_explains_missing_tk_and_display(self):
+    def test_ca_window_without_tk_asks_for_repair_not_for_sudo(self):
         self._ca_publish(); self._ca_env()
         self.m.ca_install()
         d = self.m.ca_dir()
         open(os.path.join(d, "app.py"), "w").write("pass\n")
-        os.makedirs(os.path.join(d, "venv", "bin"), exist_ok=True)
         py = os.path.join(d, "venv", "bin", "python")
         if os.path.lexists(py):
             os.remove(py)
         open(py, "w").write("#!/bin/sh\nexit 1\n"); os.chmod(py, 0o755)        # «import tkinter» не получается
-        with self.assertRaises(self.m.LauncherError) as cm:
+        os.environ.pop("GSL_CA_PYTHON")                                         # проверяем по-настоящему, как у человека
+        with self.assertRaises(self.m.CaNeedsRepair) as cm:
             self.m.ca_window_open()
-        self.assertIn("python3-tk", str(cm.exception))
-        self.assertEqual(cm.exception.fix, "sudo apt install -y python3-tk")
+        self.assertIsInstance(cm.exception, self.m.LauncherError)
+        self.assertEqual(cm.exception.fix, "sudo apt install -y python3-tk python3-venv")     # запасной путь для тех, кто хочет системный Tk
+
+    def test_ca_base_python_prefers_a_python_that_has_tk_else_own(self):
+        self._ca_env(); os.environ.pop("GSL_CA_PYTHON")
+        bundled = self.m.ca_bundled_python()
+        calls = []
+        saved_has, saved_fetch = self.m._py_has_tk, self.m.ca_fetch_python
+        try:
+            self.m._py_has_tk = lambda py: py == sys.executable
+            self.assertEqual(self.m.ca_base_python(), sys.executable)          # у системного Python есть Tk — берём его
+            self.m._py_has_tk = lambda py: py == bundled and os.path.isfile(bundled)
+            os.makedirs(os.path.dirname(bundled), exist_ok=True); open(bundled, "w").write("x")
+            self.m.ca_fetch_python = lambda *a, **k: calls.append(1)
+            self.assertEqual(self.m.ca_base_python(), bundled)                 # свой уже скачан — второй раз не качаем
+            self.assertEqual(calls, [])
+            os.remove(bundled)
+
+            def fake_fetch(note=None, progress=None):
+                calls.append(1); open(bundled, "w").write("x")
+            self.m.ca_fetch_python = fake_fetch
+            self.assertEqual(self.m.ca_base_python(), bundled)                 # нигде нет Tk — скачали свой
+            self.assertEqual(calls, [1])
+            self.m._py_has_tk = lambda py: False
+            os.remove(bundled)
+            with self.assertRaises(self.m.LauncherError):                      # скачанный не запустился — понятная ошибка, а не тишина
+                self.m.ca_base_python()
+        finally:
+            self.m._py_has_tk, self.m.ca_fetch_python = saved_has, saved_fetch
+
+    def test_ca_install_rebuilds_a_venv_without_tk(self):
+        self._ca_publish(); self._ca_env(); os.environ.pop("GSL_CA_PYTHON")
+        d = self.m.ca_dir()
+        py = os.path.join(d, "venv", "bin", "python")
+        os.makedirs(os.path.dirname(py), exist_ok=True)
+        open(py, "w").write("#!/bin/sh\nexit 1\n"); os.chmod(py, 0o755)       # старое окружение без Tk (так было у владельца)
+        saved_has, saved_base = self.m._py_has_tk, self.m.ca_base_python
+        try:
+            self.m._py_has_tk = lambda p: not open(p, "rb").read(9).startswith(b"#!/bin/sh")
+            self.m.ca_base_python = lambda note=None, progress=None: sys.executable
+            self.m.ca_install()
+            self.assertTrue(self.m._py_has_tk(py), "окружение должно быть собрано заново")
+            self.assertTrue(self.m.ca_venv_has_tk())
+        finally:
+            self.m._py_has_tk, self.m.ca_base_python = saved_has, saved_base
+
+    def test_extract_python_refuses_unsafe_archives(self):
+        import io
+        def make(members):
+            path = os.path.join(self.tmp, "t%d.tgz" % len(os.listdir(self.tmp)))
+            with tarfile.open(path, "w:gz") as t:
+                for ti, data in members:
+                    t.addfile(ti, io.BytesIO(data) if data is not None else None)
+            return path
+        def reg(name, data=b"x", mode=0o644):
+            ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = mode; return ti, data
+        def lnk(name, target, hard=False):
+            ti = tarfile.TarInfo(name); ti.type = tarfile.LNKTYPE if hard else tarfile.SYMTYPE; ti.linkname = target; return ti, None
+        for bad in ([reg("../evil")], [reg("/abs/evil")], [lnk("python/x", "/etc/passwd", False)], [lnk("python/x", "../../outside", False)],
+                    [lnk("python/x", "/etc/passwd", True)], [reg("python/a/../../evil")]):
+            with self.assertRaises(self.m.LauncherError, msg=str(bad[0][0].name)):
+                self.m._extract_python(make(bad), os.path.join(self.tmp, "o%d" % id(bad)))
+        out = os.path.join(self.tmp, "good")
+        dirs = tarfile.TarInfo("python"); dirs.type = tarfile.DIRTYPE
+        self.m._extract_python(make([(dirs, None), reg("python/bin/python3.12", b"bin", 0o755), lnk("python/bin/python3", "python3.12"), lnk("python/bin/py", "python/bin/python3.12", True)]), out)
+        self.assertTrue(os.access(os.path.join(out, "python/bin/python3"), os.X_OK))
+        self.assertTrue(os.path.islink(os.path.join(out, "python/bin/python3")))
+        self.assertEqual(open(os.path.join(out, "python/bin/py"), "rb").read(), b"bin")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+
+    def test_download_sha256_refuses_wrong_sum_and_leaves_nothing(self):
+        Fake.files["/botsystemtioxsit/launcher/releases/download/py/p.tgz"] = b"python-bytes"
+        url = self.env["GSL_TEST_BASE"] + "/botsystemtioxsit/launcher/releases/download/py/p.tgz"
+        dest = os.path.join(self.tmp, "p.tgz")
+        self.m.download_sha256(url, dest, hashlib.sha256(b"python-bytes").hexdigest())
+        self.assertEqual(open(dest, "rb").read(), b"python-bytes")
+        os.remove(dest)
+        with self.assertRaises(self.m.LauncherError) as cm:
+            self.m.download_sha256(url, dest, "0" * 64)
+        self.assertIn("не совпала", str(cm.exception))
+        self.assertFalse(os.path.exists(dest))
+
+    def test_pinned_python_builds_cover_both_processors(self):
+        for arch in ("x86_64", "aarch64"):
+            self.assertRegex(self.m.PBS_SHA256[arch], r"^[0-9a-f]{64}$")
+        self.assertRegex(self.m.PBS_TAG, r"^\d{8}$")
+
+    def test_cli_open_prepares_python_itself_when_tk_is_missing(self):
+        self._ca_publish(); self._ca_env()
+        calls = []
+        saved_open, saved_inst = self.m.ca_window_open, self.m.ca_install
+        def fake_open(on_closed=None):
+            calls.append("open")
+            if calls.count("open") == 1:
+                raise self.m.CaNeedsRepair("нет Tk")
+            return True
+        try:
+            self.m.ca_window_open = fake_open
+            self.m.ca_install = lambda progress=None, note=None: calls.append("install") or {"version": "1.0.0"}
+            self.assertEqual(self.m.cli(["chat-accounts", "open"]), 0)
+        finally:
+            self.m.ca_window_open, self.m.ca_install = saved_open, saved_inst
+        self.assertEqual(calls, ["open", "install", "open"])
 
     def test_ca_install_refuses_bad_download_and_keeps_nothing_half(self):
         self._ca_publish(); self._ca_env()
