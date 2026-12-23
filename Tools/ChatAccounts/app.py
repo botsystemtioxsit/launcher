@@ -182,7 +182,58 @@ class App(tk.Tk):
         ttk.Button(f, text='Забыть выбранный аккаунт', command=self._acc_forget).grid(row=13, column=1, sticky='w', padx=6, pady=6)
         ttk.Label(f, text='Вход хранится на этом компьютере в зашифрованном виде (Windows DPAPI, только для вашей учётной записи Windows) и никуда не отправляется. '
                           'Журнал ошибок: ' + os.path.join(store.DIR, 'app.log'), style='Dim.TLabel', wraplength=840, justify='left').grid(row=14, column=0, columnspan=4, sticky='w', padx=6)
+        mv = ttk.LabelFrame(f, text='Перенос на другое устройство')
+        mv.grid(row=15, column=0, columnspan=4, sticky='we', padx=6, pady=(12, 4))
+        ttk.Label(mv, text='Все входы и скрипты — одним файлом под паролем. На другом устройстве (ПК или ноутбук-сервер) выберите «Загрузить из файла» — '
+                           'настраивать там ничего не придётся. Один и тот же вход нельзя держать запущенным на двух устройствах сразу: '
+                           'после переноса остановите его здесь.', style='Dim.TLabel', wraplength=820, justify='left').pack(anchor='w', padx=8, pady=(6, 2))
+        mb = ttk.Frame(mv); mb.pack(anchor='w', padx=8, pady=6)
+        ttk.Button(mb, text='Сохранить всё в файл…', command=self._bundle_save).pack(side='left')
+        ttk.Button(mb, text='Загрузить из файла…', command=self._bundle_load).pack(side='left', padx=8)
         self._refresh_accounts()
+
+    # --- перенос на другое устройство ---
+    def _ask_password(self, title, text):
+        from tkinter import simpledialog
+        return simpledialog.askstring(title, text, show='•', parent=self)
+
+    def _bundle_save(self):
+        import bundle
+        if not store.list_accounts() and not self.scripts:
+            messagebox.showinfo('Нечего переносить', 'Здесь пока нет ни аккаунтов, ни скриптов.'); return
+        p = filedialog.asksaveasfilename(defaultextension=bundle.EXT, initialfile='chat-accounts' + bundle.EXT,
+                                         filetypes=[('Файл переноса', '*' + bundle.EXT)])
+        if not p:
+            return
+        pw = self._ask_password('Пароль файла', 'Придумайте пароль для файла (не короче 8 знаков).\nЕго нужно будет ввести на другом устройстве.')
+        if not pw:
+            return
+        if self._ask_password('Пароль файла', 'Повторите пароль:') != pw:
+            messagebox.showerror('Не вышло', 'Пароли не совпали.'); return
+        try:
+            n = bundle.export_file(p, pw)
+        except (bundle.BundleError, OSError) as e:
+            messagebox.showerror('Не вышло', str(e)); return
+        self.status(f'Файл сохранён ({n // 1024 + 1} КБ). Он содержит входы в Telegram — не отдавайте его посторонним. '
+                    'Остановите скрипты здесь, когда запустите их на другом устройстве.')
+
+    def _bundle_load(self):
+        import bundle
+        p = filedialog.askopenfilename(filetypes=[('Файл переноса', '*' + bundle.EXT), ('Все файлы', '*.*')])
+        if not p:
+            return
+        pw = self._ask_password('Пароль файла', 'Введите пароль, который задали при сохранении файла:')
+        if not pw:
+            return
+        try:
+            n_acc, n_scr, skipped = bundle.import_file(p, pw)
+        except bundle.BundleError as e:
+            messagebox.showerror('Не вышло', str(e)); return
+        self.scripts = store.load_json('scripts.json', []); self._refresh_accounts(); self._scr_refresh()
+        msg = f'Перенесено входов: {n_acc}, скриптов: {n_scr}.'
+        if skipped:
+            msg += '\nПропущено: ' + '; '.join(skipped[:5])
+        self.status(msg, bad=bool(skipped) and not (n_acc or n_scr))
 
     # --- вставка из буфера ---
     def _paste_one(self, var, parser, idx):
@@ -334,6 +385,12 @@ class App(tk.Tk):
         ttk.Radiobutton(prow, text='как камера', variable=self.v_pic_mode, value='camera').pack(side='left', padx=(8, 0))
         ttk.Radiobutton(prow, text='как экран', variable=self.v_pic_mode, value='screen').pack(side='left', padx=4)
         ttk.Label(prow, textvariable=self.v_pic_info).pack(side='left', padx=6); r += 1
+        self.v_board = tk.BooleanVar(value=True); self.v_board_mode = tk.StringVar(value='screen'); self.v_vtime = tk.BooleanVar(value=True)
+        brow = ttk.Frame(right); brow.grid(row=r, column=1, sticky='w', padx=6, pady=2)
+        ttk.Checkbutton(brow, text='Табло «кто сколько просидел» в видеочате (вместо картинки)', variable=self.v_board).pack(side='left')
+        ttk.Radiobutton(brow, text='как экран', variable=self.v_board_mode, value='screen').pack(side='left', padx=(8, 0))
+        ttk.Radiobutton(brow, text='как камера', variable=self.v_board_mode, value='camera').pack(side='left', padx=4); r += 1
+        ttk.Checkbutton(right, text='Считать время в видеочате и отвечать на «/топ»', variable=self.v_vtime).grid(row=r, column=1, sticky='w', padx=6); r += 1
         self.v_rec_manage = tk.BooleanVar(); self.s_rec_restart = tk.StringVar(value='60')
         mrow = ttk.Frame(right); mrow.grid(row=r, column=1, sticky='w', padx=6, pady=3)
         ttk.Checkbutton(mrow, text='Управлять видеочатом: создавать, если нет', variable=self.v_rec_manage).pack(side='left', padx=(0, 8))
@@ -374,6 +431,7 @@ class App(tk.Tk):
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
         self.rec_picture = rc.get('picture', ''); self.v_pic_mode.set(rc.get('picMode', 'camera')); self._pic_info()
+        self.v_board.set(rc.get('board', True)); self.v_board_mode.set(rc.get('boardMode', 'screen')); self.v_vtime.set(rc.get('voiceTime', True))
         self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
@@ -434,7 +492,8 @@ class App(tk.Tk):
                 'record': {'enabled': self.v_rec.get(), 'target': self._chat_id(self.s_rec_target.get()) if '[' in self.s_rec_target.get() else self.s_rec_target.get().strip(),
                            'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
                            'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get(),
-                           'picture': self.rec_picture, 'picMode': self.v_pic_mode.get()}}
+                           'picture': self.rec_picture, 'picMode': self.v_pic_mode.get(),
+                           'board': self.v_board.get(), 'boardMode': self.v_board_mode.get(), 'voiceTime': self.v_vtime.get()}}
 
     def _pic_info(self):
         self.v_pic_info.set('картинка выбрана ✓ (нужна галочка «Сидеть в видеочате»)' if self.rec_picture else 'картинка не выбрана')

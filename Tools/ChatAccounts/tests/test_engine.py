@@ -389,7 +389,7 @@ class Rec(T):
         self.vc_say(e, fc, '/mutes', s=s); self.assertTrue(any('ещё 15 мин.' in x for x in fc.said))
     def test_voice_chat_who_and_mute_by_number(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
-        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0); t0 = 1_800_000_000
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, voiceTime=False); t0 = 1_800_000_000   # учёт времени выключен: имена на диск не пишутся
         fc.people = [(1001, 'Вася'), (1002, 'Петя Иванов'), (1003, 'Маша'), (1, 'Сам аккаунт')]; fc.muted_ids = {1003}
         self.tick(e, s, t0)
         self.vc_say(e, fc, '/mute 2 30', s=s)                                  # списка ещё не было
@@ -408,6 +408,54 @@ class Rec(T):
         clock[0] = t0 + 1000; self.vc_say(e, fc, '/mute 1 15', s=s)      # список старше 15 минут — просим обновить
         self.assertTrue(any('Сначала напишите /who' in x for x in fc.said[-2:]))
         self.assertNotIn('Маша', str(e.state)); self.assertNotIn('Петя', str(e.state))   # весь список на диск не пишется: только имя того, кого заглушили
+    # ---------- табло «кто сколько просидел» и «/топ» ----------
+    def test_voice_time_counts_and_top_command(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, board=False); t0 = 1_800_000_000
+        fc.people = [(1001, 'Вася'), (1002, 'Петя'), (1, 'Сам аккаунт')]
+        for i in range(6):                                                      # шесть замеров по минуте
+            clock[0] = t0 + 60 * i; self.tick(e, s, t0 + 60 * i)
+        vt = e.state['rec|r|-100777']['vt']
+        self.assertEqual(sorted(vt['on']), ['1001', '1002'])                    # сам аккаунт не считается
+        sec = sum(sum(d.values()) for d in vt['days'].values())
+        self.assertGreaterEqual(sec, 2 * 4 * 60)                                # каждому — около 5 минут
+        fc.people = [(1001, 'Вася')]                                           # Петя вышел — его время остаётся
+        clock[0] = t0 + 360; self.tick(e, s, t0 + 360)
+        top = rules.vt_top(e.state['rec|r|-100777']['vt'], t0 + 360, 3, 1, 10)
+        self.assertEqual([r['name'] for r in top], ['Вася', 'Петя']); self.assertTrue(top[0]['on']); self.assertFalse(top[1]['on'])
+        self.vc_say(e, fc, '/топ', admin=False, s=s)                            # «/топ» доступен любому участнику
+        self.assertTrue(any(x.startswith('Топ дня: 1 Вася') for x in fc.said))
+        n = len(fc.said); self.vc_say(e, fc, '/топ', admin=False, s=s)          # не чаще раза в 30 секунд
+        self.assertEqual(len(fc.said), n)
+    def test_voice_time_can_be_switched_off(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, board=False, voiceTime=False)
+        fc.people = [(1001, 'Вася')]; self.tick(e, s, 1_800_000_000); self.tick(e, s, 1_800_000_060)
+        self.assertNotIn('vt', e.state['rec|r|-100777'])
+    def test_board_is_shown_on_join_and_cleaned_up(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        s = rscript(join=True, manage=True, restartMin=60); t0 = 1_800_000_000
+        fc.people = [(1001, 'Вася')]
+        self.tick(e, s, t0)
+        self.assertEqual(len(tg.played), 1)
+        st = tg.played[0][1]
+        self.assertIsNotNone(st.screen); self.assertIsNone(st.camera)           # по умолчанию — демонстрация экрана
+        import board
+        path = e.board_files[('a', '-100777')]
+        self.assertEqual(os.path.getsize(path), board.frame_size() * board.N_FRAMES)
+        self.assertTrue(any('с табло' in l for l in logs))
+        self.run_(e, e._leave_call('a', '-100777'))                            # вышли — файл и задача убраны
+        self.assertFalse(os.path.exists(path)); self.assertNotIn(('a', '-100777'), e.boards)
+    def test_board_camera_mode_and_off(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0
+        fc = RecClient(); self.setup_(e, fc); tg = FakeTgc(); e.tgcs['a'] = tg
+        self.tick(e, rscript(join=True, manage=True, restartMin=60, boardMode='camera'), 1_800_000_000)
+        st = tg.played[0][1]; self.assertIsNotNone(st.camera); self.assertIsNone(st.screen)
+        e2, _ = mk(); E.ACCOUNT_GAP_S = 0
+        fc2 = RecClient(); self.setup_(e2, fc2); tg2 = FakeTgc(); e2.tgcs['a'] = tg2
+        self.tick(e2, rscript(join=True, manage=True, restartMin=60, board=False), 1_800_000_000)
+        st2 = tg2.played[0][1]; self.assertIsNone(st2.screen); self.assertIsNone(st2.camera)     # табло выключено — тишина без картинки
     def test_bio_version(self):
         e, logs = mk(); fc = RecClient(); self.setup_(e, fc)
         fc.about = 'Служебный аккаунт: запись видеочата. Не отвечаю, это автомат.'

@@ -101,6 +101,12 @@ class Engine:
         self.tgcs = {}                      # имя аккаунта -> PyTgCalls (заход в видеочат)
         self.joined = set()                 # (имя аккаунта, чат), где аккаунт сидит в видеочате
         self.pics = {}                      # (имя аккаунта, чат) → (картинка base64, 'camera'|'screen')
+        self.boards = {}                    # (имя аккаунта, чат) → скрипт: в этом видеочате показываем табло «кто сколько просидел»
+        self.board_next = {}                # (имя аккаунта, чат) → задача: файл со следующей минутой табло
+        self.board_files = {}               # (имя аккаунта, чат) → путь прежнего файла (удаляем после смены)
+        self.board_mode = {}                # (имя аккаунта, чат) → 'screen'|'camera': как реально показываем
+        self.board_state = {}               # (имя аккаунта, чат) → {'at', 'tries', 'ok'}: проверка, что табло видно
+        self.top_at = {}                    # чат → когда последний раз отвечали на «/топ»
         self.join_fail = {}                 # (скрипт, чат) -> число неудачных заходов подряд
         self.join_fail_at = {}              # (скрипт, чат) -> когда была последняя неудача
         self.rec_dead = set()               # (скрипт, чат), где записывать видеочат нельзя (нет прав)
@@ -409,6 +415,8 @@ class Engine:
                 await c.disconnect()
             except Exception:
                 pass
+        for k_ in list(self.boards) + list(self.board_next):
+            self._board_forget(k_)
         self.tgcs.clear(); self.joined.clear(); self.pics.clear(); self.join_fail.clear()
         self.clients.clear()
         self.locks.clear()
@@ -477,6 +485,8 @@ class Engine:
             if name not in self.vc_diag:
                 self.vc_diag.add(name)
                 client.add_event_handler(self._vc_diag_handler(s), events.Raw())
+        if rec.get('enabled') and rec.get('voiceTime', True) is not False:
+            client.add_event_handler(self._top_handler(name, s), events.NewMessage(chats=chats, incoming=True, pattern=rules._TOP))
         if s['replies']:
             client.add_event_handler(self._reply_handler(name, s), events.NewMessage(chats=chats, incoming=True))
 
@@ -539,16 +549,140 @@ class Engine:
             picture.write_video(b64, path)
         return path
 
-    def _silence_stream(self, pic=None, mode='camera'):
-        """Поток для видеочата: тишина в микрофоне и, если задана картинка, неподвижное видео (камера или экран)."""
+    def _silence_stream(self, pic=None, mode='camera', video_path=None):
+        """Поток для видеочата: тишина в микрофоне и, если задана картинка, неподвижное видео (камера или экран). video_path — готовый файл табло."""
         from ntgcalls import MediaSource
         from pytgcalls.types.raw import AudioParameters, AudioStream, Stream, VideoParameters, VideoStream
         mic = AudioStream(MediaSource.FILE, self._silence_path(), AudioParameters(self.SILENCE_RATE, 1))
+        if video_path:
+            import board
+            vid = VideoStream(MediaSource.FILE, video_path, VideoParameters(board.W, board.H, board.FPS))
+            return Stream(microphone=mic, screen=vid) if mode == 'screen' else Stream(microphone=mic, camera=vid)
         if not pic:
             return Stream(microphone=mic)
         import picture
         vid = VideoStream(MediaSource.FILE, self._picture_path(pic), VideoParameters(picture.W, picture.H, picture.FPS))
         return Stream(microphone=mic, screen=vid) if mode == 'screen' else Stream(microphone=mic, camera=vid)
+
+    # ---------- табло «кто сколько просидел» в видеочате ----------
+    def _board_data(self, name, s, chat, ts):
+        cfg = s['record']; tz = cfg.get('tz', 3)
+        st = self.state.get(f'rec|{s["name"]}|{chat}', {}) or {}
+        vt = st.get('vt') or {}
+        today = rules.vt_top(vt, ts, tz, 1, 100)
+        rows = [{'id': r['id'], 'name': r['name'], 'sec': r['sec'], 'on': r['on']} for r in today[:10]]
+        cur = st.get('cur') or {}
+        return {'now': int(ts), 'tz': tz, 'rows': rows, 'online': len(vt.get('on') or []) + 1, 'day_total': len(today),
+                'week': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 7, 5)],
+                'month': [(r['name'], r['sec']) for r in rules.vt_top(vt, ts, tz, 30, 5)],
+                'rec': {'on': bool(cur.get('started') and not cur.get('foreign')), 'started': cur.get('started') or int(ts),
+                        'end': (int(cur['started']) + int(cfg.get('restartMin') or 0) * 60)
+                               if (cur.get('started') and cfg.get('manage') and cfg.get('restartMin')) else 0}}
+
+    async def _board_file(self, name, s, chat, start_ts):
+        """Файл со следующей минутой табло. Рисуем в отдельной нити, чтобы не задерживать запись и команды."""
+        import hashlib, board
+        data = self._board_data(name, s, chat, start_ts)
+        key = hashlib.sha256(f'{name}|{chat}'.encode()).hexdigest()[:10]
+        path = os.path.join(store.DIR, f'board-{key}-{int(start_ts)}.yuv')
+        os.makedirs(store.DIR, exist_ok=True)
+        await asyncio.get_running_loop().run_in_executor(None, board.write_video, path, data)
+        return path
+
+    async def _board_stream(self, name, s, chat):
+        """Поток с табло на ближайшую минуту; следующую минуту начинаем рисовать заранее, чтобы картинка не пропадала при смене."""
+        key = (name, str(chat))
+        task = self.board_next.pop(key, None)
+        path = None
+        if task is not None:
+            try:
+                path = await task
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                path = None
+        if path is None:
+            path = await self._board_file(name, s, chat, _now())
+        import board
+        nxt = _now() + board.N_FRAMES
+        self.board_next[key] = asyncio.ensure_future(self._board_file(name, s, chat, nxt))
+        old = self.board_files.get(key)
+        self.board_files[key] = path
+        if old and old != path:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        return self._silence_stream(None, self.board_mode.get(key) or s['record'].get('boardMode', 'screen'), video_path=path)
+
+    async def _board_ensure(self, c, name, s, chat, call, now_ts):
+        """Табло должно быть видно: аккаунт «нажимает» показ экрана. Раз в минуту смотрим свою запись среди участников видеочата:
+        есть ли у неё демонстрация экрана (или камера). Нет — просим Telegram включить показ и заново подключаем экран; после трёх неудач
+        переключаемся на камеру (она включается проще)."""
+        key = (name, str(chat))
+        if key not in self.boards or (name, chat) not in self.joined:
+            return
+        bs = self.board_state.setdefault(key, {'at': 0, 'tries': 0, 'ok': None})
+        if now_ts - bs['at'] < 50:
+            return
+        bs['at'] = now_ts
+        mode = self.board_mode.get(key) or s['record'].get('boardMode', 'screen')
+        try:
+            me = await c.get_me()
+            r = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[types.InputPeerSelf()], sources=[], offset='', limit=5))
+            mine = next((p for p in (getattr(r, 'participants', None) or []) if getattr(getattr(p, 'peer', None), 'user_id', None) == getattr(me, 'id', None)), None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'«{s["name"]}»: табло: не смог проверить, видно ли его ({type(e).__name__}).')
+            return
+        if mine is None:
+            return
+        shown = bool(getattr(mine, 'presentation' if mode == 'screen' else 'video', None))
+        if shown:
+            if bs['ok'] is not True:
+                self.log(f'«{s["name"]}»: табло показывается в видеочате ({"экран" if mode == "screen" else "камера"}).')
+            bs['ok'] = True; bs['tries'] = 0
+            return
+        bs['ok'] = False; bs['tries'] += 1
+        what = 'демонстрация экрана' if mode == 'screen' else 'камера'
+        self.log(f'«{s["name"]}»: табло не видно ({what} не включена, попытка {bs["tries"]}) — нажимаю «показать».')
+        t = self.tgcs.get(name)
+        try:
+            if mode == 'screen' and t is not None and hasattr(t, '_join_presentation'):
+                await t._join_presentation(int(chat), True)                  # заново подключаем демонстрацию экрана
+            await c(functions.phone.EditGroupCallParticipantRequest(call=call, participant=types.InputPeerSelf(),
+                                                                    video_stopped=False, video_paused=False, presentation_paused=False))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.log(f'«{s["name"]}»: табло: «показать» не сработало ({type(e).__name__}: {e}).')
+        if bs['tries'] >= 3 and mode == 'screen':
+            self.board_mode[key] = 'camera'; bs['tries'] = 0
+            self.log(f'«{s["name"]}»: демонстрация экрана не включается — показываю табло через камеру.')
+            try:
+                if t is not None:
+                    await t.play(int(chat), await self._board_stream(name, s, chat))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.log(f'«{s["name"]}»: табло через камеру не запустилось ({type(e).__name__}: {e}).')
+
+    def _board_forget(self, key):
+        """Табло в этом видеочате больше не нужно: убираем задачу следующей минуты и файлы."""
+        self.boards.pop(key, None); self.board_state.pop(key, None); self.board_mode.pop(key, None)
+        tk = self.board_next.pop(key, None)
+        if tk is not None:
+            try:
+                tk.cancel()
+            except Exception:
+                pass
+        f = self.board_files.pop(key, None)
+        if f:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
 
     async def _tgc(self, name):
         t = self.tgcs.get(name)
@@ -561,6 +695,10 @@ class Engine:
             async def _again(_c, update):            # тишина закончилась (10 минут) — запускаем снова
                 try:
                     if (name, str(update.chat_id)) in self.joined and self.running:
+                        bs = self.boards.get((name, str(update.chat_id)))
+                        if bs is not None:
+                            await t.play(update.chat_id, await self._board_stream(name, bs, update.chat_id))       # табло: новая минута кадров
+                            return
                         pic, mode = self.pics.get((name, str(update.chat_id)), ('', 'camera'))
                         await t.play(update.chat_id, self._silence_stream(pic, mode))
                 except Exception as ex:
@@ -596,7 +734,17 @@ class Engine:
             t = await self._tgc(name)
             cfg = s.get('record') or {}
             pic, mode = cfg.get('picture') or '', cfg.get('picMode') or 'camera'
-            await t.play(int(chat), self._silence_stream(pic, mode), GroupCallConfig(auto_start=False))
+            stream = None
+            if cfg.get('board', True) is not False:
+                try:
+                    self.boards[key] = s
+                    stream = await self._board_stream(name, s, chat)
+                except Exception as ex:                  # табло не нарисовалось (нет Pillow, шрифтов) — заходим как раньше, молча
+                    self.boards.pop(key, None)
+                    self.log(f'«{s["name"]}»: табло не получилось ({type(ex).__name__}: {ex}) — захожу без него.')
+            if stream is None:
+                stream = self._silence_stream(pic, mode)
+            await t.play(int(chat), stream, GroupCallConfig(auto_start=False))
             self.pics[key] = (pic, mode)
             self.joined.add(key)
             if cfg.get('audioRec', True):
@@ -611,7 +759,7 @@ class Engine:
                 except Exception:
                     pass
             self.join_fail.pop((s['name'], chat), None)
-            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с картинкой' if pic else '') + ').')
+            self.log(f'«{s["name"]}»: аккаунт «{name}» зашёл в видеочат {chat} (молча' + (', с табло «кто сколько просидел»' if key in self.boards else (', с картинкой' if pic else '')) + ').')
         except Exception as ex:
             n = self.join_fail.get((s['name'], chat), 0) + 1
             self.join_fail[(s['name'], chat)] = n
@@ -677,6 +825,7 @@ class Engine:
         if (name, chat) not in self.joined:
             return
         self.joined.discard((name, chat)); self.pics.pop((name, chat), None); self.join_src.pop((name, chat), None)
+        self._board_forget((name, str(chat)))
         try:
             await self.tgcs[name].leave_call(int(chat))
         except Exception:
@@ -1199,6 +1348,10 @@ class Engine:
                         await self._start_recording(c, s, chat, call, now_ts, k, st)
                 # 3а) отключённые командой микрофоны: срок вышел — снять, идёт — подтвердить заново
                 await self._vc_sync(c, s, chat, call, st, now_ts)
+                # 3а') учёт «кто сколько просидел» для табло и /топ
+                await self._vt_tick(c, name, s, chat, call, st, now_ts, quiet)
+                if call is not None and not quiet:
+                    await self._board_ensure(c, name, s, chat, call, now_ts)      # табло должно быть видно (экран/камера)
                 # 3б) счётчик времени в названии видеочата
                 await self._update_title(c, s, chat, call, st, now_ts)
                 # 4) выкладываем записи завершённых отрезков
@@ -1355,6 +1508,49 @@ class Engine:
         except Exception:
             return False
 
+    async def _vc_roster_all(self, c, call, me_id, pages=6):
+        """Все, кто сейчас в видеочате (до pages*60 человек), без самого аккаунта и ботов: {id: имя}."""
+        out = {}; offset = ''
+        for _ in range(pages):
+            res = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[], sources=[], offset=offset, limit=60))
+            users = {getattr(u, 'id', None): u for u in (getattr(res, 'users', None) or [])}
+            for p in (getattr(res, 'participants', None) or []):
+                uid = getattr(getattr(p, 'peer', None), 'user_id', None)
+                u = users.get(uid)
+                if uid is None or u is None or uid == me_id or getattr(u, 'bot', False):
+                    continue
+                nm = ' '.join(((getattr(u, 'first_name', '') or '') + ' ' + (getattr(u, 'last_name', '') or '')).split()) or 'без имени'
+                out[uid] = rules.clean_text(nm, 24).replace('\n', ' ')
+            offset = getattr(res, 'next_offset', '') or ''
+            if not offset:
+                break
+        return out
+
+    async def _vt_tick(self, c, name, s, chat, call, st, now_ts, quiet):
+        """Учёт «кто сколько просидел»: раз в минуту смотрим, кто в видеочате, и прибавляем время. Хранится в состоянии чата (st['vt'])."""
+        cfg = s['record']
+        if cfg.get('voiceTime') is False:
+            return
+        vt = st.get('vt') or {}
+        if call is None or quiet:
+            if vt.get('on') or vt.get('at'):
+                st['vt'] = {**vt, 'at': 0, 'on': []}                  # видеочата нет — следующий замер начнёт заново, пропущенное время не выдумываем
+            return
+        if now_ts - float(vt.get('at') or 0) < 55:
+            return
+        try:
+            me = await c.get_me()
+            present = await self._vc_roster_all(c, call, getattr(me, 'id', None))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if now_ts - self.__dict__.setdefault('vt_err_at', {}).get(chat, 0) > 1800:
+                self.vt_err_at[chat] = now_ts
+                self.log(f'«{s["name"]}»: учёт времени в видеочате: не удалось получить список участников ({type(e).__name__}).')
+            return
+        st['vt'] = rules.vt_add(vt, present, now_ts, cfg.get('tz', 3))
+        self.state[f'rec|{s["name"]}|{chat}'] = st
+
     async def _vc_roster(self, c, call, me_id):
         """Кто сейчас в видеочате (только участники этого видеочата, только сейчас). Возвращает [{id, hash, name, muted}]."""
         res = await c(functions.phone.GetGroupParticipantsRequest(call=call, ids=[], sources=[], offset='', limit=60))
@@ -1428,6 +1624,12 @@ class Engine:
                 text = getattr(getattr(m, 'message', None), 'text', '') or ''
                 if (s.get('record') or {}).get('reloadCmd', True) and rules.is_reload_text(text):
                     await self._vc_reload(name, s, u, m)       # «перезагрузить» может написать любой участник
+                    return
+                if rules.is_top_text(text) and (s.get('record') or {}).get('voiceTime', True) is not False:
+                    chat_, st_ = self._vc_state(s, getattr(u.call, 'id', None))
+                    if st_ is not None and _now() - self.top_at.get(('vc', chat_), 0) >= 30:
+                        self.top_at[('vc', chat_)] = _now()
+                        await self._vc_say(self.clients[name], u.call, rules.vt_text(st_.get('vt') or {}, _now(), (s.get('record') or {}).get('tz', 3), short=True))
                     return
                 cmd = rules.parse_vc_command(text)
                 if not cmd:
@@ -1555,6 +1757,22 @@ class Engine:
                 raise
             except Exception:
                 continue                                   # человека нет в видеочате — подтвердим при следующей проверке
+
+    def _top_handler(self, name, s):
+        async def h(ev):
+            """«/топ» в обычном чате: кто сколько просидел в видеочате. Отвечает любому участнику, не чаще раза в 30 секунд на чат."""
+            try:
+                if not self.running or ev.out or not rules.is_top_text(ev.raw_text):
+                    return
+                chat = str(ev.chat_id)
+                if _now() - self.top_at.get(('chat', chat), 0) < 30:
+                    return
+                st = self.state.get(f'rec|{s["name"]}|{chat}') or {}
+                self.top_at[('chat', chat)] = _now()
+                await self._send(name, s, chat, rules.vt_text(st.get('vt') or {}, _now(), (s.get('record') or {}).get('tz', 3)), ev.id)
+            except Exception as e:
+                self.log(f'«{s["name"]}»: «/топ» не вышло — {type(e).__name__}')
+        return h
 
     def _reply_handler(self, name, s):
         async def h(ev):
