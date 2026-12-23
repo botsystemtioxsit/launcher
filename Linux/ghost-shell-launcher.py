@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.77.1"
+VERSION = "1.78.0"
 
 APP = {
     "id": "terminal",
@@ -306,6 +306,42 @@ def download(url, dest, expect_sha512_b64, progress=None, expect_size=0):
                     if progress and total:
                         progress(min(99, int(got * 100 / total)))
         if base64.b64encode(h.digest()).decode() != expect_sha512_b64:
+            raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не установлен.")
+    except BaseException:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        raise
+    if progress:
+        progress(100)
+
+
+def download_sha256(url, dest, expect_hex, progress=None):
+    """Как download(), но сверяет sha256 (так подписаны сборки Python). Не совпало — файл удаляется."""
+    if not _host_ok(url):
+        raise LauncherError("Адрес не из GitHub — не качаю.")
+    h = hashlib.sha256()
+    req = urllib.request.Request(url, headers=_ua())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            if not _host_ok(r.geturl()):
+                raise LauncherError("GitHub перенаправил на чужой адрес — не качаю.")
+            total = int(r.headers.get("Content-Length") or 0)
+            got = 0
+            with open(dest, "wb") as f:
+                while True:
+                    chunk = r.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    h.update(chunk)
+                    got += len(chunk)
+                    if got > 200 * 1024 * 1024:
+                        raise LauncherError("Файл слишком большой — остановил.")
+                    if progress and total:
+                        progress(min(99, int(got * 100 / total)))
+        if h.hexdigest() != expect_hex.lower():
             raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не установлен.")
     except BaseException:
         try:
@@ -1282,6 +1318,139 @@ def ca_make_shortcut():
         f.write(desktop_entry("Ghost Shell Chat Accounts", "Аккаунты Telegram, скрипты и запись видеочата", _exec_quote(exe), icon if os.path.exists(icon) else "utilities-terminal"))
 
 
+# Python со встроенным Tk: у многих Linux (Debian в контейнере Chromebook и др.) нет python3-tk и python3-venv, а sudo не у всех под рукой.
+# Тогда лаунчер сам берёт готовую сборку python-build-standalone (официальный проект, в нём Tk и venv уже есть); подпись sha256 зашита здесь.
+PBS_TAG = "20260718"
+PBS_VER = "3.12.13"
+PBS_SHA256 = {
+    "x86_64": "5854aa6ec71cad00334d5065633c210b2e7feb40956767a59a91791cadcf0b79",
+    "aarch64": "f226576b91491ffa5739aa85726521e9031f4d87f80627d64ed348ac77cb31e9",
+}
+CA_APT = "sudo apt install -y python3-tk python3-venv"
+
+
+class CaNeedsRepair(LauncherError):
+    """В окружении нет Tk: лаунчер может сам подготовить Python (ca_install), ничего ставить через sudo не нужно."""
+    fix = CA_APT
+
+
+def _py_has_tk(py):
+    try:
+        return subprocess.run([py, "-c", "import tkinter, venv, ensurepip"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def ca_bundled_python():
+    return os.path.join(ca_dir(), "python", "bin", "python3")
+
+
+def _extract_python(tgz, dest, max_files=40000, max_total=700 * 1024 * 1024):
+    """Безопасная распаковка сборки Python: только внутри dest, ссылки не выходят наружу, без устройств и лишних размеров."""
+    root = os.path.realpath(dest)
+    os.makedirs(root, exist_ok=True)
+
+    def inside(path):
+        rp = os.path.realpath(path)
+        return rp == root or rp.startswith(root + os.sep)
+    n = total = 0
+    with tarfile.open(tgz, "r:gz") as t:
+        for m in t:
+            n += 1
+            if n > max_files:
+                raise LauncherError("В архиве Python слишком много файлов — остановил.")
+            name = m.name
+            if os.path.isabs(name) or ".." in name.split("/"):
+                raise LauncherError("В архиве Python небезопасные пути — остановил.")
+            target = os.path.join(root, name)
+            if not inside(target):
+                raise LauncherError("В архиве Python небезопасные пути — остановил.")
+            if m.isdir():
+                os.makedirs(target, exist_ok=True)
+            elif m.isreg():
+                total += m.size
+                if total > max_total:
+                    raise LauncherError("Архив Python слишком большой — остановил.")
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                src = t.extractfile(m)
+                with open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
+            elif m.issym():
+                if os.path.isabs(m.linkname) or not inside(os.path.join(os.path.dirname(target), m.linkname)):
+                    raise LauncherError("В архиве Python небезопасная ссылка — остановил.")
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.lexists(target):
+                    os.remove(target)
+                os.symlink(m.linkname, target)
+            elif m.islnk():
+                srcp = os.path.join(root, m.linkname)
+                if os.path.isabs(m.linkname) or not inside(srcp) or not os.path.isfile(srcp):
+                    raise LauncherError("В архиве Python небезопасная ссылка — остановил.")
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.lexists(target):
+                    os.remove(target)
+                shutil.copy2(srcp, target)
+            # устройства, каналы и прочее пропускаем
+
+
+def ca_fetch_python(note=None, progress=None):
+    """Скачивает и ставит Python с Tk в папку программы. Без sudo."""
+    note = note or (lambda t: None)
+    progress = progress or (lambda p: None)
+    arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform_machine())
+    if not arch:
+        raise _ca_fail("Для вашего процессора (%s) нет готового Python. Поставьте Tk командой: %s" % (platform_machine(), CA_APT), CA_APT)
+    name = "cpython-%s+%s-%s-unknown-linux-gnu-install_only_stripped.tar.gz" % (PBS_VER, PBS_TAG, arch)
+    url = "https://github.com/astral-sh/python-build-standalone/releases/download/%s/%s" % (PBS_TAG, urllib.parse.quote(name))
+    d = ca_dir()
+    os.makedirs(d, exist_ok=True)
+    tgz = os.path.join(d, "python.tar.gz.part")
+    note("Скачиваю Python с Tk (около 20 МБ, один раз)…")
+    download_sha256(url, tgz, PBS_SHA256[arch], progress)
+    tmp = os.path.join(d, "python.new")
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        note("Распаковываю Python…")
+        _extract_python(tgz, tmp)
+        if not os.path.isfile(os.path.join(tmp, "python", "bin", "python3")):
+            raise LauncherError("В архиве Python нет программы python3 — остановил.")
+        shutil.rmtree(os.path.join(d, "python"), ignore_errors=True)
+        os.replace(os.path.join(tmp, "python"), os.path.join(d, "python"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            os.remove(tgz)
+        except OSError:
+            pass
+
+
+def ca_base_python(note=None, progress=None):
+    """Python, из которого делаем окружение: тот, где уже есть Tk, venv и pip, иначе — свой."""
+    forced = os.environ.get("GSL_CA_PYTHON")           # только для проверок
+    if forced:
+        return forced
+    seen = []
+    for c in (sys.executable, shutil.which("python3"), "/usr/bin/python3"):
+        if c and c not in seen and os.path.isfile(c):
+            seen.append(c)
+            if _py_has_tk(c):
+                return c
+    b = ca_bundled_python()
+    if os.path.isfile(b) and _py_has_tk(b):
+        return b
+    ca_fetch_python(note, progress)
+    if not _py_has_tk(b):
+        raise _ca_fail("Подготовленный Python не запустился. Поставьте Tk командой: " + CA_APT, CA_APT)
+    return b
+
+
+def ca_venv_has_tk():
+    if os.environ.get("GSL_CA_PYTHON"):
+        return True
+    return os.path.isfile(ca_python()) and _py_has_tk(ca_python())
+
+
 def ca_install(progress=None, note=None):
     """Скачивает программу и ставит окружение Python. Возвращает {version}."""
     note = note or (lambda t: None)
@@ -1298,11 +1467,16 @@ def ca_install(progress=None, note=None):
             f.write(data)
         os.replace(tmp, os.path.join(d, dst))
         progress(int(10 + 30 * (i + 1) / len(names)))
+    venv_dir = os.path.join(d, "venv")
+    if os.path.isfile(ca_python()) and not ca_venv_has_tk():
+        note("Переделываю окружение Python: в нём нет Tk…")
+        shutil.rmtree(venv_dir, ignore_errors=True)
     if not os.path.isfile(ca_python()):
+        base = ca_base_python(note, lambda p: progress(int(40 + p / 10)))
         note("Готовлю окружение Python…")
-        r = subprocess.run([sys.executable, "-m", "venv", os.path.join(d, "venv")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        r = subprocess.run([base, "-m", "venv", venv_dir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0 or not os.path.isfile(ca_python()):
-            raise LauncherError("Не получилось создать окружение Python. Выполните в терминале: sudo apt install -y python3-venv — и повторите.")
+            raise _ca_fail("Не получилось создать окружение Python. Выполните в терминале: " + CA_APT, CA_APT)
     progress(50)
     if not os.environ.get("GSL_CA_NO_PIP"):
         note("Ставлю библиотеки Telegram (это занимает пару минут)…")
@@ -1382,12 +1556,8 @@ def ca_window_open(on_closed=None):
         return False
     d = ca_dir()
     py = ca_python()
-    try:
-        ok = subprocess.run([py, "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        ok = False
-    if not ok:
-        raise _ca_fail("Для окна нужна библиотека Tk. Выполните в терминале Linux: sudo apt install -y python3-tk — и откройте окно ещё раз.", "sudo apt install -y python3-tk")
+    if not ca_venv_has_tk():
+        raise CaNeedsRepair("В окружении программы нет Tk — окно не открыть.")
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
     os.makedirs(ca_data_dir(), exist_ok=True)
@@ -1507,7 +1677,13 @@ def cli(argv):
                 a, sc = ca_counts()
                 say("Chat Accounts: %s · %s · аккаунтов %d, скриптов %d" % (ca_version() or "не установлен", {"running": "окно открыто", "stopped": "окно закрыто", "none": "—"}[ca_state()], a, sc))
             elif sub == "open":
-                say("Окно открыто." if ca_window_open() else "Окно уже открыто.")
+                try:
+                    opened = ca_window_open()
+                except CaNeedsRepair:
+                    say("Нет Tk для окна — готовлю свой Python (около 20 МБ, один раз)…")
+                    ca_install(bar, say)
+                    opened = ca_window_open()
+                say("Окно открыто." if opened else "Окно уже открыто.")
             elif sub == "remove":
                 ca_remove(); say("Программа убрана. Входы аккаунтов и скрипты остались в %s." % ca_data_dir())
             else:
@@ -2290,7 +2466,7 @@ def run_gui(on_ready=None):
             if not status and installed:
                 status = ("Аккаунтов: %d · скриптов: %d" % (c["acc"], c["scr"]), None)
             desc = "Та же программа, что Chat Accounts в Windows: аккаунты Telegram, скрипты, рассылка, запись видеочата. Работает, пока окно открыто."
-            return self.tile("✉", "Chat Accounts", desc, "Нужны python3-tk и ffmpeg", chips, btns, status, busy, pct, "ca")
+            return self.tile("✉", "Chat Accounts", desc, "Для записи нужен ffmpeg", chips, btns, status, busy, pct, "ca")
 
         def on_ca_install(self):
             self.set_hint("ca", None)
@@ -2299,12 +2475,6 @@ def run_gui(on_ready=None):
             def fn(op):
                 r = ca_install(op.set_pct, op.set_phase)
                 tips = ["Версия %s. Нажмите «Открыть» (или найдите «Ghost Shell Chat Accounts» в меню приложений Linux)." % r["version"]]
-                try:
-                    tk_ok = subprocess.run([ca_python(), "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
-                except (OSError, subprocess.SubprocessError):
-                    tk_ok = False
-                if not tk_ok:
-                    tips.append("Для окна поставьте Tk: sudo apt install -y python3-tk")
                 if not shutil.which("ffmpeg"):
                     tips.append("Для записи видеочата нужен ffmpeg: sudo apt install -y ffmpeg")
                 GLib.idle_add(lambda: (self.set_hint("ca", "\n".join(tips), "ok"), self.load_ca(), False)[2])
@@ -2320,6 +2490,8 @@ def run_gui(on_ready=None):
                 try:
                     opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
                     GLib.idle_add(lambda: (self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[2])
+                except CaNeedsRepair:
+                    GLib.idle_add(lambda: (self.ca_repair_and_open(), False)[1])       # нет Tk: лаунчер сам готовит Python, sudo не нужен
                 except Exception as e:
                     fix = getattr(e, "fix", "")
 
@@ -2329,6 +2501,17 @@ def run_gui(on_ready=None):
                         return False
                     GLib.idle_add(show)
             threading.Thread(target=work, daemon=True).start()
+
+        def ca_repair_and_open(self):
+            self.set_hint("ca", "В системе нет Tk для окна — готовлю свой Python (около 20 МБ, один раз). Окно откроется само.", "ok")
+
+            def fn(op):
+                ca_install(op.set_pct, op.set_phase)
+                op.set_phase("Открываю окно…")
+                opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
+                GLib.idle_add(lambda: (self.set_hint("ca", None), self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[3])
+                return True
+            self.ops.enqueue("ca", "Chat Accounts", "Подготовка Python и окна", fn)
 
         def on_ca_copy_fix(self):
             if self.ca_fix:
