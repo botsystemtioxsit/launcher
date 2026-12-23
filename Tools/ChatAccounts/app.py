@@ -226,8 +226,9 @@ class App(tk.Tk):
         api_id, api_hash = self.a_id.get().strip(), self.a_hash.get().strip()
         if not store.ACC_RE.match(name):
             self.status('Имя: 1–40 знаков — буквы, цифры, пробел, точка, дефис.', bad=True); return
-        if not api_id.isdigit():
-            self.status('api_id — число. Нажмите «Вставить» рядом с полем.', bad=True); return
+        why = rules.api_id_problem(api_id)
+        if why:
+            self.status(why, bad=True); return
         if len(api_hash) != 32:
             self.status('api_hash — 32 символа. Скопируйте его с my.telegram.org и нажмите «Вставить».', bad=True); return
         try:

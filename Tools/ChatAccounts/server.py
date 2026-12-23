@@ -145,8 +145,9 @@ def cmd_add(name, log, ask=input, getpass=None):
     api_id = ask('api_id: ').strip()
     api_hash = ask('api_hash: ').strip()
     phone = ask('Номер телефона с кодом страны (например +4915112345678): ').strip()
-    if not api_id.isdigit() or len(api_hash) < 16 or not phone.startswith('+'):
-        print('Проверьте данные: api_id — число, api_hash — длинная строка, номер начинается с «+».'); return 2
+    why = rules.api_id_problem(api_id)
+    if why or len(api_hash) < 16 or not phone.startswith('+'):
+        print(why or 'Проверьте данные: api_hash — длинная строка, номер начинается с «+».'); return 2
     e = Engine(log)
     try:
         how = e.submit(e.login_send_code(name, api_id, api_hash, phone)).result(60)
