@@ -1388,7 +1388,7 @@ public partial class MainWindow : Window
         if (l.Contains("video")) return "video";
         if (l.Contains("admin") || l.Contains("terminal")) return "admin";
         if (l.Contains("troll") || l.Contains("battle") || l.Contains("game")) return "game";
-        return "apps";
+        return "placeholder";
     }
 
     static string IconOfPlugin(AppDef d)
@@ -1397,6 +1397,6 @@ public partial class MainWindow : Window
         if (l.Contains("skin")) return "skins";
         if (l.Contains("dns") || l.Contains("gateway")) return "globe";
         if (l.Contains("chat") || l.Contains("ai")) return "ai";
-        return Catalog.CategoryOf(d) switch { "net" => "net", "game" => "apps", _ => "style" };
+        return Catalog.CategoryOf(d) switch { "net" => "net", "style" => "style", _ => "placeholder" };
     }
 }
