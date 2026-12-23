@@ -60,6 +60,22 @@ static class NativeInstaller
     static string StartLink(AppDef d) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), (d.NativeName ?? d.Name) + ".lnk");
     static string DesktopLink(AppDef d) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), (d.NativeName ?? d.Name) + ".lnk");
 
+    // Пересоздаёт ярлыки установленных Terminal и плагинов (значок берётся из их .exe заново)
+    public static void RefreshShortcuts()
+    {
+        foreach (var d in Catalog.Apps.Concat(Catalog.Plugins))
+        {
+            try
+            {
+                var info = Find(d);
+                if (info == null) continue;
+                if (File.Exists(StartLink(d))) MakeShortcut(StartLink(d), info.Exe, d.NativeName ?? d.Name);
+                if (!d.IsPlugin && File.Exists(DesktopLink(d))) MakeShortcut(DesktopLink(d), info.Exe, d.NativeName ?? d.Name);
+            }
+            catch { }
+        }
+    }
+
     public static NativeInfo? Find(AppDef d)
     {
         if (d.NativeExe == null) return null;
@@ -225,6 +241,7 @@ static class NativeInstaller
         phase?.Invoke("Записываю ярлыки и версию…");
         MakeShortcut(StartLink(d), exe, d.NativeName ?? d.Name);
         if (!d.IsPlugin) MakeShortcut(DesktopLink(d), exe, d.NativeName ?? d.Name); // плагин — только в меню «Пуск»
+        SelfInstall.RefreshShellIcons();   // значок у нового .exe другой — Windows надо сказать забыть старый
         var version = FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "";
         var plus = version.IndexOf('+');
         using var k = Registry.CurrentUser.CreateSubKey(RegKey(d));

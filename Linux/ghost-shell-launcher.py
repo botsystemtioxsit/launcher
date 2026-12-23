@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.2"
+VERSION = "1.78.3"
 
 APP = {
     "id": "terminal",
@@ -427,6 +427,38 @@ def _copy_icon(name):
     return False
 
 
+def refresh_icons():
+    """Подменяет значки в ~/.local/share/icons на те, что лежат у лаунчера сейчас (иначе после обновления меню приложений
+    и панель задач месяцами показывают старый логотип) и просит систему забыть кэш значков."""
+    p = paths()
+    changed = False
+    for name in ("ghost-shell-launcher.png", "ghost-shell-terminal.png"):
+        dst = os.path.join(p["icons"], name)
+        if not os.path.isfile(dst):
+            continue   # ярлыка нет (приложение не ставили) — ничего не создаём
+        for d in _icon_sources():
+            src = os.path.join(d, name)
+            if not os.path.isfile(src):
+                continue
+            try:
+                with open(src, "rb") as a, open(dst, "rb") as b:
+                    same = a.read() == b.read()
+                if not same:
+                    shutil.copyfile(src, dst)
+                    changed = True
+            except OSError:
+                pass
+            break
+    if changed:
+        try:
+            hicolor = os.path.dirname(os.path.dirname(p["icons"]))
+            subprocess.run(["gtk-update-icon-cache", "-f", "-t", hicolor], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        except Exception:
+            pass
+        _refresh_desktop_db()
+    return changed
+
+
 def remove_terminal_shortcut():
     p = paths()
     for f in (os.path.join(p["applications"], "ghost-shell-terminal.desktop"), os.path.join(p["icons"], "ghost-shell-terminal.png")):
@@ -651,6 +683,7 @@ def self_update(note=None, force=False):
         if os.path.isdir(os.path.join(top, "icons")):
             shutil.rmtree(os.path.join(p["launcher"], "icons"), ignore_errors=True)
             shutil.copytree(os.path.join(top, "icons"), os.path.join(p["launcher"], "icons"))
+        refresh_icons()
     finally:
         shutil.rmtree(stage, ignore_errors=True)
         try:
@@ -1313,7 +1346,9 @@ def ca_make_shortcut():
     with open(exe, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\nmkdir -p "%s"\ncd "%s" && exec "%s" "%s" "$@" >> "%s" 2>&1\n' % (data, d, ca_python(), os.path.join(d, "app.py"), ca_window_log()))
     os.chmod(exe, 0o755)
-    icon = os.path.join(d, "assets", "ghost.png")
+    icon = os.path.join(d, "assets", "ca.png")
+    if not os.path.isfile(icon):
+        icon = os.path.join(d, "assets", "ghost.png")
     with open(desk, "w", encoding="utf-8") as f:
         f.write(desktop_entry("Ghost Shell Chat Accounts", "Аккаунты Telegram, скрипты и запись видеочата", _exec_quote(exe), icon if os.path.exists(icon) else "utilities-terminal"))
 
@@ -1821,6 +1856,20 @@ def run_gui(on_ready=None):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, GLib, Gdk, GdkPixbuf, Pango
+
+    # значок окна (панель задач, переключатель окон) и значки в меню приложений — нынешний логотип, а не прежний
+    try:
+        refresh_icons()
+    except Exception:
+        pass
+    for _d in _icon_sources():
+        _f = os.path.join(_d, "ghost-shell-launcher.png")
+        if os.path.isfile(_f):
+            try:
+                Gtk.Window.set_default_icon_from_file(_f)
+            except Exception:
+                pass
+            break
 
     def lbl(text="", cls=None, xalign=0.0, wrap=False, sel=False):
         l = Gtk.Label(label=text)
