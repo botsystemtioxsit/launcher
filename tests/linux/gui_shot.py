@@ -24,7 +24,6 @@ os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_D
 _cad = os.path.join(here, "..", "..", "Tools", "ChatAccounts")
 for _n in m.CA_FILES + ["assets/" + a for a in m.CA_ASSETS]:
     tl.Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/" + _n] = open(os.path.join(_cad, _n), "rb").read()
-m.ca_start = lambda: True     # в проверке сервер не запускаем (в окружении нет Telethon)
 os.makedirs(tmp + "/cadata", exist_ok=True)
 import json as _j
 _j.dump({"основной": {}}, open(tmp + "/cadata/accounts.json", "w")); _j.dump([{"name": "запись"}], open(tmp + "/cadata/scripts.json", "w"))

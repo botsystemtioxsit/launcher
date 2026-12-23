@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.76.0"
+VERSION = "1.77.0"
 
 APP = {
     "id": "terminal",
@@ -1176,10 +1176,10 @@ def check_everything(cat):
     return out
 
 
-# ---------------------------------------------------------------- Chat Accounts: сервер «24/7» (из Tools/ChatAccounts этого же репозитория)
-CA_FILES = ["server.py", "app.py", "engine.py", "rules.py", "store.py", "version.py", "picture.py", "board.py", "bundle.py"]
+# ---------------------------------------------------------------- Chat Accounts: то же окно, что .exe в Windows (из Tools/ChatAccounts)
+CA_FILES = ["app.py", "engine.py", "rules.py", "store.py", "version.py", "picture.py", "board.py", "bundle.py"]
 CA_ASSETS = ["ghost.png", "wordmark.png"]
-CA_UNIT = "ghost-chat-accounts.service"
+CA_OLD_UNIT = "ghost-chat-accounts.service"      # фоновая служба версий 1.75–1.76: убираем при установке и удалении
 
 
 def ca_dir():
@@ -1187,7 +1187,7 @@ def ca_dir():
 
 
 def ca_data_dir():
-    """Где программа хранит входы, скрипты и журнал (то же место, что у server.py/store.py)."""
+    """Где программа хранит входы и скрипты (то же место, что у store.py)."""
     if os.environ.get("GS_CA_DIR"):
         return os.environ["GS_CA_DIR"]
     return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "GhostShellChatAccounts")
@@ -1211,7 +1211,7 @@ def ca_version():
 
 
 def ca_installed():
-    return bool(ca_version() and os.path.isfile(ca_python()) and os.path.isfile(os.path.join(ca_dir(), "server.py")))
+    return bool(ca_version() and os.path.isfile(ca_python()) and os.path.isfile(os.path.join(ca_dir(), "app.py")))
 
 
 def ca_remote_version():
@@ -1237,19 +1237,33 @@ def _systemctl(*args, timeout=30):
         return 126, str(e)
 
 
-def ca_unit_text():
-    d = ca_dir()
-    return ("[Unit]\nDescription=Ghost Shell Chat Accounts\nAfter=network-online.target\nWants=network-online.target\n\n"
-            "[Service]\nExecStart=%s %s run\nWorkingDirectory=%s\nRestart=always\nRestartSec=15\n\n[Install]\nWantedBy=default.target\n"
-            % (ca_python(), os.path.join(d, "server.py"), d))
+def ca_drop_old_service():
+    """Убирает фоновую службу и сервер из версий 1.75–1.76: теперь работает только окно, как .exe в Windows
+    (иначе служба и окно держали бы один и тот же вход, и Telegram оборвал бы его)."""
+    unit = os.path.join(_unit_dir(), CA_OLD_UNIT)
+    if os.path.exists(unit):
+        _systemctl("disable", "--now", CA_OLD_UNIT)
+        try:
+            os.remove(unit)
+        except OSError:
+            pass
+        _systemctl("daemon-reload")
+    for pid in ca_pids("server.py"):
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    try:
+        os.remove(os.path.join(ca_dir(), "server.py"))
+    except OSError:
+        pass
 
 
 def ca_install(progress=None, note=None):
-    """Скачивает программу, ставит окружение Python и службу, которая стартует сама. Возвращает {version, service, linger}."""
+    """Скачивает программу и ставит окружение Python. Возвращает {version}."""
     note = note or (lambda t: None)
     progress = progress or (lambda p: None)
     d = ca_dir()
-    was_running = ca_state() == "running"
     os.makedirs(os.path.join(d, "assets"), exist_ok=True)
     base = ca_base_url()
     names = [(n, n) for n in CA_FILES] + [("assets/" + n, "assets/" + n) for n in CA_ASSETS]
@@ -1275,35 +1289,15 @@ def ca_install(progress=None, note=None):
             tail = r.stdout.decode("utf-8", "replace").strip().splitlines()[-3:]
             raise LauncherError("Не поставились библиотеки Telegram: " + " | ".join(tail)[:300])
     progress(90)
-    ud = _unit_dir()
-    os.makedirs(ud, exist_ok=True)
-    with open(os.path.join(ud, CA_UNIT), "w", encoding="utf-8") as f:
-        f.write(ca_unit_text())
-    note("Включаю службу…")
-    _systemctl("daemon-reload")
-    code, out = _systemctl("enable", "--now", CA_UNIT)
-    service = code == 0
-    linger = False
-    if service and shutil.which("loginctl") and not os.environ.get("GSL_NO_SYSTEMCTL"):
-        try:                      # чтобы служба жила, когда вы не вошли в систему; без прав администратора может не получиться — это не беда
-            linger = subprocess.run(["loginctl", "enable-linger", os.environ.get("USER") or str(os.getuid())], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            linger = False
-    if service:
-        if was_running:
-            _systemctl("restart", CA_UNIT)      # обновили файлы — служба должна работать уже на новых
-    else:
-        if was_running:
-            ca_stop()
-        ca_start()                # без systemd — просто запускаем процесс
+    ca_drop_old_service()
     progress(100)
-    return {"version": ca_version(), "service": service, "linger": linger}
+    return {"version": ca_version()}
 
 
-def ca_pids():
-    """Процессы «server.py run» из нашей папки (на случай, когда службы systemd нет)."""
+def ca_pids(script="app.py"):
+    """Процессы «<script>» из нашей папки (окно Chat Accounts — app.py)."""
     res = []
-    d = ca_dir()
+    target = os.path.join(ca_dir(), script)
     try:
         for pid in os.listdir("/proc"):
             if not pid.isdigit() or int(pid) == os.getpid():
@@ -1314,22 +1308,28 @@ def ca_pids():
             except OSError:
                 continue
             args = [p.decode("utf-8", "replace") for p in parts if p]
-            if len(args) >= 3 and args[1] == os.path.join(d, "server.py") and args[2] == "run":
+            if len(args) >= 2 and args[1] == target:
                 res.append(int(pid))
     except OSError:
         pass
     return res
 
 
-def ca_window_open(on_closed=None):
-    """Открывает то же окно Chat Accounts, что и .exe в Windows (app.py, tkinter).
-    Окно ведёт аккаунты само, поэтому фоновая служба на это время останавливается (один вход — одно место);
-    когда окно закрыли, служба запускается снова (on_closed вызывается после этого)."""
+def ca_state():
+    """'running' (окно открыто) | 'stopped' | 'none' (не установлено)."""
     if not ca_installed():
-        raise LauncherError("Сначала нажмите «Установить сервер».")
+        return "none"
+    return "running" if ca_pids() else "stopped"
+
+
+def ca_window_open(on_closed=None):
+    """Открывает окно Chat Accounts — то же самое приложение, что .exe в Windows (app.py, tkinter).
+    Возвращает False, если окно уже открыто; on_closed вызывается, когда окно закрыли."""
+    if not ca_installed():
+        raise LauncherError("Сначала нажмите «Установить».")
+    if ca_pids():
+        return False
     d = ca_dir()
-    if not os.path.exists(os.path.join(d, "app.py")):
-        raise LauncherError("Окна в этой установке ещё нет. Нажмите «Обновить» у Chat Accounts и повторите.")
     py = ca_python()
     try:
         ok = subprocess.run([py, "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
@@ -1339,62 +1339,18 @@ def ca_window_open(on_closed=None):
         raise LauncherError("Для окна нужна библиотека Tk. Выполните в терминале Linux: sudo apt install -y python3-tk — и откройте окно ещё раз.")
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
-    was_running = ca_state() == "running"
-    if was_running:
-        ca_stop()
-    env = dict(os.environ)
     os.makedirs(ca_data_dir(), exist_ok=True)
-    proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=env, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
 
     def wait():
         proc.wait()
-        if was_running:
-            try:
-                ca_start()
-            except Exception:
-                pass
         if on_closed:
             on_closed()
     threading.Thread(target=wait, daemon=True).start()
     time.sleep(2)
     if proc.poll() not in (None, 0):
-        raise LauncherError("Окно закрылось сразу (код %s). Подробности смотрите в журнале или запустите: %s %s" % (proc.returncode, py, os.path.join(d, "app.py")))
-    return was_running
-
-
-def ca_state():
-    """'running' | 'stopped' | 'none' (не установлено)."""
-    if not ca_installed():
-        return "none"
-    code, out = _systemctl("is-active", CA_UNIT, timeout=10)
-    if code == 0 and out.strip() == "active":
-        return "running"
-    return "running" if ca_pids() else "stopped"
-
-
-def ca_start():
-    if not ca_installed():
-        raise LauncherError("Сервер ещё не установлен.")
-    code, out = _systemctl("start", CA_UNIT)
-    if code == 0:
-        return True
-    if ca_pids():
-        return True
-    d = ca_dir()
-    os.makedirs(ca_data_dir(), exist_ok=True)
-    subprocess.Popen([ca_python(), os.path.join(d, "server.py"), "run"], cwd=d, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-    return True
-
-
-def ca_stop():
-    _systemctl("stop", CA_UNIT)
-    for pid in ca_pids():
-        try:
-            os.kill(pid, 15)
-        except OSError:
-            pass
+        raise LauncherError("Окно закрылось сразу (код %s). Запустите в терминале, чтобы увидеть причину: %s %s" % (proc.returncode, py, os.path.join(d, "app.py")))
     return True
 
 
@@ -1410,43 +1366,15 @@ def ca_counts():
     return (len(a) if isinstance(a, dict) else 0, len(s) if isinstance(s, list) else 0)
 
 
-def ca_log_tail(n=60):
-    try:
-        with open(os.path.join(ca_data_dir(), "server.log"), "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()[-n:]
-        return "".join(lines).strip() or "Журнал пуст."
-    except OSError:
-        return "Журнала пока нет: сервер ещё не запускали."
-
-
 def ca_remove():
-    """Убирает программу и службу. Входы аккаунтов и скрипты (папка данных) остаются: удалить их — отдельное решение человека."""
-    ca_stop()
-    _systemctl("disable", CA_UNIT)
-    try:
-        os.remove(os.path.join(_unit_dir(), CA_UNIT))
-    except OSError:
-        pass
-    _systemctl("daemon-reload")
-    shutil.rmtree(ca_dir(), ignore_errors=True)
-
-
-def ca_run_json(args, lines, timeout=120):
-    """Запускает server.py в режиме JSON-строк. lines — что отправить построчно; возвращает (код, события из stdout, текст)."""
-    if not ca_installed():
-        raise LauncherError("Сервер ещё не установлен.")
-    p = subprocess.run([ca_python(), os.path.join(ca_dir(), "server.py")] + list(args), input=("\n".join(lines) + "\n").encode("utf-8"),
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, cwd=ca_dir())
-    text = p.stdout.decode("utf-8", "replace")
-    events = []
-    for ln in text.splitlines():
+    """Убирает программу. Входы аккаунтов и скрипты (папка данных) остаются: удалить их — отдельное решение человека."""
+    for pid in ca_pids():
         try:
-            d = json.loads(ln)
-            if isinstance(d, dict):
-                events.append(d)
-        except ValueError:
+            os.kill(pid, 15)
+        except OSError:
             pass
-    return p.returncode, events, text
+    ca_drop_old_service()
+    shutil.rmtree(ca_dir(), ignore_errors=True)
 
 
 def find_extra(cat, key):
@@ -1505,28 +1433,18 @@ def cli(argv):
             sub = argv[1] if len(argv) > 1 else "status"
             if sub == "install":
                 r = ca_install(bar, say)
-                say("Готово: Chat Accounts %s. %s" % (r["version"], "Служба включена." if r["service"] else "Службы systemd нет — запущено обычным процессом."))
-                if not r["linger"]:
-                    say("Чтобы работало, и когда вы не вошли в систему, выполните один раз: sudo loginctl enable-linger $USER")
+                say("Готово: Chat Accounts %s. Откройте окно: ghost-shell-launcher chat-accounts open" % r["version"])
                 if not shutil.which("ffmpeg"):
                     say("Для записи видеочата нужен ffmpeg: sudo apt install -y ffmpeg")
             elif sub == "status":
                 a, sc = ca_counts()
-                say("Chat Accounts: %s · %s · аккаунтов %d, скриптов %d" % (ca_version() or "не установлен", {"running": "работает", "stopped": "остановлен", "none": "—"}[ca_state()], a, sc))
-            elif sub == "start":
-                ca_start(); say("Запущено.")
-            elif sub == "stop":
-                ca_stop(); say("Остановлено.")
-            elif sub == "log":
-                say(ca_log_tail(int(argv[2]) if len(argv) > 2 and argv[2].isdigit() else 60))
+                say("Chat Accounts: %s · %s · аккаунтов %d, скриптов %d" % (ca_version() or "не установлен", {"running": "окно открыто", "stopped": "окно закрыто", "none": "—"}[ca_state()], a, sc))
+            elif sub == "open":
+                say("Окно открыто." if ca_window_open() else "Окно уже открыто.")
             elif sub == "remove":
-                ca_remove(); say("Программа и служба убраны. Входы аккаунтов и скрипты остались в %s." % ca_data_dir())
-            elif sub in ("add", "import", "export", "list"):
-                if not ca_installed():
-                    raise LauncherError("Сервер ещё не установлен: ghost-shell-launcher chat-accounts install")
-                os.execv(ca_python(), [ca_python(), os.path.join(ca_dir(), "server.py"), sub] + argv[2:])
+                ca_remove(); say("Программа убрана. Входы аккаунтов и скрипты остались в %s." % ca_data_dir())
             else:
-                say("chat-accounts: install | status | start | stop | log [строк] | add <имя> | import <файл> | export <файл> | list | remove")
+                say("chat-accounts: install | open | status | remove")
                 return 2
         elif cmd == "list":
             for it in extras_catalog():
@@ -1581,7 +1499,7 @@ USAGE = """Ghost Shell Launcher %s (Linux)
   ghost-shell-launcher update-all обновить всё, что установлено и скачано (и сам лаунчер)
   ghost-shell-launcher run        запустить
   ghost-shell-launcher remove     удалить приложение (лаунчер остаётся)
-  ghost-shell-launcher chat-accounts <install|status|start|stop|log|add|import|remove>   сервер Chat Accounts, работающий сам (24/7)
+  ghost-shell-launcher chat-accounts <install|open|status|remove>   Chat Accounts — то же окно, что в Windows
   ghost-shell-launcher list       программы и расширения для Linux (Косынка, Phonecast, Tab Unloader, Mask Plus)
   ghost-shell-launcher get <имя>  скачать и разложить (имя — из списка), в конце подскажет, что делать дальше
   ghost-shell-launcher drop <имя> убрать скачанное
@@ -2286,74 +2204,23 @@ def run_gui(on_ready=None):
                 chips.append(("Установлено %s" % c["ver"], "chip-ok"))
                 if self.ca_newer():
                     chips.append(("▲ Доступно %s" % c["remote"], "chip-new"))
-                chips.append(("Работает" if c["state"] == "running" else "Остановлено", "chip-ok" if c["state"] == "running" else ""))
+                chips.append(("Окно открыто" if c["state"] == "running" else "Окно закрыто", "chip-ok" if c["state"] == "running" else ""))
             else:
                 chips.append(("Не установлено", ""))
             busy, pct = self.op_busy("ca")
             btns = []
             if not busy:
                 if installed:
-                    btns.append(btn("Открыть окно", "primary", self.on_ca_window))
-                    btns.append(btn("Добавить аккаунт", None, self.on_ca_add))
-                    btns.append(btn("Файл со скриптами…", None, self.on_ca_import))
-                    btns.append(btn("Журнал", None, self.on_ca_log))
-                    btns.append(btn("Остановить" if c["state"] == "running" else "Запустить", None, self.on_ca_toggle))
+                    btns.append(btn("Открыть", "primary", self.on_ca_window))
                     btns.append(btn("Обновить", None, self.on_ca_install))
                     btns.append(btn("Удалить", "danger", self.on_ca_remove))
                 else:
-                    btns.append(btn("Установить сервер", "primary", self.on_ca_install))
+                    btns.append(btn("Установить", "primary", self.on_ca_install))
             status = self.hints.get("ca")
             if not status and installed:
                 status = ("Аккаунтов: %d · скриптов: %d" % (c["acc"], c["scr"]), None)
-            desc = "Та же программа, что Chat Accounts в Windows: окно с аккаунтами и скриптами. Без окна она работает сама, фоновой службой: рассылка, ответы, запись видеочата. Пока окно открыто, служба стоит."
-            return self.tile("✉", "Chat Accounts · сервер 24/7", desc, "Работает, пока компьютер включён и не спит", chips, btns, status, busy, pct, "ca")
-
-        def ui(self, fn):
-            """Выполнить fn в потоке окна и дождаться ответа (для вопросов человеку из фоновой работы)."""
-            ev, box = threading.Event(), []
-
-            def run():
-                try:
-                    box.append(fn())
-                except Exception as e:
-                    box.append(e)
-                ev.set()
-                return False
-            GLib.idle_add(run)
-            ev.wait()
-            if box and isinstance(box[0], Exception):
-                raise box[0]
-            return box[0] if box else None
-
-        def ask(self, title, fields, hint="", ok="Дальше"):
-            """Окно с полями ввода: fields — [(ключ, подпись, секретное, по умолчанию)]. Возвращает словарь или None."""
-            d = Gtk.Dialog(title=title, transient_for=self, modal=True)
-            d.add_button("Отмена", Gtk.ResponseType.CANCEL)
-            b = d.add_button(ok, Gtk.ResponseType.OK)
-            b.get_style_context().add_class("primary")
-            area = d.get_content_area()
-            area.set_spacing(8)
-            area.set_border_width(18)
-            if hint:
-                h = lbl(hint, "muted", wrap=True)
-                h.set_max_width_chars(52)
-                area.pack_start(h, False, False, 4)
-            ents = {}
-            for key, label, secret, default in fields:
-                area.pack_start(lbl(label, "small"), False, False, 0)
-                e = Gtk.Entry()
-                e.set_text(default)
-                e.set_visibility(not secret)
-                e.set_activates_default(True)
-                e.set_width_chars(44)
-                area.pack_start(e, False, False, 0)
-                ents[key] = e
-            d.set_default_response(Gtk.ResponseType.OK)
-            d.show_all()
-            r = d.run()
-            vals = {k: e.get_text().strip() for k, e in ents.items()}
-            d.destroy()
-            return vals if r == Gtk.ResponseType.OK else None
+            desc = "Та же программа, что Chat Accounts в Windows: аккаунты Telegram, скрипты, рассылка, запись видеочата. Работает, пока окно открыто."
+            return self.tile("✉", "Chat Accounts", desc, "Нужны python3-tk и ffmpeg", chips, btns, status, busy, pct, "ca")
 
         def on_ca_install(self):
             self.set_hint("ca", None)
@@ -2361,57 +2228,33 @@ def run_gui(on_ready=None):
 
             def fn(op):
                 r = ca_install(op.set_pct, op.set_phase)
-                tips = ["Версия %s. %s" % (r["version"], "Служба включена: стартует сама и перезапускается после сбоев." if r["service"] else "Службы systemd нет — запущено обычным процессом (после перезагрузки запустите кнопкой).")]
-                if not r["linger"] and r["service"]:
-                    tips.append("Чтобы работало, и когда вы не вошли в систему, выполните один раз в терминале: sudo loginctl enable-linger $USER")
+                tips = ["Версия %s. Нажмите «Открыть»: окно, как в Windows." % r["version"]]
+                try:
+                    tk_ok = subprocess.run([ca_python(), "-c", "import tkinter"], capture_output=True, timeout=30).returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    tk_ok = False
+                if not tk_ok:
+                    tips.append("Для окна поставьте Tk: sudo apt install -y python3-tk")
                 if not shutil.which("ffmpeg"):
                     tips.append("Для записи видеочата нужен ffmpeg: sudo apt install -y ffmpeg")
-                tips.append("Дальше: «Добавить аккаунт» и «Файл со скриптами…».")
                 GLib.idle_add(lambda: (self.set_hint("ca", "\n".join(tips), "ok"), self.load_ca(), False)[2])
                 op.note = "версия %s" % r["version"]
                 return True
-            self.ops.enqueue("ca", "Chat Accounts (сервер)", "Обновление" if update else "Установка", fn)
+            self.ops.enqueue("ca", "Chat Accounts", "Обновление" if update else "Установка", fn)
 
         def on_ca_window(self):
             def work():
                 try:
-                    stopped = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
-                    msg = "Окно открыто. Фоновая служба остановлена, пока оно открыто." if stopped else "Окно открыто."
-                    GLib.idle_add(lambda: (self.toast(msg), self.load_ca(), False)[2])
+                    opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
+                    GLib.idle_add(lambda: (self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[2])
                 except Exception as e:
                     GLib.idle_add(lambda: (self.toast(explain(e)), False)[1])
             threading.Thread(target=work, daemon=True).start()
-
-        def on_ca_toggle(self):
-            def work():
-                try:
-                    (ca_stop if self.ca["state"] == "running" else ca_start)()
-                    GLib.idle_add(lambda: (self.load_ca(), False)[1])
-                except Exception as e:
-                    GLib.idle_add(lambda: (self.toast(explain(e)), False)[1])
-            threading.Thread(target=work, daemon=True).start()
-
-        def on_ca_log(self):
-            d = Gtk.Dialog(title="Журнал Chat Accounts", transient_for=self, modal=True)
-            d.set_default_size(760, 460)
-            d.add_button("Закрыть", Gtk.ResponseType.CLOSE)
-            tv = Gtk.TextView()
-            tv.set_editable(False)
-            tv.set_monospace(True)
-            tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-            tv.get_buffer().set_text(ca_log_tail(80))
-            sw = Gtk.ScrolledWindow()
-            sw.add(tv)
-            d.get_content_area().pack_start(sw, True, True, 0)
-            d.show_all()
-            tv.scroll_to_iter(tv.get_buffer().get_end_iter(), 0, False, 0, 0)
-            d.run()
-            d.destroy()
 
         def on_ca_remove(self):
             m = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO,
-                                  text="Убрать сервер Chat Accounts с этого компьютера?")
-            m.format_secondary_text("Программа и служба будут удалены. Входы в аккаунты и скрипты останутся в папке данных — их можно использовать при новой установке.")
+                                  text="Убрать Chat Accounts с этого компьютера?")
+            m.format_secondary_text("Программа будет удалена. Входы в аккаунты и скрипты останутся в папке данных — их можно использовать при новой установке.")
             r = m.run()
             m.destroy()
             if r != Gtk.ResponseType.YES:
@@ -2421,117 +2264,6 @@ def run_gui(on_ready=None):
                 try:
                     ca_remove()
                     GLib.idle_add(lambda: (self.set_hint("ca", "Убрано. Входы и скрипты остались в %s." % ca_data_dir(), "ok"), self.load_ca(), False)[2])
-                except Exception as e:
-                    GLib.idle_add(lambda: (self.set_hint("ca", "Не вышло: " + explain(e), "bad"), False)[1])
-            threading.Thread(target=work, daemon=True).start()
-
-        def ca_poke_scripts(self):
-            """Сервер перечитывает scripts.json по времени изменения; после нового аккаунта или файла «подталкиваем» его, чтобы скрипты запустились."""
-            p = os.path.join(ca_data_dir(), "scripts.json")
-            try:
-                if os.path.exists(p):
-                    os.utime(p, None)
-            except OSError:
-                pass
-
-        def on_ca_add(self):
-            vals = self.ask("Добавить аккаунт Telegram", [("name", "Имя аккаунта (любое, например: основной)", False, "основной"),
-                                                         ("api_id", "api_id", False, ""), ("api_hash", "api_hash", True, ""),
-                                                         ("phone", "Номер телефона с кодом страны (например +4915112345678)", False, "")],
-                            "api_id и api_hash берутся на https://my.telegram.org → «API development tools». Это ваши данные для входа: они остаются на этом компьютере.", "Получить код")
-            if not vals:
-                return
-            self.set_hint("ca", "Отправляю код в Telegram…", "warn")
-            threading.Thread(target=self._ca_add_flow, args=(vals,), daemon=True).start()
-
-        def _ca_add_flow(self, v):
-            def say(text, cls=None):
-                GLib.idle_add(lambda: (self.set_hint("ca", text, cls), False)[1])
-            proc = None
-            try:
-                proc = subprocess.Popen([ca_python(), os.path.join(ca_dir(), "server.py"), "add-json", v["name"]], cwd=ca_dir(), stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-
-                def send(d):
-                    proc.stdin.write((json.dumps(d, ensure_ascii=False) + "\n").encode("utf-8"))
-                    proc.stdin.flush()
-
-                def recv():
-                    while True:
-                        line = proc.stdout.readline()
-                        if not line:
-                            return {"event": "error", "text": "Программа входа закрылась без ответа."}
-                        try:
-                            d = json.loads(line.decode("utf-8", "replace"))
-                            if isinstance(d, dict) and d.get("event"):
-                                return d
-                        except ValueError:
-                            continue
-                send({"api_id": v["api_id"], "api_hash": v["api_hash"], "phone": v["phone"]})
-                ev = recv()
-                while ev.get("event") in ("code_sent", "need_password"):
-                    if ev["event"] == "code_sent":
-                        r = self.ui(lambda: self.ask("Код из Telegram", [("code", "Код", False, "")], "Код пришёл в приложение Telegram (%s). Если включена двухэтапная защита, пароль спросим следом." % ev.get("how", ""), "Войти"))
-                        if not r or not r.get("code"):
-                            proc.kill(); say("Вход отменён.", None); return
-                        send({"code": r["code"]})
-                    else:
-                        r = self.ui(lambda: self.ask("Облачный пароль Telegram", [("password", "Пароль двухэтапной защиты", True, "")], "У аккаунта включена двухэтапная защита.", "Войти"))
-                        if not r or not r.get("password"):
-                            proc.kill(); say("Вход отменён.", None); return
-                        send({"password": r["password"]})
-                    ev = recv()
-                if ev.get("event") == "done":
-                    self.ca_poke_scripts()
-                    say("Аккаунт «%s» добавлен (%s)." % (v["name"], str(ev.get("result", "")).replace("ok:", "").strip() or "готово"), "ok")
-                else:
-                    say("Не вышло: " + str(ev.get("text", "неизвестная ошибка")), "bad")
-            except Exception as e:
-                say("Не вышло: " + explain(e), "bad")
-            finally:
-                if proc and proc.poll() is None:
-                    try:
-                        proc.stdin.close()
-                    except Exception:
-                        pass
-                GLib.idle_add(lambda: (self.load_ca(), False)[1])
-
-        def on_ca_import(self):
-            fc = Gtk.FileChooserDialog(title="Файл со скриптами или переноса", transient_for=self, action=Gtk.FileChooserAction.OPEN)
-            fc.add_button("Отмена", Gtk.ResponseType.CANCEL)
-            fc.add_button("Открыть", Gtk.ResponseType.OK)
-            f = Gtk.FileFilter()
-            f.set_name("Скрипты (.json) и перенос (.gsbundle)")
-            f.add_pattern("*.json")
-            f.add_pattern("*.gsbundle")
-            fc.add_filter(f)
-            r = fc.run()
-            path = fc.get_filename()
-            fc.destroy()
-            if r != Gtk.ResponseType.OK or not path:
-                return
-            pw = ""
-            try:
-                with open(path, "rb") as fh:
-                    is_bundle = fh.read(9) == b"GSBUNDLE1"
-            except OSError as e:
-                self.set_hint("ca", "Файл не открылся: %s" % e, "bad")
-                return
-            if is_bundle:
-                got = self.ask("Пароль файла", [("pw", "Пароль, который вы задали при сохранении файла", True, "")], "В файле входы в Telegram и скрипты.", "Открыть")
-                if not got:
-                    return
-                pw = got["pw"]
-            self.set_hint("ca", "Загружаю файл…", "warn")
-
-            def work():
-                try:
-                    code, ev, text = ca_run_json(["import-json", path], [json.dumps({"password": pw})])
-                    lines = [l for l in text.splitlines() if l.strip() and not l.startswith("{")]
-                    msg = " ".join(lines[-3:]) or "Готово."
-                    if code == 0:
-                        self.ca_poke_scripts()
-                    GLib.idle_add(lambda: (self.set_hint("ca", msg, "ok" if code == 0 else "bad"), self.load_ca(), False)[2])
                 except Exception as e:
                     GLib.idle_add(lambda: (self.set_hint("ca", "Не вышло: " + explain(e), "bad"), False)[1])
             threading.Thread(target=work, daemon=True).start()
