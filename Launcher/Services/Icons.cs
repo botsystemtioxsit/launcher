@@ -122,8 +122,31 @@ static class Icons
 
     // key — имя значка; size — размер глифа; skin — чьим оформлением рисовать (по умолчанию текущий);
     // follow — глиф берёт цвет у кнопки, в которой лежит (пункты меню); plate — рисовать ли плашку у стилей, где она есть.
+    // Заглушка для приложений без своего значка (картинка владельца: четыре фигуры в круге) — не глиф, а готовая картинка
+    public static bool IsPicture(string key) => key == "placeholder" || key.StartsWith("logo:");
+
+    static readonly Dictionary<string, System.Windows.Media.Imaging.BitmapImage?> pics = new();
+    static FrameworkElement Picture(string resource, double size)
+    {
+        if (!pics.TryGetValue(resource, out var bi))
+        {
+            using var st = typeof(Icons).Assembly.GetManifestResourceStream(resource);
+            if (st != null)
+            {
+                bi = new System.Windows.Media.Imaging.BitmapImage();
+                bi.BeginInit(); bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bi.StreamSource = st; bi.EndInit(); bi.Freeze();
+            }
+            pics[resource] = bi;
+        }
+        if (bi == null) return new Border { Width = size, Height = size };
+        return new Image { Source = bi, Width = size, Height = size, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    }
+
     public static FrameworkElement Make(string key, double size = 18, Skin? skin = null, bool follow = false, bool plate = true)
     {
+        // "placeholder" — заглушка для приложений без значка, "logo:<имя>" — логотип приложения (круглая картинка, вшита в exe)
+        if (key == "placeholder") return Picture("placeholder.png", size);
+        if (key.StartsWith("logo:")) return Picture("logo/" + key[5..] + ".png", size);
         var s = skin ?? Skins.Current;
         var (set, style) = StyleOf(s);
         var path = new Path

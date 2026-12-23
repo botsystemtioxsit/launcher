@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.1"
+VERSION = "1.78.2"
 
 APP = {
     "id": "terminal",
@@ -1897,7 +1897,7 @@ def run_gui(on_ready=None):
                 icon.get_style_context().add_class("dl-icon")
                 icon.set_size_request(110, 110)
                 icon.set_valign(Gtk.Align.START)
-                g = lbl(self.main.glyph_for(cur.key), None, 0.5)
+                g = self.main.icon_image(cur.key, 84) or lbl(self.main.glyph_for(cur.key), None, 0.5)
                 icon.pack_start(g, True, True, 0)
                 card.pack_start(icon, False, False, 0)
                 mid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -1942,7 +1942,7 @@ def run_gui(on_ready=None):
                     ic = Gtk.Box()
                     ic.get_style_context().add_class("dl-icon")
                     ic.set_size_request(64, 64)
-                    g = lbl(self.main.glyph_for(o.key), None, 0.5)
+                    g = self.main.icon_image(o.key, 44) or lbl(self.main.glyph_for(o.key), None, 0.5)
                     ic.pack_start(g, True, True, 0)
                     r.pack_start(ic, False, False, 0)
                     t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -2135,6 +2135,33 @@ def run_gui(on_ready=None):
             b.connect("clicked", lambda *_: cb())
             return b
 
+        def icon_path(self, key):
+            """Файл с логотипом приложения (или заглушкой), либо None, если нет ни того, ни другого."""
+            if key == "terminal":
+                name = "ghost-shell-terminal.png"
+            elif key == "ca":
+                name = "chat-accounts.png"
+            elif key.startswith("x:"):
+                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], "placeholder.png")
+            else:
+                name = "placeholder.png"
+            for d in _icon_sources():
+                f = os.path.join(d, name)
+                if os.path.isfile(f):
+                    return f
+            return None
+
+        def icon_image(self, key, size):
+            """Gtk.Image с логотипом нужного размера; нет файла или не открылся — None (тогда рисуется символ)."""
+            f = self.icon_path(key)
+            if not f:
+                return None
+            try:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(f, size, size, True)
+            except Exception:
+                return None
+            return Gtk.Image.new_from_pixbuf(pb)
+
         def glyph_for(self, key):
             if key == "ca":
                 return "✉"
@@ -2295,7 +2322,13 @@ def run_gui(on_ready=None):
             outer.set_halign(Gtk.Align.START)
             ov = Gtk.Overlay()
             outer.pack_start(ov, True, True, 0)
-            big = lbl(glyph, "bigglyph")
+            big = self.icon_image(key or "", 150)
+            if big is not None:
+                big.set_opacity(0.16)
+                big.set_margin_top(10)
+                big.set_margin_end(10)
+            else:
+                big = lbl(glyph, "bigglyph")
             big.set_halign(Gtk.Align.END)
             big.set_valign(Gtk.Align.START)
             ov.add_overlay(big)
@@ -2307,7 +2340,8 @@ def run_gui(on_ready=None):
             col.set_margin_bottom(14)
             ov.add(col)
             head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            head.pack_start(lbl(glyph, "glyph"), False, False, 0)
+            small = self.icon_image(key or "", 30)
+            head.pack_start(small if small is not None else lbl(glyph, "glyph"), False, False, 0)
             nm = lbl(title, "name", wrap=True)
             nm.set_max_width_chars(22)
             head.pack_start(nm, False, False, 0)

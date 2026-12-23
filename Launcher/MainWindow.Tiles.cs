@@ -34,7 +34,7 @@ public partial class MainWindow
 
         var col = new DockPanel { Margin = new Thickness(18, 16, 18, 14), LastChildFill = true };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        head.Children.Add(new Border { Margin = new Thickness(0, 0, 10, 0), Child = Icons.Make(iconKey, 20, null, false, true), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new Border { Margin = new Thickness(0, 0, 10, 0), Child = Icons.Make(iconKey, Icons.IsPicture(iconKey) ? 30 : 20, null, false, true), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 220 });
         DockPanel.SetDock(head, Dock.Top);
         col.Children.Add(head);
