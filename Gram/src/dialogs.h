@@ -13,9 +13,13 @@ class QDateTimeEdit;
 class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit SettingsDialog(QWidget *parent = nullptr);
+    SettingsDialog(class Session *session, QWidget *parent = nullptr);
+    int pages() const;                          // для проверки вида: сколько разделов
+    void openPage(int i);
 protected:
     void paintEvent(QPaintEvent *) override;
+private:
+    QListWidget *nav_ = nullptr;
 };
 
 // Ctrl+K: быстрый переход по чатам.

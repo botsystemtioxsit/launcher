@@ -5,6 +5,7 @@
 #include "theme.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QEventLoop>
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -18,6 +19,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QSystemTrayIcon>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -46,9 +48,13 @@ private:
 };
 
 void InputEdit::keyPressEvent(QKeyEvent *e) {
-    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
-        emit submit();
-        return;
+    if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+        // по умолчанию Enter отправляет, Shift+Enter — новая строка; в настройках можно наоборот: Ctrl+Enter отправляет
+        const bool ctrl = e->modifiers() & Qt::ControlModifier, shift = e->modifiers() & Qt::ShiftModifier;
+        if (Prefs::i().sendByEnter() ? !shift : ctrl) {
+            emit submit();
+            return;
+        }
     }
     QPlainTextEdit::keyPressEvent(e);
 }
@@ -100,6 +106,13 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         pinBar_->setText("📌  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
     });
     connect(s_, &Session::infoMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 6000); });
+    if (QSystemTrayIcon::isSystemTrayAvailable() && !s_->isMock()) {
+        tray_ = new QSystemTrayIcon(QIcon(":/logo.png"), this);
+        tray_->setToolTip("Ghost Shell Gram");
+        connect(tray_, &QSystemTrayIcon::messageClicked, this, [this] { showNormal(); raise(); activateWindow(); });
+        tray_->show();
+    }
+    connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     if (!startError.isEmpty()) login_->showFatal(startError);
 }
 
@@ -474,8 +487,21 @@ void MainWindow::toggleGhost() {
                                                 : "Режим «Призрак» выключен", 6000);
 }
 
+// Уведомление о новом сообщении: только когда окно не в фокусе или открыт другой чат; без звука и текста — как выбрано в настройках.
+void MainWindow::onIncoming(qint64 chat, const QString &title, const QString &text, bool muted) {
+    Prefs &P = Prefs::i();
+    if (!P.notify() || muted || P.ghost()) return;
+    if (isActiveWindow() && chat == s_->currentChat()) return;
+    const bool secret = P.isHidden(chat) && !P.revealed();     // скрытый чат: ни названия, ни текста
+    if (P.notifySound()) QApplication::beep();
+    if (!tray_) return;
+    const QString head = secret ? QString("Ghost Shell Gram") : (title.isEmpty() ? QString("Новое сообщение") : title);
+    const QString body = (secret || !P.notifyText() || text.isEmpty()) ? QString("Новое сообщение") : text.left(160);
+    tray_->showMessage(head, body, QSystemTrayIcon::NoIcon, 6000);
+}
+
 void MainWindow::openSettings() {
-    SettingsDialog d(this);
+    SettingsDialog d(s_, this);
     d.exec();
 }
 
@@ -612,12 +638,18 @@ void MainWindow::runShots(const QString &dir) {
         case 5: shot("6-chat.png"); input_->setPlainText("Привет! Проверка отправки"); doSend(); break;
         case 6: break;
         case 7: shot("7-sent.png"); {
-                SettingsDialog d(this);
-                d.resize(640, 1000);
+                SettingsDialog d(s_, this);
+                d.resize(780, 1000);
                 d.show();
-                QApplication::processEvents();
-                d.grab().save(dir + "/8-settings.png");
-                printf("снимок 8-settings.png\n");
+                for (int k = 0; k < d.pages(); ++k) {           // каждый раздел настроек; ответы «Telegram» приходят не сразу
+                    d.openPage(k);
+                    QEventLoop wait;
+                    QTimer::singleShot(700, &wait, &QEventLoop::quit);
+                    wait.exec();
+                    const QString name = QString("8-settings-%1.png").arg(k + 1);
+                    d.grab().save(dir + "/" + name);
+                    printf("снимок %s\n", qPrintable(name));
+                }
                 d.close();
             } break;
         case 8: {

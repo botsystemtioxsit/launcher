@@ -179,6 +179,10 @@ void Session::handle(const QJsonObject &o) {
             msgs.addOrReplace(mi);
             if (!mi.out && active_) markRead();
         }
+        if (!mi.out && !mi.pending) {
+            const ChatInfo *c = chats.find(mi.chatId);
+            emit incoming(mi.chatId, c ? c->title : QString(), mi.text, c ? c->muted : false);
+        }
     } else if (t == "updateMessageSendSucceeded") {
         const MsgInfo mi = parseMessage(o.value("message").toObject());
         if (mi.chatId == current_) msgs.addOrReplace(mi, i64(o.value("old_message_id")));

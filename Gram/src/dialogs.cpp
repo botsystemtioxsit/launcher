@@ -1,7 +1,15 @@
 #include "dialogs.h"
 #include "prefs.h"
+#include "session.h"
 #include "theme.h"
 #include <QAbstractButton>
+#include <memory>
+#include <QDateTime>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QStackedWidget>
+#include <QPointer>
+#include <QComboBox>
 #include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -196,10 +204,65 @@ QWidget *segmented(const QStringList &items, int cur, std::function<void(int)> o
 }
 }
 
-SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
+namespace {
+QString humanSize(double b) {
+    const char *u[] = {"Б", "КБ", "МБ", "ГБ"};
+    int k = 0;
+    while (b >= 1024 && k < 3) { b /= 1024; ++k; }
+    return QString::number(b, 'f', k ? 1 : 0) + " " + u[k];
+}
+qint64 num(const QJsonValue &v) { return v.isString() ? v.toString().toLongLong() : qint64(v.toDouble()); }
+QString errText(const QJsonObject &o) {
+    const QString m = o.value("message").toString();
+    if (m == "USERNAME_OCCUPIED" || m == "USERNAME_NOT_MODIFIED") return "Такой @username уже занят";
+    if (m == "USERNAME_INVALID" || m.contains("USERNAME")) return "Недопустимый @username (5–32 знака: латиница, цифры, подчёркивание)";
+    if (m.contains("FIRSTNAME")) return "Имя не подошло";
+    if (m.contains("FLOOD")) return "Слишком часто — подождите немного";
+    return m.isEmpty() ? QString("не получилось") : m;
+}
+// Правила приватности Telegram ↔ «Все / Мои контакты / Никто». Сложные правила (исключения по людям и чатам) показываем как «Свои правила».
+int privacyIndex(const QJsonArray &rules) {
+    QStringList t;
+    for (const QJsonValue &v : rules) t << v.toObject().value("@type").toString();
+    const QString A = "userPrivacySettingRuleAllowAll", C = "userPrivacySettingRuleAllowContacts", R = "userPrivacySettingRuleRestrictAll";
+    if (t == QStringList{A}) return 0;
+    if (t == QStringList{C} || t == QStringList{C, R}) return 1;
+    if (t == QStringList{R} || t.isEmpty()) return 2;
+    return 3;
+}
+QJsonArray privacyRules(int idx) {
+    auto r = [](const char *n) { return QJsonObject{{"@type", n}}; };
+    if (idx == 0) return {r("userPrivacySettingRuleAllowAll")};
+    if (idx == 1) return {r("userPrivacySettingRuleAllowContacts"), r("userPrivacySettingRuleRestrictAll")};
+    return {r("userPrivacySettingRuleRestrictAll")};
+}
+QScrollArea *newPage(QWidget *top, QVBoxLayout **col) {
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->setStyleSheet("QScrollArea { background: transparent; }");
+    auto *body = new Body(top);
+    auto *v = new QVBoxLayout(body);
+    v->setContentsMargins(22, 8, 22, 18);
+    v->setSpacing(14);
+    scroll->setWidget(body);
+    *col = v;
+    return scroll;
+}
+QLabel *note(const QString &t) {
+    auto *l = new QLabel(t);
+    l->setWordWrap(true);
+    l->setObjectName("muted");
+    return l;
+}
+}
+
+SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     setWindowTitle("Настройки · Ghost Shell Gram");
-    setMinimumSize(600, 520);
-    resize(640, 720);
+    setMinimumSize(760, 560);
+    resize(860, 740);
     setAttribute(Qt::WA_StyledBackground, false);
     Prefs &P = Prefs::i();
     auto *outer = new QVBoxLayout(this);
@@ -216,24 +279,359 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     head->addWidget(ttl, 1);
     outer->addLayout(head);
 
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->viewport()->setAutoFillBackground(false);
-    scroll->setStyleSheet("QScrollArea { background: transparent; }");
-    auto *body = new Body(this);
-    auto *v = new QVBoxLayout(body);
-    v->setContentsMargins(22, 8, 22, 18);
-    v->setSpacing(14);
-    scroll->setWidget(body);
-    outer->addWidget(scroll, 1);
+    auto *mid = new QHBoxLayout;
+    mid->setContentsMargins(14, 0, 0, 0);
+    mid->setSpacing(0);
+    auto *nav = new QListWidget;
+    nav_ = nav;
+    nav->setFixedWidth(196);
+    nav->setStyleSheet("QListWidget { background: rgba(0,0,0,0.18); } QListWidget::item { padding: 11px 12px; }");
+    auto *stack = new QStackedWidget;
+    mid->addWidget(nav);
+    mid->addWidget(stack, 1);
+    outer->addLayout(mid, 1);
 
-    QVBoxLayout *in = nullptr;
-    // --- образец
-    v->addWidget(new Preview);
+    auto addSwitch = [&](QVBoxLayout *l, const QString &title, const QString &desc, bool on, std::function<void(bool)> set) {
+        auto *sw = new Switch(on);
+        connect(sw, &QAbstractButton::toggled, this, [set](bool b) { set(b); });
+        l->addWidget(settingRow(title, desc, sw));
+        return sw;
+    };
+    auto addPage = [&](const QString &name, QVBoxLayout **col) {
+        nav->addItem(name);
+        auto *pg = newPage(this, col);
+        stack->addWidget(pg);
+        return pg;
+    };
+    QVBoxLayout *v = nullptr, *in = nullptr;
 
-    // --- оформление
+    // ============ Профиль ============
+    addPage("Профиль", &v);
+    {
+        v->addWidget(card("Ваши данные", &in));
+        auto *first = new QLineEdit, *last = new QLineEdit, *user = new QLineEdit, *bio = new QLineEdit;
+        first->setPlaceholderText("Имя");
+        last->setPlaceholderText("Фамилия");
+        user->setPlaceholderText("username (без @)");
+        bio->setPlaceholderText("Коротко о себе");
+        bio->setMaxLength(70);
+        auto *phone = new QLabel("—");
+        phone->setObjectName("muted");
+        in->addWidget(settingRow("Имя", QString(), first));
+        in->addWidget(settingRow("Фамилия", QString(), last));
+        in->addWidget(settingRow("Имя пользователя", "Люди найдут вас по @имени", user));
+        in->addWidget(settingRow("О себе", "До 70 знаков", bio));
+        in->addWidget(settingRow("Номер телефона", "Изменить номер можно только в приложении Telegram", phone));
+        for (auto *e : {first, last, user, bio}) e->setMinimumWidth(240);
+        auto *status = new QLabel;
+        status->setWordWrap(true);
+        auto *save = new QPushButton("Сохранить");
+        save->setObjectName("primary");
+        save->setEnabled(false);
+        auto *row = new QHBoxLayout;
+        row->addWidget(save);
+        row->addWidget(status, 1);
+        in->addLayout(row);
+        QPointer<QWidget> g(first);
+        auto orig = std::make_shared<QStringList>(QStringList{"", "", "", ""});
+        s->ask({{"@type", "getMe"}}, [=](const QJsonObject &o) {
+            if (!g || o.value("@type").toString() == "error") return;
+            first->setText(o.value("first_name").toString());
+            last->setText(o.value("last_name").toString());
+            QString un = o.value("usernames").toObject().value("editable_username").toString();
+            if (un.isEmpty()) un = o.value("username").toString();
+            user->setText(un);
+            const QString ph = o.value("phone_number").toString();
+            phone->setText(ph.isEmpty() ? QString("—") : "+" + ph);
+            (*orig)[0] = first->text(); (*orig)[1] = last->text(); (*orig)[2] = un;
+            save->setEnabled(true);
+            s->ask({{"@type", "getUserFullInfo"}, {"user_id", o.value("id")}}, [=](const QJsonObject &f) {
+                if (!g) return;
+                const QJsonValue b = f.value("bio");
+                const QString t = b.isObject() ? b.toObject().value("text").toString() : b.toString();
+                bio->setText(t);
+                (*orig)[3] = t;
+            });
+        });
+        connect(save, &QPushButton::clicked, this, [=] {
+            save->setEnabled(false);
+            status->setStyleSheet(QString());
+            status->setText("Сохраняю…");
+            auto fail = [=](const QJsonObject &o) {
+                if (!g) return;
+                status->setStyleSheet("color: #FF6B6B;");
+                status->setText("Не сохранилось: " + errText(o));
+                save->setEnabled(true);
+            };
+            auto done = [=] {
+                if (!g) return;
+                status->setStyleSheet("color: #00BF63;");
+                status->setText("Сохранено");
+                save->setEnabled(true);
+            };
+            auto stepUser = [=] {
+                if (user->text().trimmed() == (*orig)[2]) { done(); return; }
+                s->ask({{"@type", "setUsername"}, {"username", user->text().trimmed()}}, [=](const QJsonObject &o) {
+                    if (o.value("@type").toString() == "error") { fail(o); return; }
+                    (*orig)[2] = user->text().trimmed();
+                    done();
+                });
+            };
+            auto stepBio = [=] {
+                if (bio->text() == (*orig)[3]) { stepUser(); return; }
+                s->ask({{"@type", "setBio"}, {"bio", bio->text()}}, [=](const QJsonObject &o) {
+                    if (o.value("@type").toString() == "error") { fail(o); return; }
+                    (*orig)[3] = bio->text();
+                    stepUser();
+                });
+            };
+            if (first->text() == (*orig)[0] && last->text() == (*orig)[1]) { stepBio(); return; }
+            if (first->text().trimmed().isEmpty()) { fail({{"message", "FIRSTNAME_INVALID"}}); return; }
+            s->ask({{"@type", "setName"}, {"first_name", first->text().trimmed()}, {"last_name", last->text().trimmed()}}, [=](const QJsonObject &o) {
+                if (o.value("@type").toString() == "error") { fail(o); return; }
+                (*orig)[0] = first->text(); (*orig)[1] = last->text();
+                stepBio();
+            });
+        });
+        v->addStretch(1);
+    }
+
+    // ============ Уведомления ============
+    addPage("Уведомления", &v);
+    {
+        v->addWidget(card("На этом компьютере", &in));
+        addSwitch(in, "Всплывающие уведомления", "О новых сообщениях, когда окно не в фокусе или открыт другой чат. Отключённые (без звука) чаты и режим «Призрак» молчат.", P.notify(), [](bool b) { Prefs::i().setNotify(b); });
+        addSwitch(in, "Звук", "Короткий сигнал при новом сообщении", P.notifySound(), [](bool b) { Prefs::i().setNotifySound(b); });
+        addSwitch(in, "Показывать текст сообщения", "Выключите — в уведомлении будет только «Новое сообщение»", P.notifyText(), [](bool b) { Prefs::i().setNotifyText(b); });
+        const struct { const char *scope, *title; } scopes[] = {{"notificationSettingsScopePrivateChats", "Личные чаты"}, {"notificationSettingsScopeGroupChats", "Группы"}, {"notificationSettingsScopeChannelChats", "Каналы"}};
+        v->addWidget(card("В вашем аккаунте Telegram", &in));
+        in->addWidget(note("Эти настройки хранятся у Telegram и действуют на всех ваших устройствах."));
+        for (const auto &sc : scopes) {
+            auto *box = new QWidget;
+            auto *bl = new QVBoxLayout(box);
+            bl->setContentsMargins(0, 4, 0, 0);
+            bl->setSpacing(8);
+            auto *t = new QLabel(sc.title);
+            t->setStyleSheet("font-weight: 700;");
+            bl->addWidget(t);
+            auto *on = new Switch(true), *prev = new Switch(true);
+            on->setEnabled(false);
+            prev->setEnabled(false);
+            bl->addWidget(settingRow("Уведомления", QString(), on));
+            bl->addWidget(settingRow("Показывать текст", QString(), prev));
+            in->addWidget(box);
+            auto cur = std::make_shared<QJsonObject>();
+            const QJsonObject scopeObj{{"@type", sc.scope}};
+            QPointer<QWidget> g(box);
+            auto push = [=] {
+                QJsonObject n = *cur;
+                n["mute_for"] = on->isChecked() ? 0 : 366 * 86400;
+                n["show_preview"] = prev->isChecked();
+                *cur = n;
+                s->ask({{"@type", "setScopeNotificationSettings"}, {"scope", scopeObj}, {"notification_settings", n}}, nullptr);
+            };
+            s->ask({{"@type", "getScopeNotificationSettings"}, {"scope", scopeObj}}, [=](const QJsonObject &o) {
+                if (!g || o.value("@type").toString() == "error") return;
+                *cur = o;
+                QSignalBlocker b1(on), b2(prev);
+                on->setChecked(o.value("mute_for").toInt() == 0);
+                prev->setChecked(o.value("show_preview").toBool(true));
+                on->setEnabled(true);
+                prev->setEnabled(true);
+                connect(on, &QAbstractButton::toggled, box, [=](bool) { push(); });
+                connect(prev, &QAbstractButton::toggled, box, [=](bool) { push(); });
+            });
+        }
+        v->addStretch(1);
+    }
+
+    // ============ Конфиденциальность ============
+    addPage("Конфиденциальность", &v);
+    {
+        v->addWidget(card("Кто что видит и может", &in));
+        in->addWidget(note("Хранится у Telegram. «Свои правила» значит, что вы настроили исключения для людей или чатов в самом Telegram — их можно сохранить как есть или заменить выбором здесь."));
+        const struct { const char *type, *title, *desc; } items[] = {
+            {"userPrivacySettingShowStatus", "Когда вы были в сети", "Время последнего захода"},
+            {"userPrivacySettingShowProfilePhoto", "Фото профиля", ""},
+            {"userPrivacySettingShowPhoneNumber", "Номер телефона", ""},
+            {"userPrivacySettingShowBio", "О себе", ""},
+            {"userPrivacySettingShowLinkInForwardedMessages", "Ссылка на ваш аккаунт при пересылке", "Кто видит, что сообщение переслано от вас"},
+            {"userPrivacySettingAllowChatInvites", "Кто может добавлять вас в группы", ""},
+            {"userPrivacySettingAllowCalls", "Кто может вам звонить", ""},
+        };
+        for (const auto &it : items) {
+            auto *combo = new QComboBox;
+            combo->addItems({"Все", "Мои контакты", "Никто"});
+            combo->setEnabled(false);
+            combo->setMinimumWidth(190);
+            in->addWidget(settingRow(it.title, it.desc, combo));
+            const QJsonObject setting{{"@type", it.type}};
+            QPointer<QWidget> g(combo);
+            auto prev = std::make_shared<int>(0);
+            s->ask({{"@type", "getUserPrivacySettingRules"}, {"setting", setting}}, [=](const QJsonObject &o) {
+                if (!g || o.value("@type").toString() == "error") return;
+                const int idx = privacyIndex(o.value("rules").toArray());
+                if (idx == 3) combo->addItem("Свои правила (из Telegram)");
+                QSignalBlocker b(combo);
+                combo->setCurrentIndex(idx);
+                *prev = idx;
+                combo->setEnabled(true);
+                connect(combo, &QComboBox::activated, combo, [=](int k) {
+                    if (k == 3) { combo->setCurrentIndex(*prev); return; }
+                    combo->setEnabled(false);
+                    s->ask({{"@type", "setUserPrivacySettingRules"}, {"setting", setting}, {"rules", QJsonObject{{"@type", "userPrivacySettingRules"}, {"rules", privacyRules(k)}}}},
+                           [=](const QJsonObject &r) {
+                               if (!g) return;
+                               QSignalBlocker b2(combo);
+                               if (r.value("@type").toString() == "error") combo->setCurrentIndex(*prev);
+                               else *prev = k;
+                               combo->setEnabled(true);
+                           });
+                });
+            });
+        }
+        v->addWidget(card("Аккаунт", &in));
+        auto *ttlBox = new QComboBox;
+        ttlBox->setMinimumWidth(190);
+        const int days[] = {30, 90, 180, 365};
+        const char *names[] = {"1 месяц", "3 месяца", "6 месяцев", "1 год"};
+        for (int k = 0; k < 4; ++k) ttlBox->addItem(names[k], days[k]);
+        ttlBox->setEnabled(false);
+        in->addWidget(settingRow("Удалять аккаунт, если вы не заходите", "Если не открывать Telegram дольше этого срока, аккаунт удалится сам", ttlBox));
+        QPointer<QWidget> gt(ttlBox);
+        s->ask({{"@type", "getAccountTtl"}}, [=](const QJsonObject &o) {
+            if (!gt || o.value("@type").toString() == "error") return;
+            const int d = o.value("days").toInt();
+            int k = ttlBox->findData(d);
+            if (k < 0) { ttlBox->addItem(QString("%1 дн.").arg(d), d); k = ttlBox->count() - 1; }
+            QSignalBlocker b(ttlBox);
+            ttlBox->setCurrentIndex(k);
+            ttlBox->setEnabled(true);
+            connect(ttlBox, &QComboBox::activated, ttlBox, [=](int) {
+                s->ask({{"@type", "setAccountTtl"}, {"ttl", QJsonObject{{"@type", "accountTtl"}, {"days", ttlBox->currentData().toInt()}}}}, nullptr);
+            });
+        });
+        auto *pwd = new QLabel("…");
+        pwd->setObjectName("muted");
+        in->addWidget(settingRow("Облачный пароль", "Двухэтапная проверка при входе. Менять его нужно в приложении Telegram", pwd));
+        QPointer<QWidget> gp(pwd);
+        s->ask({{"@type", "getPasswordState"}}, [=](const QJsonObject &o) {
+            if (!gp || o.value("@type").toString() == "error") return;
+            pwd->setText(o.value("has_password").toBool() ? "включён" : "не задан");
+        });
+        auto *blocked = new QLabel("…");
+        blocked->setObjectName("muted");
+        in->addWidget(settingRow("Заблокированные", "Список меняется в приложении Telegram", blocked));
+        QPointer<QWidget> gb(blocked);
+        s->ask({{"@type", "getBlockedMessageSenders"}, {"block_list", QJsonObject{{"@type", "blockListMain"}}}, {"offset", 0}, {"limit", 1}}, [=](const QJsonObject &o) {
+            if (!gb || o.value("@type").toString() == "error") return;
+            blocked->setText(QString::number(o.value("total_count").toInt()));
+        });
+        v->addStretch(1);
+    }
+
+    // ============ Устройства ============
+    addPage("Устройства", &v);
+    {
+        v->addWidget(card("Где открыт ваш аккаунт", &in));
+        in->addWidget(note("Если видите незнакомое устройство — завершите его сеанс: там придётся входить заново."));
+        auto *listBox = new QWidget;
+        auto *ll = new QVBoxLayout(listBox);
+        ll->setContentsMargins(0, 4, 0, 0);
+        ll->setSpacing(10);
+        in->addWidget(listBox);
+        auto *loading = new QLabel("Загружаю…");
+        loading->setObjectName("muted");
+        ll->addWidget(loading);
+        auto *killAll = new QPushButton("Завершить все остальные сеансы");
+        killAll->setEnabled(false);
+        in->addWidget(killAll, 0, Qt::AlignLeft);
+        QPointer<QWidget> g(listBox);
+        auto reload = std::make_shared<std::function<void()>>();
+        *reload = [=] {
+            s->ask({{"@type", "getActiveSessions"}}, [=](const QJsonObject &o) {
+                if (!g) return;
+                while (QLayoutItem *it = ll->takeAt(0)) { delete it->widget(); delete it; }
+                if (o.value("@type").toString() == "error") { ll->addWidget(note("Не получилось загрузить список: " + errText(o))); return; }
+                int others = 0;
+                for (const QJsonValue &sv : o.value("sessions").toArray()) {
+                    const QJsonObject se = sv.toObject();
+                    const bool cur = se.value("is_current").toBool();
+                    QString title = se.value("application_name").toString();
+                    const QString dev = se.value("device_model").toString(), plat = se.value("platform").toString();
+                    if (!dev.isEmpty()) title += (title.isEmpty() ? "" : " · ") + dev;
+                    if (!plat.isEmpty()) title += ", " + plat;
+                    QString info = QDateTime::fromSecsSinceEpoch(num(se.value("last_active_date"))).toString("d MMM yyyy, HH:mm");
+                    const QString where = se.value("country").toString() + (se.value("ip").toString().isEmpty() ? "" : " · " + se.value("ip").toString());
+                    if (!where.trimmed().isEmpty() && where != " · ") info += "  ·  " + where;
+                    auto *btn = new QPushButton(cur ? "Это устройство" : "Завершить");
+                    btn->setEnabled(!cur);
+                    if (!cur) {
+                        ++others;
+                        const QJsonValue sid = se.value("id");
+                        connect(btn, &QPushButton::clicked, btn, [=] {
+                            btn->setEnabled(false);
+                            s->ask({{"@type", "terminateSession"}, {"session_id", sid}}, [=](const QJsonObject &) { if (g) (*reload)(); });
+                        });
+                    }
+                    ll->addWidget(settingRow(title.isEmpty() ? QString("Устройство") : title, info, btn));
+                }
+                killAll->setEnabled(others > 0);
+            });
+        };
+        connect(killAll, &QPushButton::clicked, this, [=] {
+            if (QMessageBox::question(this, "Сеансы", "Завершить все сеансы, кроме этого? На других устройствах придётся входить заново.") != QMessageBox::Yes) return;
+            killAll->setEnabled(false);
+            s->ask({{"@type", "terminateAllOtherSessions"}}, [=](const QJsonObject &) { if (g) (*reload)(); });
+        });
+        (*reload)();
+        v->addStretch(1);
+    }
+
+    // ============ Данные и память ============
+    addPage("Данные и память", &v);
+    {
+        v->addWidget(card("Память", &in));
+        auto *size = new QLabel("Считаю…");
+        size->setWordWrap(true);
+        in->addWidget(size);
+        auto *clear = new QPushButton("Очистить кэш");
+        clear->setEnabled(false);
+        in->addWidget(clear, 0, Qt::AlignLeft);
+        in->addWidget(note("Кэш — скачанные фото, видео и файлы. Они снова скачаются, когда понадобятся; сообщения при этом не удаляются."));
+        QPointer<QWidget> g(size);
+        auto refresh = std::make_shared<std::function<void()>>();
+        *refresh = [=] {
+            s->ask({{"@type", "getStorageStatisticsFast"}}, [=](const QJsonObject &o) {
+                if (!g) return;
+                if (o.value("@type").toString() == "error") { size->setText("Не получилось узнать"); return; }
+                size->setText(QString("Файлов: %1 (%2)\nБаза переписки: %3")
+                                  .arg(num(o.value("file_count"))).arg(humanSize(double(num(o.value("files_size"))))).arg(humanSize(double(num(o.value("database_size"))))));
+                clear->setEnabled(num(o.value("file_count")) > 0);
+            });
+        };
+        (*refresh)();
+        connect(clear, &QPushButton::clicked, this, [=] {
+            clear->setEnabled(false);
+            size->setText("Очищаю…");
+            s->ask({{"@type", "optimizeStorage"}, {"size", 0}, {"ttl", 0}, {"count", 0}, {"immunity_delay", 0}, {"file_types", QJsonArray()}, {"chat_ids", QJsonArray()},
+                    {"exclude_chat_ids", QJsonArray()}, {"return_deleted_file_statistics", false}, {"chat_limit", 0}},
+                   [=](const QJsonObject &) { if (g) (*refresh)(); });
+        });
+        v->addWidget(card("Лёгкий режим и трафик", &in));
+        addSwitch(in, "Лёгкий режим", "Для слабых компьютеров: ровный фон, сплошные пузыри, аватарки буквами, без размытия. Заметно экономит память и процессор.",
+                  P.light(), [](bool b) { Prefs::i().setLight(b); });
+        addSwitch(in, "Фото по нажатию", "Картинки в переписке не скачиваются сами: нажмите на место фото, чтобы загрузить. Экономит трафик.",
+                  P.saveTrafficOnly(), [](bool b) { Prefs::i().setSaveTraffic(b); });
+        v->addStretch(1);
+    }
+
+    // ============ Чаты и вид ============
+    addPage("Чаты и вид", &v);
+    {
+        v->addWidget(new Preview);
+        v->addWidget(card("Отправка", &in));
+        in->addWidget(settingRow("Отправлять сообщение", "Какой клавишей уходит набранный текст", segmented({"Enter", "Ctrl+Enter"}, P.sendByEnter() ? 0 : 1, [](int i) { Prefs::i().setSendByEnter(i == 0); })));
     v->addWidget(card("Оформление", &in));
     {
         auto *sw = new QWidget;
@@ -257,24 +655,17 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     in->addWidget(settingRow("Фон", QString(), segmented({"Призрак", "Ровный", "С призраком"}, P.bg(), [](int i) { Prefs::i().setBg(i); })));
     in->addWidget(settingRow("Список чатов", QString(), segmented({"Свободно", "Плотно"}, P.density(), [](int i) { Prefs::i().setDensity(i); })));
 
-    // --- приватность
-    v->addWidget(card("Приватность", &in));
-    auto addSwitch = [&](QVBoxLayout *l, const QString &title, const QString &desc, bool on, std::function<void(bool)> set) {
-        auto *s = new Switch(on);
-        connect(s, &QAbstractButton::toggled, this, [set](bool b) { set(b); });
-        l->addWidget(settingRow(title, desc, s));
-    };
+        v->addStretch(1);
+    }
+
+    // ============ Призрак и скрытые чаты ============
+    addPage("Призрак и скрытые чаты", &v);
+    {
+        v->addWidget(card("Приватность в программе", &in));
     addSwitch(in, "Режим «Призрак»", "Читайте, оставаясь невидимым: сообщения не отмечаются прочитанными, вас не видно «в сети». Кнопка «✓ Прочитано» в чате отметит нужное, когда захотите.",
               P.ghost(), [](bool b) { Prefs::i().setGhost(b); });
     addSwitch(in, "Прочитаю сам", "Чат можно открыть, а собеседник не увидит прочтение, пока вы не нажмёте «✓ Прочитано».",
               P.deferRead(), [](bool b) { Prefs::i().setDeferRead(b); });
-
-    // --- лёгкий режим
-    v->addWidget(card("Лёгкий режим и трафик", &in));
-    addSwitch(in, "Лёгкий режим", "Для слабых компьютеров: ровный фон, сплошные пузыри, аватарки буквами. Заодно включает фото по нажатию.",
-              P.light(), [](bool b) { Prefs::i().setLight(b); });
-    addSwitch(in, "Фото по нажатию", "Картинки в переписке не скачиваются сами: нажмите на место фото, чтобы загрузить.",
-              P.saveTrafficOnly(), [](bool b) { Prefs::i().setSaveTraffic(b); });
 
     // --- скрытые чаты
     v->addWidget(card("Скрытые чаты", &in));
@@ -313,7 +704,28 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
         codeBtn->setText("Задать код…");
         forget->setEnabled(false);
     });
-    v->addStretch(1);
+        v->addStretch(1);
+    }
+
+    // ============ О программе ============
+    addPage("О программе", &v);
+    {
+        v->addWidget(card("Ghost Shell Gram", &in));
+        in->addWidget(note(QString("Версия %1. Лёгкий неофициальный клиент Telegram в цветах Ghost Shell. Не связан с Telegram и не поддерживается им.").arg(GSG_VERSION)));
+        in->addWidget(note("Чего здесь нет по сравнению с обычным Telegram: звонков, секретных чатов, историй, Premium, стикерных паков, папок чатов и смены номера. Всё остальное, что есть в настройках Telegram, вынесено в соседние разделы."));
+        v->addWidget(card("Аккаунт", &in));
+        auto *out = new QPushButton("Выйти из аккаунта на этом компьютере");
+        connect(out, &QPushButton::clicked, this, [this, s] {
+            if (QMessageBox::question(this, "Выход", "Выйти из аккаунта на этом компьютере?") != QMessageBox::Yes) return;
+            s->logOut();
+            accept();
+        });
+        in->addWidget(out, 0, Qt::AlignLeft);
+        v->addStretch(1);
+    }
+
+    connect(nav, &QListWidget::currentRowChanged, stack, &QStackedWidget::setCurrentIndex);
+    nav->setCurrentRow(0);
 
     auto *foot = new QHBoxLayout;
     foot->setContentsMargins(22, 8, 22, 16);
@@ -326,6 +738,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     foot->addWidget(close);
     outer->addLayout(foot);
 }
+
+int SettingsDialog::pages() const { return nav_ ? nav_->count() : 0; }
+void SettingsDialog::openPage(int i) { if (nav_) nav_->setCurrentRow(i); }
 
 void SettingsDialog::paintEvent(QPaintEvent *) { Theme::paintGhostBg(this); }
 

@@ -33,6 +33,8 @@ protected:
 private:
     class ChatFilter;
     Session *s_;
+    class QSystemTrayIcon *tray_ = nullptr;     // всплывающие уведомления о новых сообщениях
+    void onIncoming(qint64 chat, const QString &title, const QString &text, bool muted);
     QStackedWidget *root_;
     LoginWidget *login_;
     QWidget *chatsPage_;

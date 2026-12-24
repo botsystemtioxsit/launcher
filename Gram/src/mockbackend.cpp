@@ -121,7 +121,34 @@ void MockBackend::send(const QJsonObject &req) {
             reply(req, {{"@type", "error"}, {"code", 400}, {"message", "PASSWORD_HASH_INVALID"}});
         }
     } else if (t == "getMe") {
-        reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", ""}});
+        reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", ""}, {"phone_number", "79990001122"},
+                    {"usernames", QJsonObject{{"editable_username", "alex_demo"}}}});
+    } else if (t == "getUserFullInfo") {
+        reply(req, {{"@type", "userFullInfo"}, {"bio", QJsonObject{{"text", "Тестирую Ghost Shell Gram"}}}});
+    } else if (t == "getScopeNotificationSettings") {
+        reply(req, {{"@type", "scopeNotificationSettings"}, {"mute_for", req.value("scope").toObject().value("@type").toString().contains("Channel") ? 366 * 86400 : 0}, {"show_preview", true}});
+    } else if (t == "getUserPrivacySettingRules") {
+        const QString k = req.value("setting").toObject().value("@type").toString();
+        QJsonArray r;
+        if (k.endsWith("ShowStatus")) r = {QJsonObject{{"@type", "userPrivacySettingRuleAllowContacts"}}, QJsonObject{{"@type", "userPrivacySettingRuleRestrictAll"}}};
+        else if (k.endsWith("ShowPhoneNumber")) r = {QJsonObject{{"@type", "userPrivacySettingRuleRestrictAll"}}};
+        else if (k.endsWith("AllowCalls")) r = {QJsonObject{{"@type", "userPrivacySettingRuleAllowContacts"}}, QJsonObject{{"@type", "userPrivacySettingRuleRestrictUsers"}}, QJsonObject{{"@type", "userPrivacySettingRuleRestrictAll"}}};
+        else r = {QJsonObject{{"@type", "userPrivacySettingRuleAllowAll"}}};
+        reply(req, {{"@type", "userPrivacySettingRules"}, {"rules", r}});
+    } else if (t == "getAccountTtl") {
+        reply(req, {{"@type", "accountTtl"}, {"days", 180}});
+    } else if (t == "getPasswordState") {
+        reply(req, {{"@type", "passwordState"}, {"has_password", true}});
+    } else if (t == "getBlockedMessageSenders") {
+        reply(req, {{"@type", "messageSenders"}, {"total_count", 3}, {"senders", QJsonArray()}});
+    } else if (t == "getStorageStatisticsFast") {
+        reply(req, {{"@type", "storageStatisticsFast"}, {"files_size", "48234496"}, {"file_count", 312}, {"database_size", "9437184"}});
+    } else if (t == "getActiveSessions") {
+        const qint64 now2 = QDateTime::currentSecsSinceEpoch();
+        reply(req, {{"@type", "sessions"}, {"sessions", QJsonArray{
+            QJsonObject{{"id", "1"}, {"is_current", true}, {"application_name", "Ghost Shell Gram"}, {"device_model", "ПК"}, {"platform", "Windows"}, {"last_active_date", double(now2)}, {"country", "Германия"}, {"ip", "203.0.113.7"}},
+            QJsonObject{{"id", "2"}, {"is_current", false}, {"application_name", "Telegram Android"}, {"device_model", "Pixel 8"}, {"platform", "Android"}, {"last_active_date", double(now2 - 7200)}, {"country", "Германия"}, {"ip", "198.51.100.4"}},
+            QJsonObject{{"id", "3"}, {"is_current", false}, {"application_name", "Telegram Desktop"}, {"device_model", "Старый ноутбук"}, {"platform", "Linux"}, {"last_active_date", double(now2 - 86400 * 9)}, {"country", "Россия"}, {"ip", "192.0.2.55"}}}}});
     } else if (t == "getUser") {
         reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""},
                     {"status", QJsonObject{{"@type", qint64(req.value("user_id").toDouble()) == 2 ? "userStatusOnline" : "userStatusOffline"}}}});

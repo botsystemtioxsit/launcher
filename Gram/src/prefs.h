@@ -27,6 +27,11 @@ public:
     int fontSize() const { return font_; }             // 0 мелкий, 1 обычный, 2 крупный
     int bg() const { return bg_; }                     // 0 «Призрак» (градиент), 1 ровный тёмный, 2 градиент с призраком
     int density() const { return density_; }           // 0 свободно, 1 плотно
+    // сообщения и уведомления
+    bool sendByEnter() const { return enter_; }        // Enter отправляет (Shift+Enter — новая строка); иначе Ctrl+Enter отправляет
+    bool notify() const { return notify_; }            // всплывающие уведомления о новых сообщениях
+    bool notifySound() const { return sound_; }
+    bool notifyText() const { return text_; }          // показывать текст сообщения в уведомлении
 
     void setGhost(bool v);
     void setDeferRead(bool v);
@@ -37,6 +42,10 @@ public:
     void setFontSize(int v);
     void setBg(int v);
     void setDensity(int v);
+    void setSendByEnter(bool v);
+    void setNotify(bool v);
+    void setNotifySound(bool v);
+    void setNotifyText(bool v);
 
     // черновики и заметки
     QString draft(qint64 chat) const;
@@ -65,6 +74,7 @@ private:
     explicit Prefs();
     static QString profile_;
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
+    bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
     QString accent_ = "gold";
     int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0;
     QSet<qint64> hidden_;
