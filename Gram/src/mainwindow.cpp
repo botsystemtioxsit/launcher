@@ -15,6 +15,15 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+namespace {
+class GhostPage : public QWidget {
+public:
+    using QWidget::QWidget;
+protected:
+    void paintEvent(QPaintEvent *) override { Theme::paintGhostBg(this); }
+};
+}
+
 void InputEdit::keyPressEvent(QKeyEvent *e) {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
         emit submit();
@@ -53,8 +62,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
 }
 
 void MainWindow::buildChats() {
-    chatsPage_ = new QWidget;
-    chatsPage_->setObjectName("root");
+    chatsPage_ = new GhostPage;
     auto *h = new QHBoxLayout(chatsPage_);
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(0);
@@ -62,6 +70,7 @@ void MainWindow::buildChats() {
     // ---- слева: поиск и список чатов
     auto *side = new QWidget;
     side->setObjectName("side");
+    side->setAttribute(Qt::WA_StyledBackground, true);
     side->setFixedWidth(340);
     auto *sl = new QVBoxLayout(side);
     sl->setContentsMargins(0, 0, 0, 0);
@@ -101,6 +110,7 @@ void MainWindow::buildChats() {
     chatList_->setObjectName("chats");
     chatList_->setModel(proxy_);
     chatList_->setItemDelegate(new ChatDelegate(this));
+    chatList_->setFrameShape(QFrame::NoFrame);
     chatList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     chatList_->setMouseTracking(true);
     chatList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -139,6 +149,7 @@ void MainWindow::buildChats() {
     pl->setSpacing(0);
     auto *hdr = new QWidget;
     hdr->setObjectName("chatHeader");
+    hdr->setAttribute(Qt::WA_StyledBackground, true);
     hdr->setFixedHeight(60);
     auto *hl = new QHBoxLayout(hdr);
     hl->setContentsMargins(16, 8, 16, 8);
@@ -166,12 +177,15 @@ void MainWindow::buildChats() {
     msgView_->setSelectionMode(QAbstractItemView::NoSelection);
     msgView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     msgView_->setContextMenuPolicy(Qt::CustomContextMenu);
-    msgView_->setStyleSheet("QListView { background: #12071F; }");
+    msgView_->setStyleSheet("QListView { background: transparent; }");
+    msgView_->viewport()->setAutoFillBackground(false);
+    chatList_->viewport()->setAutoFillBackground(false);
     msgView_->setResizeMode(QListView::Adjust);
     pl->addWidget(msgView_, 1);
 
     auto *bar = new QWidget;
     bar->setObjectName("inputBar");
+    bar->setAttribute(Qt::WA_StyledBackground, true);
     auto *bl = new QHBoxLayout(bar);
     bl->setContentsMargins(12, 10, 12, 10);
     auto *clip = new QPushButton("📎");
@@ -249,9 +263,9 @@ void MainWindow::updateHeader(qint64 id) {
     if (!c) return;
     QPixmap photo;
     if (!c->photoPath.isEmpty()) photo.load(c->photoPath);
-    hdrAvatar_->setPixmap(Theme::avatar(c->title, c->id, 40, photo));
+    hdrAvatar_->setPixmap(Theme::avatar(c->title, c->id, 40, photo, c->online));
     hdrTitle_->setText("<span style='color:#F5C542'>/</span> " + c->title.toHtmlEscaped());
-    hdrSub_->setText(c->kind == "channel" ? "канал" : c->kind == "group" ? "группа" : c->kind == "secret" ? "секретный чат" : "личная переписка");
+    hdrSub_->setText(c->online ? "в сети" : c->kind == "channel" ? "канал" : c->kind == "group" ? "группа" : c->kind == "secret" ? "секретный чат" : "личная переписка");
 }
 
 void MainWindow::scrollBottom() {

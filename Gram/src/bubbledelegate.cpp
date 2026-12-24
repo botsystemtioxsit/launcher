@@ -19,19 +19,9 @@ QPixmap loadPhoto(const QString &path) {
     return pm;
 }
 
-// Пузырь с «срезанным» нижним углом (у своих — справа, у чужих — слева): косой срез из логотипа вместо привычного «хвостика».
-QPainterPath bubblePath(const QRectF &r, bool out) {
-    const qreal R = 11, C = 13;
-    const qreal l = r.left(), t = r.top(), rt = r.right(), b = r.bottom();
+QPainterPath bubblePath(const QRectF &r, bool) {
     QPainterPath p;
-    p.moveTo(l + R, t);
-    p.lineTo(rt - R, t);
-    p.arcTo(rt - 2 * R, t, 2 * R, 2 * R, 90, -90);
-    if (out) { p.lineTo(rt, b - C); p.lineTo(rt - C, b); p.lineTo(l + R, b); p.arcTo(l, b - 2 * R, 2 * R, 2 * R, 270, -90); }
-    else { p.lineTo(rt, b - R); p.arcTo(rt - 2 * R, b - 2 * R, 2 * R, 2 * R, 0, -90); p.lineTo(l + C, b); p.lineTo(l, b - C); }
-    p.lineTo(l, t + R);
-    p.arcTo(l, t, 2 * R, 2 * R, 180, -90);
-    p.closeSubpath();
+    p.addRoundedRect(r, 14, 14);
     return p;
 }
 
@@ -109,17 +99,14 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     const int top = r.top() + L.dayH + 3;
     const int x = m.out ? r.right() - 14 - L.w : r.left() + 14;
     const QRect bub(x, top, L.w, L.h);
-    const QPainterPath path = bubblePath(QRectF(bub), m.out);
-    p->setPen(Qt::NoPen);
-    p->setBrush(m.failed ? QColor("#4A1A25") : (m.out ? Theme::accent() : Theme::panel2()));
+    const QPainterPath path = bubblePath(QRectF(bub.adjusted(0, 0, -1, -1)), m.out);
+    // «стекло»: полупрозрачная заливка и светлая тонкая рамка; свои — тёплые, жёлтые
+    const QColor fill = m.failed ? QColor(255, 49, 49, 55) : (m.out ? QColor(245, 197, 66, 46) : QColor(255, 255, 255, 20));
+    const QColor edge = m.failed ? QColor(255, 49, 49, 190) : (m.out ? QColor(245, 197, 66, 140) : QColor(255, 255, 255, 36));
+    p->setPen(QPen(edge, 1));
+    p->setBrush(fill);
     p->drawPath(path);
-    if (!m.out && !m.failed) {                      // чужие: тонкая фиолетовая черта слева
-        p->save();
-        p->setClipPath(path);
-        p->fillRect(QRect(bub.left(), bub.top(), 3, bub.height()), Theme::purple());
-        p->restore();
-    }
-    const QColor ink = m.out && !m.failed ? Theme::bg() : Theme::text();
+    const QColor ink = Theme::text();
     int y = bub.top() + kPad - 2;
     if (L.senderH) {
         QFont nf = opt.font;
@@ -156,7 +143,7 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     QString tm = QDateTime::fromSecsSinceEpoch(m.date).toString("HH:mm");
     if (m.edited) tm = "изм. " + tm;
     QString mark;
-    QColor mc = m.out && !m.failed ? QColor("#6B5A2A") : Theme::muted();
+    QColor mc = m.out && !m.failed ? Theme::accent() : Theme::muted();
     if (m.out) {
         if (m.failed) { mark = "  !"; mc = Theme::red(); }
         else if (m.pending) mark = "  …";
@@ -177,18 +164,20 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     p->save();
     p->setRenderHint(QPainter::Antialiasing);
     const QRect r = opt.rect;
+    const QRect card = r.adjusted(8, 3, -8, -3);
     if (opt.state & QStyle::State_Selected) {
-        p->fillRect(r, Theme::panel2());
-        QPolygonF slash;                                   // косая жёлтая черта, как «/» в логотипе
-        slash << QPointF(r.left() + 7, r.top() + 14) << QPointF(r.left() + 11, r.top() + 14) << QPointF(r.left() + 5, r.bottom() - 13) << QPointF(r.left() + 1, r.bottom() - 13);
+        p->setPen(QPen(Theme::purple(), 1));
+        p->setBrush(QColor(139, 92, 246, 64));
+        p->drawRoundedRect(card, 12, 12);
+    } else if (opt.state & QStyle::State_MouseOver) {
         p->setPen(Qt::NoPen);
-        p->setBrush(Theme::accent());
-        p->drawPolygon(slash);
-    } else if (opt.state & QStyle::State_MouseOver) p->fillRect(r, Theme::panel());
+        p->setBrush(QColor(255, 255, 255, 14));
+        p->drawRoundedRect(card, 12, 12);
+    }
     const int av = 46;
     QPixmap photo;
     if (!c.photoPath.isEmpty()) photo = loadPhoto(c.photoPath);
-    p->drawPixmap(r.left() + 16, r.top() + (r.height() - av) / 2, Theme::avatar(c.title, c.id, av, photo));
+    p->drawPixmap(r.left() + 16, r.top() + (r.height() - av) / 2, Theme::avatar(c.title, c.id, av, photo, c.online));
     const int tx = r.left() + 16 + av + 12;
     const int rw = r.right() - 12 - tx;
     QFont tf = opt.font;

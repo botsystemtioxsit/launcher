@@ -1,6 +1,7 @@
 #pragma once
 #include <QColor>
 #include <QPixmap>
+#include <QWidget>
 #include <QString>
 
 // Фирменные цвета Ghost Shell (владелец): жёлтый #F5C542, фиолетовый #8B5CF6, тёмный #12071F.
@@ -19,7 +20,8 @@ inline QColor green() { return QColor("#00BF63"); }
 
 QString styleSheet();
 QColor colorFor(qint64 id);                     // цвет аватарки/имени по номеру
-QPixmap avatar(const QString &title, qint64 id, int size, const QPixmap &photo = QPixmap());
+QPixmap avatar(const QString &title, qint64 id, int size, const QPixmap &photo = QPixmap(), bool online = false);   // круглый, с зелёной точкой «в сети»
+void paintGhostBg(QWidget *w);                  // фон «Призрак»: фиолетовый градиент в тёмный
 QString timeText(qint64 unixTime);              // «14:05», «вчера», «пн», «12.03.26» — для списка чатов
 QString dayText(qint64 unixTime);               // «24 декабря» — разделитель дней в переписке
 }

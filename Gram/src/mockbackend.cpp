@@ -121,7 +121,8 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "getMe") {
         reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", ""}});
     } else if (t == "getUser") {
-        reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""}});
+        reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""},
+                    {"status", QJsonObject{{"@type", qint64(req.value("user_id").toDouble()) == 2 ? "userStatusOnline" : "userStatusOffline"}}}});
     } else if (t == "loadChats") {
         reply(req, {{"@type", "ok"}});
         struct C { qint64 id; const char *title; const char *type; const char *last; int mins; int unread; };

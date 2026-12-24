@@ -13,7 +13,6 @@ static QLabel *label(const QString &t, const char *name = nullptr, bool wrap = t
 }
 
 LoginWidget::LoginWidget(QWidget *parent) : QWidget(parent) {
-    setObjectName("root");
     auto *outer = new QVBoxLayout(this);
     outer->addStretch(1);
     auto *card = new QWidget;
@@ -160,3 +159,5 @@ void LoginWidget::showError(const QString &text) {
 }
 
 void LoginWidget::showFatal(const QString &text) { fatalText_->setText(text); pages_->setCurrentIndex(5); }
+
+void LoginWidget::paintEvent(QPaintEvent *) { Theme::paintGhostBg(this); }

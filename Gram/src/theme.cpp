@@ -2,16 +2,17 @@
 #include <QDateTime>
 #include <QFont>
 #include <QLocale>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 
 QString Theme::styleSheet() {
     return QString(R"(
 * { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: 14px; color: #F7F2FF; }
-QMainWindow, QDialog, QWidget#root { background: #12071F; }
-QWidget#side { background: #0D0516; }
-QWidget#chatHeader { background: #12071F; border-bottom: 1px solid #3B2A5C; }
-QWidget#inputBar { background: #12071F; border-top: 1px solid #3B2A5C; }
+QMainWindow, QDialog { background: #12071F; }
+QWidget#side { background: rgba(255,255,255,0.04); border-right: 1px solid rgba(255,255,255,0.08); }
+QWidget#chatHeader { background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); }
+QWidget#inputBar { background: rgba(255,255,255,0.04); border-top: 1px solid rgba(255,255,255,0.08); }
 QLabel#muted, QLabel[muted="true"] { color: #B8A8D8; }
 QLabel#title { font-size: 22px; font-weight: 600; }
 QLabel#err { color: #FF3131; }
@@ -22,7 +23,7 @@ QLineEdit:focus, QPlainTextEdit:focus { border-color: #F5C542; }
 QPushButton { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 8px 16px; }
 QPushButton:hover { border-color: #8B5CF6; }
 QPushButton:disabled { color: #7A6A9A; }
-QPushButton#sendSq { background: #F5C542; border: none; border-radius: 10px; color: #12071F; font-size: 20px; font-weight: 800; min-width: 44px; max-width: 44px; min-height: 40px; max-height: 40px; padding: 0; }
+QPushButton#sendSq { background: #F5C542; border: none; border-radius: 22px; color: #12071F; font-size: 20px; font-weight: 800; min-width: 44px; max-width: 44px; min-height: 44px; max-height: 44px; padding: 0; }
 QPushButton#sendSq:hover { background: #FFD65E; }
 QPushButton#primary { background: #F5C542; border-color: #F5C542; color: #12071F; font-weight: 600; }
 QPushButton#primary:hover { background: #FFD65E; }
@@ -53,7 +54,7 @@ QColor Theme::colorFor(qint64 id) {
     return QColor(pal[qAbs(id) % 8]);
 }
 
-QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &photo) {
+QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &photo, bool online) {
     const qreal dpr = 2.0;
     QPixmap pm(int(size * dpr), int(size * dpr));
     pm.fill(Qt::transparent);
@@ -62,7 +63,7 @@ QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     QPainterPath clip;
-    clip.addRoundedRect(QRectF(0, 0, size, size), size * 0.28, size * 0.28);   // скруглённый квадрат — как «точка» в логотипе
+    clip.addEllipse(QRectF(0, 0, size, size));
     p.setClipPath(clip);
     if (!photo.isNull()) {
         p.drawPixmap(QRect(0, 0, size, size), photo.scaled(int(size * dpr), int(size * dpr), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
@@ -76,6 +77,13 @@ QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &
         p.setFont(f);
         p.setPen(QColor("#12071F"));
         p.drawText(QRect(0, 0, size, size), Qt::AlignCenter, ch);
+    }
+    if (online) {
+        p.setClipping(false);
+        const qreal d = size * 0.30;
+        p.setBrush(QColor("#00BF63"));
+        p.setPen(QPen(QColor("#1a0c30"), qMax(1.5, size * 0.05)));
+        p.drawEllipse(QRectF(size - d - 0.5, size - d - 0.5, d, d));
     }
     return pm;
 }
@@ -97,4 +105,13 @@ QString Theme::dayText(qint64 t) {
     if (d == today.addDays(-1)) return QStringLiteral("Вчера");
     QString s = QLocale(QLocale::Russian).toString(d, d.year() == today.year() ? "d MMMM" : "d MMMM yyyy");
     return s;
+}
+
+void Theme::paintGhostBg(QWidget *w) {
+    QPainter p(w);
+    QLinearGradient g(0, 0, w->width() * 0.35, w->height());
+    g.setColorAt(0.0, QColor("#3a1a78"));
+    g.setColorAt(0.55, QColor("#12071F"));
+    g.setColorAt(1.0, QColor("#0a0412"));
+    p.fillRect(w->rect(), g);
 }

@@ -15,6 +15,8 @@ public:
     void showFatal(const QString &text);
     QLineEdit *phone, *code, *pass;
     QPushButton *phoneBtn, *codeBtn, *passBtn;
+protected:
+    void paintEvent(QPaintEvent *) override;
 signals:
     void phoneEntered(const QString &phone);
     void codeEntered(const QString &code);

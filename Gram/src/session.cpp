@@ -140,6 +140,11 @@ void Session::handle(const QJsonObject &o) {
             c->muted = o.value("notification_settings").toObject().value("mute_for").toInt() > 0;
             chats.touch();
         }
+    } else if (t == "updateUserStatus") {
+        if (ChatInfo *c = chats.find(i64(o.value("user_id")))) {          // у личного чата номер чата = номер пользователя
+            const bool on = o.value("status").toObject().value("@type").toString() == "userStatusOnline";
+            if (c->kind == "user" && c->online != on) { c->online = on; chats.touch(); }
+        }
     } else if (t == "updateUser") {
         learnUser(o.value("user").toObject());
     } else if (t == "updateNewMessage") {
@@ -381,6 +386,13 @@ void Session::parseChat(const QJsonObject &o) {
     if (tt == "chatTypePrivate") {
         const qint64 uid = i64(ty.value("user_id"));
         if (!names_.contains(uid)) names_[uid] = c.title;
+        request({{"@type", "getUser"}, {"user_id", double(uid)}}, [this, id](const QJsonObject &u) {      // начальный статус «в сети»
+            learnUser(u);
+            if (ChatInfo *ch = chats.find(id)) {
+                const bool on = u.value("status").toObject().value("@type").toString() == "userStatusOnline";
+                if (ch->online != on) { ch->online = on; chats.touch(); }
+            }
+        });
     }
     wantFile(o.value("photo").toObject().value("small").toObject(), &c.photoId, &c.photoPath);
     c.unread = o.value("unread_count").toInt();

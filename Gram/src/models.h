@@ -17,6 +17,7 @@ struct ChatInfo {
     qint64 order = 0;           // положение в главном списке (чем больше, тем выше)
     bool pinned = false;
     bool muted = false;
+    bool online = false;        // у личного чата: собеседник сейчас в сети
     int photoId = 0;
     QString photoPath;
 };
