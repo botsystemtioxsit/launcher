@@ -362,6 +362,40 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(p), "ran.txt")))   # программа действительно запустилась
         self.assertTrue(self.m.remove_extra(it)); self.assertIsNone(self.m.extra_run_path(it))
 
+    def test_ring_frame(self):
+        size = 64
+        empty, full = self.m.ring_rgba(size, 0), self.m.ring_rgba(size, 100)
+        self.assertEqual(len(empty), size * size * 4)
+        arc = (0xF5, 0xC5, 0x42)
+        def count(buf, col):
+            return sum(1 for i in range(0, len(buf), 4) if buf[i + 3] > 200 and tuple(buf[i:i + 3]) == col)
+        self.assertEqual(count(empty, arc), 0)               # 0% — вся дорожка тёмная
+        self.assertGreater(count(full, arc), 300)            # 100% — всё кольцо цвета акцента
+        half = self.m.ring_rgba(size, 50)
+        self.assertTrue(0.35 < count(half, arc) / count(full, arc) < 0.65)
+
+    def test_setup_then_run(self):
+        b = io.BytesIO()
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            for name, body in (("phonecast/install.sh", b"#!/bin/sh\nmkdir -p .venv\n"), ("phonecast/run.sh", b"#!/bin/sh\necho ok > ran.txt\n")):
+                ti = tarfile.TarInfo(name); ti.size = len(body); ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(body))
+        data = b.getvalue()
+        self._publish("Remote", "phonecast-linux.tar.gz", data)
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"downloads": [
+            {"id": "phonecast", "name": "Phonecast", "desc": "x", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz", "os": ["linux"],
+             "run": "phonecast/run.sh", "setup": "phonecast/install.sh"}]}).encode()
+        it = self._item("phonecast")
+        self.m.install_extra(it)
+        self.assertTrue(self.m.extra_needs_setup(it))                 # окружения ещё нет — сначала «Подготовить»
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extra_run(it)
+        self.m.extra_run_setup(it)
+        self.assertFalse(self.m.extra_needs_setup(it))
+        steps = []
+        self.m.extra_run(it, lambda p, t: steps.append(p)).wait(timeout=10)
+        self.assertEqual(steps[0], 5); self.assertEqual(steps[-1], 100)
+
     def test_run_field_validated(self):
         Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"downloads": [
             {"id": "a", "name": "A", "desc": "x", "repo": "launcher", "tag": "t", "asset": "a.tar.gz", "os": ["linux"], "run": "../../bin/sh"},

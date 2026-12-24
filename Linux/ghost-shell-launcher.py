@@ -556,6 +556,39 @@ def launch_command(app_file):
     return cmd, env
 
 
+_RING = {}
+
+
+def ring_rgba(size, pct, track=(0x3B, 0x2A, 0x5C), arc=(0xF5, 0xC5, 0x42)):
+    """Кадр кольца с процентами (RGBA, size×size) без cairo: кольцо — дорожка и дуга цвета акцента от верха по часовой стрелке.
+    Таблица пикселей кольца считается один раз на размер; кадр — копия дорожки и закраска нужной доли дуги."""
+    tab = _RING.get(size)
+    if tab is None:
+        cx = cy = (size - 1) / 2.0
+        r_out, r_in = size / 2.0 - 1.5, size / 2.0 - 1.5 - max(5.0, size * 0.085)
+        px = []
+        for y in range(size):
+            for x in range(size):
+                dx, dy = x - cx, y - cy
+                d = math.hypot(dx, dy)
+                cov = min(d - r_in + 0.5, r_out - d + 0.5)
+                if cov <= 0:
+                    continue
+                a = max(0.0, min(1.0, cov))
+                frac = (math.atan2(dx, -dy) % (2 * math.pi)) / (2 * math.pi)     # 0 вверху, растёт по часовой
+                px.append(((y * size + x) * 4, frac, int(round(a * 255))))
+        tab = _RING[size] = px
+    buf = bytearray(size * size * 4)
+    p = max(0.0, min(1.0, pct / 100.0))
+    for off, frac, a in tab:
+        c = arc if frac <= p else track
+        buf[off] = c[0]
+        buf[off + 1] = c[1]
+        buf[off + 2] = c[2]
+        buf[off + 3] = a
+    return bytes(buf)
+
+
 def run_terminal(progress=None):
     """Запускает Terminal. progress(процент, подпись) — необязательно: окно «приложение открывается» (как в Windows-лаунчере).
     Проценты по шагам: файл найден 5% → процесс запущен 20% → ждём, не упадёт ли он (20–95%, плавно) → пережил проверку 100%."""
@@ -742,7 +775,7 @@ def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024, keep_exec=F
 EXTRAS_DEFAULT = [
     {"id": "gram", "name": "Ghost Shell Gram", "desc": "Лёгкий неофициальный клиент Telegram в цветах Ghost Shell: только переписка. «Призрак», «прочитаю сам», отправить позже, заметки, скрытые чаты по коду, Ctrl+K. Не связан с Telegram.", "repo": "launcher", "tag": "gram-latest", "asset": "GhostShellGram-linux-x86_64.tar.gz", "run": "GhostShellGram/GhostShellGram"},
     {"id": "solitaire-linux", "name": "Косынка", "desc": "Пасьянс «Косынка» (пакет .deb: Debian, Ubuntu, Linux Mint).", "repo": "game-linux", "tag": "latest", "asset": "solitaire-linux.deb"},
-    {"id": "phonecast", "name": "Phonecast", "desc": "Экран Android-телефона на ноутбуке по USB, с управлением мышью и клавиатурой.", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz"},
+    {"id": "phonecast", "name": "Phonecast", "desc": "Экран Android-телефона на ноутбуке по USB, с управлением мышью и клавиатурой.", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz", "run": "phonecast/run.sh", "setup": "phonecast/install.sh"},
     {"id": "tab-unloader", "name": "Tab Unloader", "desc": "Расширение для Chrome: выгружает неактивные вкладки, когда мало памяти.", "repo": "sstr", "tag": "latest", "asset": "tab-unloader.zip"},
     {"id": "mask-plus", "name": "Mask Plus", "desc": "Расширение для Chrome, Edge, Brave: подменяет часовой пояс, язык и местоположение под выбранную страну, закрывает утечку адреса через WebRTC. IP не меняет.", "repo": "launcher", "tag": "latest", "asset": "MaskPlus-extension.zip"},
 ]
@@ -776,6 +809,9 @@ def _clean_extra(d, extra_zip=None):
     run = str(d.get("run", "") or "")
     if run and item["kind"] == "tar" and _RUN_RE.match(run) and ".." not in run.split("/"):
         item["run"] = run          # путь к запускаемому файлу внутри архива (только для программ-архивов)
+        setup = str(d.get("setup", "") or "")
+        if setup and _RUN_RE.match(setup) and ".." not in setup.split("/"):
+            item["setup"] = setup  # скрипт, который один раз готовит программу (например, ставит зависимости)
     return item if item["kind"] else None
 
 
@@ -974,17 +1010,85 @@ def extra_run_path(item):
     return p
 
 
-def extra_run(item):
-    """Запустить программу из архива отдельным процессом. Возвращает процесс или бросает LauncherError."""
+def extra_run(item, progress=None):
+    """Запустить программу из архива отдельным процессом (процент по шагам, как у Terminal). Бросает LauncherError."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
     p = extra_run_path(item)
     if not p:
         raise LauncherError("Не нашла запускаемый файл программы. Нажмите «Обновить».")
-    log = os.path.join(data_dir(), item["id"] + ".log")
-    out = open(log, "ab")
+    if extra_needs_setup(item):
+        raise LauncherError("Программу нужно один раз подготовить: нажмите «Подготовить».")
+    log_path = os.path.join(data_dir(), item["id"] + ".log")
+    say(20, "Запускаю")
+    out = open(log_path, "wb")
     try:
-        return subprocess.Popen([p], cwd=os.path.dirname(p), stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen([p], cwd=os.path.dirname(p), stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
     finally:
         out.close()
+    t0 = time.time()
+    while time.time() - t0 < 3.0 and proc.poll() is None:
+        time.sleep(0.1)
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-(time.time() - t0) / 1.2))))), "Жду окно приложения")
+    code = proc.poll()
+    if code not in (None, 0):
+        tail = _log_tail(log_path) if os.path.exists(log_path) else ""
+        lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
+        raise LauncherError("Программа закрылась сразу (код %s).%s" % (code, ("\nПоследние строки журнала (%s):\n%s" % (log_path, "\n".join(lines))) if lines else ""))
+    say(100, "Готово")
+    return proc
+
+
+def extra_setup_path(item):
+    run = item.get("setup")
+    if not run or item.get("kind") != "tar":
+        return None
+    base = os.path.realpath(extra_dir(item))
+    p = os.path.realpath(os.path.join(base, run))
+    return p if p.startswith(base + os.sep) and os.path.isfile(p) else None
+
+
+def extra_needs_setup(item):
+    """Нужна ли подготовка: у программы есть скрипт подготовки, а окружения (.venv рядом с ним) ещё нет."""
+    sp = extra_setup_path(item)
+    return bool(sp and not os.path.isdir(os.path.join(os.path.dirname(sp), ".venv")))
+
+
+def extra_run_setup(item, progress=None, note=None):
+    """Один раз готовит программу: запускает её скрипт установки зависимостей (без прав администратора)."""
+    sp = extra_setup_path(item)
+    if not sp:
+        raise LauncherError("Нет скрипта подготовки — нажмите «Обновить».")
+    log_path = os.path.join(data_dir(), item["id"] + "-setup.log")
+    if note:
+        note("Ставлю зависимости (это один раз, нужен интернет)…")
+    with open(log_path, "wb") as out:
+        proc = subprocess.Popen(["bash", sp], cwd=os.path.dirname(sp), stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+        t0 = time.time()
+        while proc.poll() is None:
+            time.sleep(0.5)
+            if progress:
+                progress(int(min(90, 10 + (time.time() - t0) * 1.5)))
+            if time.time() - t0 > 900:
+                proc.kill()
+                raise LauncherError("Подготовка заняла больше 15 минут — остановила. Журнал: " + log_path)
+    if proc.returncode != 0:
+        tail = _log_tail(log_path)
+        fix = ""
+        for ln in tail.splitlines():
+            if "sudo " in ln and ("apt" in ln or "dnf" in ln or "pacman" in ln):
+                fix = ln[ln.index("sudo "):].strip()
+                break
+        err = LauncherError("Подготовка не удалась.\n%s%s" % ("\n".join([x for x in tail.strip().splitlines() if x.strip()][-5:]), ("\nВыполните в терминале Linux: " + fix) if fix else ""))
+        err.fix = fix
+        raise err
+    if progress:
+        progress(100)
 
 
 def remove_extra(item):
@@ -1631,10 +1735,17 @@ def ca_diagnose(code, tail):
     return "Окно закрылось сразу (код %s)." % code, ""
 
 
-def ca_window_open(on_closed=None):
+def ca_window_open(on_closed=None, progress=None):
     """Открывает окно Chat Accounts — то же самое приложение, что .exe в Windows (app.py, tkinter).
     Возвращает False, если окно уже открыто; on_closed вызывается, когда окно закрыли.
     Всё, что окно пишет об ошибках, лежит в файле window.log (показываем его конец, если окно не открылось)."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
     if not ca_installed():
         raise LauncherError("Сначала нажмите «Установить».")
     if ca_pids():
@@ -1646,6 +1757,7 @@ def ca_window_open(on_closed=None):
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
     os.makedirs(ca_data_dir(), exist_ok=True)
+    say(20, "Запускаю")
     log = open(ca_window_log(), "wb")
     try:
         proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
@@ -1658,8 +1770,10 @@ def ca_window_open(on_closed=None):
         if on_closed:
             on_closed()
     threading.Thread(target=wait, daemon=True).start()
+    t0 = time.time()
     for _ in range(30):                                    # до 3 секунд: если окно упадёт при запуске, это видно сразу
         time.sleep(0.1)
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-(time.time() - t0) / 1.2))))), "Жду окно приложения")
         if proc.poll() is not None:
             break
     if proc.poll() not in (None, 0):
@@ -1668,6 +1782,7 @@ def ca_window_open(on_closed=None):
         lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
         more = ("\nПоследние строки журнала (%s):\n%s" % (ca_window_log(), "\n".join(lines))) if lines else ""
         raise _ca_fail((why + (" Выполните в терминале: " + fix if fix else "") + more).strip(), fix)
+    say(100, "Готово")
     return True
 
 
@@ -1890,7 +2005,7 @@ button.warn label { color: #12071F; font-weight: 600; }
 button.warn:hover { background-color: #FFD66B; }
 button.flat { background-color: transparent; border-color: transparent; }
 button.flat:hover { background-color: #261640; }
-.launch-pct { color: #F5C542; font-size: 34px; font-weight: 800; }
+.launch-pct { color: #F5C542; font-size: 22px; font-weight: 800; }
 progressbar trough { background-color: #3B2A5C; min-height: 4px; border-radius: 2px; border: none; }
 progressbar progress { background-color: #F5C542; min-height: 4px; border-radius: 2px; border: none; }
 scrollbar slider { background-color: #4B3A75; border-radius: 4px; min-width: 6px; }
@@ -1947,8 +2062,9 @@ def run_gui(on_ready=None):
             box.remove(c)
 
     class LaunchWin(Gtk.Window):
-        """Окно «приложение открывается»: логотип, название, крупные проценты и полоса (в Windows-лаунчере там кольцо — оно рисуется
-        через cairo, которого в минимальном контейнере Linux нет, поэтому здесь крупные проценты вместо дуги)."""
+        """Окно «приложение открывается» — то же, что в Windows-лаунчере: кольцо с процентами внутри, справа логотип, название и шаг.
+        Кольцо рисуется без cairo (его в минимальном контейнере Linux нет): кадр собирается из пикселей и кладётся в Gtk.Image."""
+        RING = 104
 
         def __init__(self, main, name, key):
             super().__init__(title="Запуск")
@@ -1957,31 +2073,43 @@ def run_gui(on_ready=None):
             self.set_decorated(False)
             self.set_resizable(False)
             self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-            self.set_default_size(470, 150)
-            frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+            self.set_default_size(420, 150)
+            frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
             frame.get_style_context().add_class("tile")
             frame.set_border_width(20)
+            ov = Gtk.Overlay()
+            self.ring = Gtk.Image()
+            ov.add(self.ring)
             self.pct = lbl("0%", "launch-pct", xalign=0.5)
-            self.pct.set_size_request(120, -1)
-            frame.pack_start(self.pct, False, False, 0)
+            self.pct.set_halign(Gtk.Align.CENTER)
+            self.pct.set_valign(Gtk.Align.CENTER)
+            ov.add_overlay(self.pct)
+            ov.set_size_request(self.RING, self.RING)
+            frame.pack_start(ov, False, False, 0)
             right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            right.set_valign(Gtk.Align.CENTER)
             head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             img = main.icon_image(key, 36)
             if img:
                 head.pack_start(img, False, False, 0)
             head.pack_start(lbl(name, "name"), False, False, 0)
             right.pack_start(head, False, False, 0)
-            self.bar = Gtk.ProgressBar()
-            right.pack_start(self.bar, False, False, 0)
             self.stage = lbl("Приложение открывается…", "muted")
             right.pack_start(self.stage, False, False, 0)
             frame.pack_start(right, True, True, 0)
             self.add(frame)
+            self.set(0, "Приложение открывается…")
             self.show_all()
 
         def set(self, pct, text):
+            pct = max(0, min(100, int(pct)))
+            try:
+                data = ring_rgba(self.RING, pct)
+                self.ring.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, True, 8,
+                                                                         self.RING, self.RING, self.RING * 4))
+            except Exception:
+                pass
             self.pct.set_text("%d%%" % pct)
-            self.bar.set_fraction(max(0.0, min(1.0, pct / 100.0)))
             self.stage.set_text(text)
             return False
 
@@ -2577,11 +2705,20 @@ def run_gui(on_ready=None):
             if not busy:
                 if have:
                     if extra_run_path(it):
-                        btns.append(btn("Запустить", "primary", lambda it=it: self.on_extra_run(it)))
-                        btns.append(btn("Открыть папку", None, lambda it=it: self.on_extra_open(it)))
+                        if extra_needs_setup(it):
+                            btns.append(btn("Подготовить", "primary", lambda it=it: self.on_extra_setup(it)))
+                        else:
+                            btns.append(btn("Запустить", "primary", lambda it=it: self.on_extra_run(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    elif it["kind"] == "deb":
+                        btns.append(btn("Скопировать команду", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    elif it["kind"] == "ext":
+                        btns.append(btn("Скопировать путь", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     else:
-                        btns.append(btn("Открыть папку", "primary", lambda it=it: self.on_extra_open(it)))
-                    btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                        btns.append(btn("Скопировать путь", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     btns.append(btn("Убрать", "danger", lambda it=it: self.on_extra_drop(it)))
                 else:
                     btns.append(btn("Скачать", "primary", lambda it=it: self.on_extra_get(it)))
@@ -2662,22 +2799,21 @@ def run_gui(on_ready=None):
         def on_ca_window(self):
             self.ca_fix = ""
             self.set_hint("ca", None)
+            state = {}
 
-            def work():
-                try:
-                    opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
-                    GLib.idle_add(lambda: (self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[2])
-                except CaNeedsRepair:
-                    GLib.idle_add(lambda: (self.ca_repair_and_open(), False)[1])       # нет Tk: лаунчер сам готовит Python, sudo не нужен
-                except Exception as e:
-                    fix = getattr(e, "fix", "")
+            def work_fn(progress):
+                state["opened"] = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]), progress=progress)
 
-                    def show():
-                        self.ca_fix = fix
-                        self.set_hint("ca", explain(e), "bad")       # остаётся в плитке, а не пропадает, как всплывающая подсказка
-                        return False
-                    GLib.idle_add(show)
-            threading.Thread(target=work, daemon=True).start()
+            def done(err):
+                if err is None:
+                    self.toast("Окно открыто." if state.get("opened") else "Окно уже открыто.")
+                    self.load_ca()
+                elif isinstance(err, CaNeedsRepair):
+                    self.ca_repair_and_open()               # нет Tk: лаунчер сам готовит Python, sudo не нужен
+                else:
+                    self.ca_fix = getattr(err, "fix", "")
+                    self.set_hint("ca", explain(err), "bad")   # остаётся в плитке, а не пропадает, как всплывающая подсказка
+            self.run_with_ring("Chat Accounts", "ca", work_fn, done)
 
         def ca_repair_and_open(self):
             self.set_hint("ca", "В системе нет Tk для окна — готовлю свой Python (около 20 МБ, один раз). Окно откроется само.", "ok")
@@ -2740,6 +2876,29 @@ def run_gui(on_ready=None):
                 return True
             have = status()["installed"]
             self.ops.enqueue("terminal", APP["name"], "Обновление" if have else "Установка", fn)
+
+        def run_with_ring(self, name, icon_key, work_fn, on_done):
+            """Показывает окно с кольцом, выполняет work_fn(progress) в потоке и вызывает on_done(исключение или None) в главном потоке."""
+            win = LaunchWin(self, name, icon_key)
+            self.launch_win = win
+
+            def progress(pct, text):
+                GLib.idle_add(win.set, pct, text)
+
+            def work():
+                err = None
+                try:
+                    work_fn(progress)
+                    time.sleep(0.4)
+                except Exception as e:
+                    err = e
+
+                def done():
+                    win.destroy()
+                    on_done(err)
+                    return False
+                GLib.idle_add(done)
+            threading.Thread(target=work, daemon=True).start()
 
         def on_run(self):
             win = LaunchWin(self, APP["name"], "terminal")
@@ -2806,19 +2965,33 @@ def run_gui(on_ready=None):
 
         def on_extra_run(self, it):
             key = "x:" + it["id"]
-            try:
-                extra_run(it)
-                self.toast("Запускаю %s…" % it["name"])
-            except Exception as e:
-                self.set_hint(key, str(e), "warn")
+            self.set_hint(key, None)
+            self.run_with_ring(it["name"], key, lambda progress: extra_run(it, progress),
+                               lambda err: self.set_hint(key, explain(err), "bad") if err else self.toast("%s запущен." % it["name"]))
 
-        def on_extra_open(self, it):
-            p = extra_state(it)
-            if p:
+        def on_extra_setup(self, it):
+            key = "x:" + it["id"]
+            self.set_hint(key, None)
+
+            def fn(op):
                 try:
-                    subprocess.Popen(["xdg-open", p if os.path.isdir(p) else os.path.dirname(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except OSError:
-                    self.set_hint("x:" + it["id"], "Не получилось открыть папку: " + p, "warn")
+                    extra_run_setup(it, op.set_pct, op.set_phase)
+                except Exception as e:
+                    GLib.idle_add(lambda: (self.set_hint(key, explain(e), "bad"), False)[1])
+                    raise
+                GLib.idle_add(lambda: (self.set_hint(key, "Готово. Нажмите «Запустить».", "ok"), self.render(), False)[2])
+                op.note = "подготовлено"
+                return True
+            self.ops.enqueue(key, it["name"], "Подготовка", fn)
+
+        def on_extra_copy(self, it):
+            """Скопировать команду установки или путь: папку лаунчер не «открывает» — в Chromebook она открывалась как веб-страница."""
+            p = extra_state(it)
+            if not p:
+                return
+            text = ("sudo apt install '%s'" % p) if it["kind"] == "deb" else p
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+            self.toast("Команда скопирована. Вставьте её в терминал Linux." if it["kind"] == "deb" else "Путь скопирован.")
 
         def on_extra_drop(self, it):
             remove_extra(it)
