@@ -54,6 +54,7 @@ def apply(R, log):
         'private void completeReadTask(ReadTask task) {\n'
         '        if (GhostMode.enabled()) {\n            return;\n        }\n', log)
     ui = R / 'TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java'
+    _rw(ui, 'package org.telegram.ui;\n', 'package org.telegram.ui;\n\nimport org.telegram.messenger.GhostMode;\n', log)
     _rw(ui, '    private int secretWebpageRow;\n', '    private int secretWebpageRow;\n    private int ghostModeRow;\n', log)
     _rw(ui, '        secretWebpageRow = rowCount++;\n        secretDetailRow = rowCount++;\n',
         '        secretWebpageRow = rowCount++;\n        ghostModeRow = rowCount++;\n        secretDetailRow = rowCount++;\n', log)
