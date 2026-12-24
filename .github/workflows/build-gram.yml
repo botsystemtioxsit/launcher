@@ -168,6 +168,122 @@ jobs:
       - name: Диагностика tdjson (чего не хватает)
         continue-on-error: true
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          pip install pefile
+          @'
+          import pefile, os
+          d = "dist/GhostShellGram"
+          sysd = os.path.join(os.environ["SystemRoot"], "System32")
+          pe = pefile.PE(d + "/tdjson.dll")
+          for e in pe.DIRECTORY_ENTRY_IMPORT:
+              n = e.dll.decode()
+              ok = os.path.exists(os.path.join(d, n)) or os.path.exists(os.path.join(sysd, n)) or n.lower().startswith("api-ms-")
+              print("DEP", n, "OK" if ok else "MISSING")
+          '@ | Set-Content -Encoding utf8 diag.py
+          python diag.py
+
+      - name: Checks (bundled copy, no system Qt in path)
+        run: |
+          export GSG_DATA=$RUNNER_TEMP/gsgdata
+          dist/GhostShellGram/GhostShellGram --version
+          mkdir -p gram-shots
+          QT_QPA_PLATFORM=offscreen dist/GhostShellGram/GhostShellGram --shots gram-shots
+          ls gram-shots
+          # логика без окна и сети: «Призрак», отправить позже, админ-инструменты, закреплённые, видеочат, скрытые чаты…
+          QT_QPA_PLATFORM=offscreen dist/GhostShellGram/GhostShellGram --selftest-logic
+          echo '--- что нужно libtdjson и что есть в папке (для разбора, если не откроется)'
+          LD_LIBRARY_PATH=$PWD/dist/GhostShellGram/lib ldd dist/GhostShellGram/lib/libtdjson.so | head -30 || true
+          # TDLib: библиотека открывается и доходит до «введите номер» (сеть не нужна; ключи подставные, если нет настоящих)
+          GSG_API_ID=${GSG_API_ID:-1} GSG_API_HASH=${GSG_API_HASH:-00000000000000000000000000000000} dist/GhostShellGram/GhostShellGram --selftest-td
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gram-linux-shots
+          path: gram-shots
+
+      - name: Package
+        run: |
+          VERSION=$(grep -m1 'project(GhostShellGram VERSION' Gram/CMakeLists.txt | sed 's/.*VERSION \([0-9.]*\).*/\1/')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p out
+          tar --sort=name --owner=0 --group=0 --numeric-owner -C dist -czf out/GhostShellGram-linux-x86_64.tar.gz GhostShellGram
+          (cd out && sha256sum GhostShellGram-linux-x86_64.tar.gz > GhostShellGram-linux-x86_64.tar.gz.sha256)
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gram-linux
+          path: out
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: TDLib version
+        id: td
+        shell: bash
+        run: echo "sha=$(git ls-remote https://github.com/tdlib/td.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache TDLib
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: tdjson-win
+          key: tdjson-win-${{ steps.td.outputs.sha }}
+
+      - name: Build TDLib
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows
+          git clone --depth 1 https://github.com/tdlib/td.git "$env:RUNNER_TEMP\td"
+          cmake -S "$env:RUNNER_TEMP\td" -B "$env:RUNNER_TEMP\td\build" -A x64 "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake"
+          cmake --build "$env:RUNNER_TEMP\td\build" --target tdjson --config Release -j 4
+          New-Item -ItemType Directory -Force tdjson-win | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\td\build\Release\tdjson.dll" tdjson-win\
+          $bin = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
+          Get-ChildItem $bin -Filter *.dll | Where-Object { $_.Name -match '^(libssl|libcrypto|zlib)' } | ForEach-Object { Copy-Item $_.FullName tdjson-win\ }
+          Get-ChildItem tdjson-win | Format-Table Name, Length
+
+      - name: Save TDLib to cache (сразу, чтобы не собирать заново, даже если дальше что-то упадёт)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tdjson-win
+          key: tdjson-win-${{ steps.td.outputs.sha }}
+
+      - name: Install Qt
+        shell: pwsh
+        run: |
+          pip install aqtinstall
+          aqt install-qt windows desktop 6.6.3 win64_msvc2019_64 --outputdir "$env:RUNNER_TEMP\Qt"
+          "QT_DIR=$env:RUNNER_TEMP\Qt\6.6.3\msvc2019_64" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build app
+        shell: pwsh
+        run: |
+          cmake -S Gram -B build -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_DIR" "-DGSG_API_ID=${{ secrets.GM_API_ID }}" "-DGSG_API_HASH=${{ secrets.GM_API_HASH }}"
+          cmake --build build --config Release
+          New-Item -ItemType Directory -Force dist\GhostShellGram | Out-Null
+          Copy-Item build\Release\GhostShellGram.exe dist\GhostShellGram\
+          & "$env:QT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime dist\GhostShellGram\GhostShellGram.exe
+          Copy-Item tdjson-win\*.dll dist\GhostShellGram\
+          # среда выполнения Visual C++ — вместе с программой, чтобы на компьютере без неё всё запускалось
+          foreach ($n in "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","concrt140.dll") {
+            $f = Join-Path $env:SystemRoot "System32\$n"
+            if (Test-Path $f) { Copy-Item $f dist\GhostShellGram\ }
+          }
+          "--- файлы TDLib и среды выполнения:"
+          Get-ChildItem dist\GhostShellGram -Filter *.dll | Where-Object { $_.Name -match '^(tdjson|libssl|libcrypto|zlib|vcruntime|msvcp|concrt)' } | Format-Table Name, Length
+          Get-ChildItem dist\GhostShellGram -Recurse | Measure-Object -Property Length -Sum | ForEach-Object { "{0:N1} MB" -f ($_.Sum/1MB) }
+
+      - name: Диагностика tdjson (чего не хватает)
+        continue-on-error: true
+        shell: pwsh
         run: |
           pip install pefile
           python -c "import pefile,os,sys; d='dist/GhostShellGram'; pe=pefile.PE(d+'/tdjson.dll'); sysd=os.path.join(os.environ['SystemRoot'],'System32'); print('tdjson.dll тянет:'); [print(' ', e.dll.decode(), 'ЕСТЬ' if os.path.exists(os.path.join(d,e.dll.decode())) or os.path.exists(os.path.join(sysd,e.dll.decode())) or e.dll.decode().lower().startswith('api-ms-') else '!!! НЕТ') for e in pe.DIRECTORY_ENTRY_IMPORT]"
