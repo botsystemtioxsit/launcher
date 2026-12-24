@@ -20,6 +20,8 @@ private:
     typedef const char *(*ReceiveFn)(double);
     typedef const char *(*ExecuteFn)(const char *);
     QLibrary lib_;
+    void *handle_ = nullptr;          // Linux: открываем библиотеку через dlopen — так видна настоящая причина, если не открылась
+    void *resolve(const char *name);
     CreateFn create_ = nullptr;
     SendFn send_ = nullptr;
     ReceiveFn receive_ = nullptr;

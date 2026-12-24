@@ -77,6 +77,8 @@ jobs:
           ls gram-shots
           # логика без окна и сети: «Призрак», отправить позже, админ-инструменты, закреплённые, видеочат, скрытые чаты…
           QT_QPA_PLATFORM=offscreen dist/GhostShellGram/GhostShellGram --selftest-logic
+          echo '--- что нужно libtdjson и что есть в папке (для разбора, если не откроется)'
+          LD_LIBRARY_PATH=$PWD/dist/GhostShellGram/lib ldd dist/GhostShellGram/lib/libtdjson.so | head -30 || true
           # TDLib: библиотека открывается и доходит до «введите номер» (сеть не нужна; ключи подставные, если нет настоящих)
           GSG_API_ID=${GSG_API_ID:-1} GSG_API_HASH=${GSG_API_HASH:-00000000000000000000000000000000} dist/GhostShellGram/GhostShellGram --selftest-td
 

@@ -22,7 +22,7 @@ if(WIN32)
 endif()
 
 add_executable(GhostShellGram WIN32 ${SRC})
-target_link_libraries(GhostShellGram PRIVATE Qt6::Widgets)
+target_link_libraries(GhostShellGram PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
 target_compile_definitions(GhostShellGram PRIVATE
   GSG_VERSION="${PROJECT_VERSION}" GSG_API_ID_BUILD="${GSG_API_ID}" GSG_API_HASH_BUILD="${GSG_API_HASH}")
 if(MSVC)
