@@ -13,7 +13,7 @@ for p in platforms/libqxcb.so platforms/libqoffscreen.so imageformats/libqjpeg.s
   [ -f "$QTPLUG/$p" ] && cp "$QTPLUG/$p" "$OUT/plugins/$p" || echo "нет плагина $p (пропускаю)"
 done
 # библиотеки, от которых зависят программа и плагины (кроме системных: glibc, видеодрайверы, шрифты, стандартная библиотека C++)
-SKIP='/(ld-linux|libc|libm|libdl|librt|libpthread|libresolv|libutil|libGL|libGLX|libOpenGL|libEGL|libgbm|libdrm|libstdc\+\+|libgcc_s|libfontconfig|libfreetype|libnss|libnsl)[.-]'
+SKIP='/(ld-linux|libc|libm|libdl|librt|libpthread|libresolv|libutil|libGL|libGLX|libEGL|libgbm|libdrm|libstdc\+\+|libgcc_s|libfontconfig|libfreetype|libnss|libnsl)[.-]'
 collect() {
   ldd "$1" 2>/dev/null | awk '/=> \//{print $3}' | while read -r lib; do
     [[ "$lib" =~ $SKIP ]] && continue

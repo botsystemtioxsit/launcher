@@ -34,6 +34,10 @@ Prefs::Prefs() {
     font_ = qBound(0, st.value("font", 1).toInt(), 2);
     bg_ = qBound(0, st.value("bg", 0).toInt(), 2);
     density_ = qBound(0, st.value("density", 0).toInt(), 1);
+    enter_ = st.value("sendByEnter", true).toBool();
+    notify_ = st.value("notify", true).toBool();
+    sound_ = st.value("notifySound", true).toBool();
+    text_ = st.value("notifyText", true).toBool();
     for (const QString &s : st.value("hidden").toStringList()) hidden_.insert(s.toLongLong());
 }
 
@@ -49,6 +53,10 @@ void Prefs::save() {
     st.setValue("font", font_);
     st.setValue("bg", bg_);
     st.setValue("density", density_);
+    st.setValue("sendByEnter", enter_);
+    st.setValue("notify", notify_);
+    st.setValue("notifySound", sound_);
+    st.setValue("notifyText", text_);
     QStringList h;
     for (qint64 id : hidden_) h << QString::number(id);
     st.setValue("hidden", h);
@@ -64,6 +72,10 @@ SETTER(setBubbles, bubbles_, int)
 SETTER(setFontSize, font_, int)
 SETTER(setBg, bg_, int)
 SETTER(setDensity, density_, int)
+SETTER(setSendByEnter, enter_, bool)
+SETTER(setNotify, notify_, bool)
+SETTER(setNotifySound, sound_, bool)
+SETTER(setNotifyText, text_, bool)
 
 void Prefs::setAccent(const QString &v) {
     if (v == accent_ || (v != "gold" && v != "violet" && v != "green" && v != "red")) return;

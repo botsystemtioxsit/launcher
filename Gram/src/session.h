@@ -52,6 +52,8 @@ public:
     CallInfo call() const { return call_; }
     int unreadHere() const;
     void shutdown() { be_->shutdown(); }
+    // Любой запрос к Telegram (TDLib) с ответом — для страниц «Настройки»
+    void ask(const QJsonObject &req, std::function<void(const QJsonObject &)> cb) { request(req, std::move(cb)); }
 
 signals:
     void authChanged(int state, const QString &info);
@@ -65,6 +67,7 @@ signals:
     void pinnedBar(qint64 chat, const QString &text);
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
+    void incoming(qint64 chatId, const QString &title, const QString &text, bool muted);   // новое чужое сообщение
 
 private:
     Backend *be_;
