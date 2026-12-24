@@ -38,6 +38,7 @@ struct MsgInfo {
     bool failed = false;
     bool edited = false;
     bool photoManual = false;   // фото не загружено само (экономия трафика) — ждёт нажатия
+    QString reactions;          // «👍 2  [❤ 1]» — реакции под сообщением ([…] — ваша)
 };
 Q_DECLARE_METATYPE(MsgInfo)
 Q_DECLARE_METATYPE(ChatInfo)
@@ -77,6 +78,7 @@ public:
     void addOrReplace(const MsgInfo &m, qint64 replaceId = 0);
     void prepend(const QVector<MsgInfo> &olderFirstAscending);
     void setContent(qint64 id, const QString &text, bool edited);
+    void setReactions(qint64 id, const QString &text);
     void remove(const QVector<qint64> &ids);
     void markFailed(qint64 id);
     void photoReady(int fileId, const QString &path);

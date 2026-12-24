@@ -148,6 +148,56 @@ int runLogicSelfTest() {
     P.setAccent("gold");
     check(Prefs::validProfile("second") && !Prefs::validProfile("../x") && !Prefs::validProfile(""), "имя дополнительного аккаунта проверяется");
 
+    // --- обычные действия Telegram: что именно уходит в TDLib
+    s.openChat(1);
+    wait(500);
+    const qint64 cur = s.currentChat();
+    s.editMessage(101, "правка");
+    s.deleteMessage(102, true);
+    s.forwardMessage(2, 103);
+    s.pinMessage(104, true);
+    s.pinMessage(104, false);
+    s.react(105, "👍", false);
+    s.react(105, "👍", true);
+    s.setChatPinned(2, true);
+    s.setChatMuted(2, true);
+    s.archiveChat(2);
+    s.markChatUnread(2, true);
+    s.clearHistory(2);
+    wait(300);
+    const QJsonObject ed = last(be, "editMessageText");
+    check(qint64(ed.value("chat_id").toDouble()) == cur && qint64(ed.value("message_id").toDouble()) == 101 &&
+          ed.value("input_message_content").toObject().value("text").toObject().value("text").toString() == "правка", "изменить сообщение: editMessageText с текстом");
+    const QJsonObject dl = last(be, "deleteMessages");
+    check(qint64(dl.value("message_ids").toArray().at(0).toDouble()) == 102 && dl.value("revoke").toBool(), "удалить у всех: deleteMessages с revoke");
+    const QJsonObject fw = last(be, "forwardMessages");
+    check(qint64(fw.value("chat_id").toDouble()) == 2 && qint64(fw.value("from_chat_id").toDouble()) == cur, "переслать: forwardMessages в нужный чат");
+    check(count(be, "pinChatMessage") == 1 && count(be, "unpinChatMessage") == 1, "закрепить и открепить сообщение");
+    const QJsonObject ar = last(be, "addMessageReaction");
+    check(ar.value("reaction_type").toObject().value("emoji").toString() == "👍" && count(be, "removeMessageReaction") == 1, "реакция ставится и снимается");
+    check(last(be, "toggleChatIsPinned").value("is_pinned").toBool(), "закрепить чат в списке");
+    check(last(be, "setChatNotificationSettings").value("notification_settings").toObject().value("mute_for").toInt() > 0, "заглушить чат");
+    check(last(be, "addChatToList").value("chat_list").toObject().value("@type").toString() == "chatListArchive", "в архив");
+    check(last(be, "toggleChatIsMarkedAsUnread").value("is_marked_as_unread").toBool(), "отметить непрочитанным");
+    check(!last(be, "deleteChatHistory").value("remove_from_chat_list").toBool(), "очистить историю (чат остаётся в списке)");
+    s.findChat("https://t.me/trollbattle?start=x");
+    s.findChat("@ab");
+    s.findChat("https://t.me/+AbCdEf123");
+    wait(300);
+    check(last(be, "searchPublicChat").value("username").toString() == "trollbattle" && count(be, "searchPublicChat") == 1, "поиск по ссылке и @имени (слишком короткое имя отклонено)");
+    check(last(be, "joinChatByInviteLink").value("invite_link").toString().contains("+AbCdEf123"), "вход по ссылке-приглашению");
+    s.createGroup("Тест", {5, 6});
+    s.createChannel("Канал");
+    wait(300);
+    check(last(be, "createNewBasicGroupChat").value("user_ids").toArray().size() == 2 && last(be, "createNewSupergroupChat").value("is_channel").toBool(), "создание группы и канала");
+    P.setGhost(true);
+    s.sendTyping();
+    check(count(be, "sendChatAction") == 0, "«Призрак»: «печатает…» не отправляется");
+    P.setGhost(false);
+    s.sendTyping();
+    s.sendTyping();
+    check(count(be, "sendChatAction") == 1, "«печатает…» уходит не чаще раза в 4 секунды");
+
     be.deleteLater();
     printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);
     return failed ? 1 : 0;
