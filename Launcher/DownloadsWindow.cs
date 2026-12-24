@@ -5,7 +5,6 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Shell;
 using System.Windows.Threading;
-using GhostShellUi;
 
 namespace BattleLauncher;
 
@@ -22,7 +21,6 @@ sealed class DownloadsWindow : Window
     readonly DispatcherTimer redrawTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly DispatcherTimer sampleTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     Canvas? graph;
-    GhostShellUi.RingProgress? ring;
     TextBlock? leftText, speedText;
     bool dirty = true;
     int runningSeq = -1;
@@ -120,7 +118,6 @@ sealed class DownloadsWindow : Window
 
     void UpdateTexts(OpView? run)
     {
-        ring?.Set(run?.Percent);
         if (speedText == null || leftText == null) return;
         if (run?.Percent != null)
         {
@@ -139,7 +136,7 @@ sealed class DownloadsWindow : Window
     void Build()
     {
         body.Children.Clear();
-        graph = null; leftText = null; speedText = null; ring = null;
+        graph = null; leftText = null; speedText = null;
         var snap = ops.Snapshot();
         var run = snap.FirstOrDefault(v => v.State == OpState.Running);
         var queued = snap.Where(v => v.State == OpState.Queued).ToList();
@@ -211,9 +208,7 @@ sealed class DownloadsWindow : Window
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition());
-        ring = new RingProgress(112) { VerticalAlignment = VerticalAlignment.Center };
-        ring.Set(v.Percent);
-        g.Children.Add(ring);
+        g.Children.Add(LogoSquare(v, 112));
 
         var dark = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(14, 0, 0, 0), Padding = new Thickness(12, 8, 12, 8), Background = new SolidColorBrush(Color.FromRgb(0x26, 0x16, 0x40)) };
         Grid.SetColumn(dark, 1);
