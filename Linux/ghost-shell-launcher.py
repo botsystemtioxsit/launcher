@@ -17,6 +17,7 @@ Electron-окно вокруг живой страницы). Это то же, �
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -33,7 +34,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.3"
+VERSION = "1.78.4"
+LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
     "id": "terminal",
@@ -554,7 +556,16 @@ def launch_command(app_file):
     return cmd, env
 
 
-def run_terminal():
+def run_terminal(progress=None):
+    """Запускает Terminal. progress(процент, подпись) — необязательно: окно «приложение открывается» (как в Windows-лаунчере).
+    Проценты по шагам: файл найден 5% → процесс запущен 20% → ждём, не упадёт ли он (20–95%, плавно) → пережил проверку 100%."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
     f = installed_file()
     if not f:
         raise LauncherError("Ghost Shell Terminal не установлен. Сначала нажмите «Установить».")
@@ -562,8 +573,14 @@ def run_terminal():
     p = paths()
     os.makedirs(p["root"], exist_ok=True)
     log = open(p["log"], "ab")
+    say(20, "Запускаю")
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
-    time.sleep(4)  # AppImage без FUSE сначала распаковывается — даём время упасть, если упадёт
+    # AppImage без FUSE сначала распаковывается — даём время упасть, если упадёт
+    t0 = time.time()
+    while time.time() - t0 < LAUNCH_CHECK_SEC and proc.poll() is None:
+        time.sleep(0.15)
+        t = time.time() - t0
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-t / 1.6))))), "Жду окно приложения" if t > 1.2 else "Запускаю")
     code = proc.poll()
     if code is not None and code != 0:
         why, fix = diagnose_exit(code, _log_tail(p["log"]))
@@ -571,6 +588,7 @@ def run_terminal():
             code, (why + " ") if why else "", ("Выполните в терминале: " + fix + "\n") if fix else "", p["log"]))
         err.fix = fix
         raise err
+    say(100, "Готово")
     return True
 
 
@@ -1840,6 +1858,7 @@ button.warn label { color: #12071F; font-weight: 600; }
 button.warn:hover { background-color: #FFD66B; }
 button.flat { background-color: transparent; border-color: transparent; }
 button.flat:hover { background-color: #261640; }
+.launch-pct { color: #F5C542; font-size: 34px; font-weight: 800; }
 progressbar trough { background-color: #3B2A5C; min-height: 4px; border-radius: 2px; border: none; }
 progressbar progress { background-color: #F5C542; min-height: 4px; border-radius: 2px; border: none; }
 scrollbar slider { background-color: #4B3A75; border-radius: 4px; min-width: 6px; }
@@ -1894,6 +1913,45 @@ def run_gui(on_ready=None):
     def clear(box):
         for c in box.get_children():
             box.remove(c)
+
+    class LaunchWin(Gtk.Window):
+        """Окно «приложение открывается»: логотип, название, крупные проценты и полоса (в Windows-лаунчере там кольцо — оно рисуется
+        через cairo, которого в минимальном контейнере Linux нет, поэтому здесь крупные проценты вместо дуги)."""
+
+        def __init__(self, main, name, key):
+            super().__init__(title="Запуск")
+            self.set_transient_for(main)
+            self.set_modal(False)
+            self.set_decorated(False)
+            self.set_resizable(False)
+            self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+            self.set_default_size(470, 150)
+            frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+            frame.get_style_context().add_class("tile")
+            frame.set_border_width(20)
+            self.pct = lbl("0%", "launch-pct", xalign=0.5)
+            self.pct.set_size_request(120, -1)
+            frame.pack_start(self.pct, False, False, 0)
+            right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            img = main.icon_image(key, 36)
+            if img:
+                head.pack_start(img, False, False, 0)
+            head.pack_start(lbl(name, "name"), False, False, 0)
+            right.pack_start(head, False, False, 0)
+            self.bar = Gtk.ProgressBar()
+            right.pack_start(self.bar, False, False, 0)
+            self.stage = lbl("Приложение открывается…", "muted")
+            right.pack_start(self.stage, False, False, 0)
+            frame.pack_start(right, True, True, 0)
+            self.add(frame)
+            self.show_all()
+
+        def set(self, pct, text):
+            self.pct.set_text("%d%%" % pct)
+            self.bar.set_fraction(max(0.0, min(1.0, pct / 100.0)))
+            self.stage.set_text(text)
+            return False
 
     class OpsWin(Gtk.Window):
         """Окно «Очередь»: что качается сейчас (с графиком скорости), что ждёт, чем закончилось."""
@@ -2648,22 +2706,30 @@ def run_gui(on_ready=None):
             self.ops.enqueue("terminal", APP["name"], "Обновление" if have else "Установка", fn)
 
         def on_run(self):
+            win = LaunchWin(self, APP["name"], "terminal")
+            self.launch_win = win
+
+            def progress(pct, text):
+                GLib.idle_add(win.set, pct, text)
+
             def work():
                 try:
-                    run_terminal()
+                    run_terminal(progress)
                     res, err = True, None
+                    time.sleep(0.4)
                 except Exception as e:
                     res, err = None, e
 
                 def done():
+                    win.destroy()
                     self.fix_cmd = getattr(err, "fix", "") if err else ""
                     if err:
                         self.set_hint("terminal", explain(err), "bad")
                     else:
-                        self.set_hint("terminal", "Запущено. Окно приложения откроется через несколько секунд.", "ok")
+                        self.set_hint("terminal", "Запущено. Если окно не появилось, подождите несколько секунд.", "ok")
                     return False
                 GLib.idle_add(done)
-            self.set_hint("terminal", "Запускаю…", "warn")
+            self.set_hint("terminal", None)
             threading.Thread(target=work, daemon=True).start()
 
         def on_copy_fix(self):

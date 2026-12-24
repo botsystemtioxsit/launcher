@@ -58,7 +58,9 @@ def ready(w, Gtk, GLib, Gdk):
            (14300, lambda: (w.on_ca_install(), False)[1]),
            (18500, lambda: (print("CA:", w.ca, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "ca"], flush=True), False)[1]),
            (19000, lambda: shot("8-chat-accounts.png")),
-           (19500, lambda: (Gtk.main_quit(), False)[1])]
+           (19200, lambda: (w.on_run(), False)[1]),
+           (20500, lambda: shot("9-launch.png", w.launch_win)),
+           (25500, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 
