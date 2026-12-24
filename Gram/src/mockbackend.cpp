@@ -131,7 +131,46 @@ void MockBackend::send(const QJsonObject &req) {
         reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", ""}, {"phone_number", "79990001122"},
                     {"usernames", QJsonObject{{"editable_username", "alex_demo"}}}});
     } else if (t == "getUserFullInfo") {
-        reply(req, {{"@type", "userFullInfo"}, {"bio", QJsonObject{{"text", "Тестирую Ghost Shell Gram"}}}});
+        const qint64 uid = qint64(req.value("user_id").toDouble());
+        QJsonObject f{{"@type", "userFullInfo"}, {"bio", QJsonObject{{"text", uid == 100 ? "Тестирую Ghost Shell Gram" : "Люблю чай и тишину"}}},
+                      {"birthdate", QJsonObject{{"@type", "birthdate"}, {"day", 13}, {"month", 9}, {"year", 2005}}}, {"common_chat_count", uid == 100 ? 0 : 3}};
+        if (uid != 100) {
+            f["business_info"] = QJsonObject{{"@type", "businessInfo"},
+                {"location", QJsonObject{{"@type", "businessLocation"}, {"address", "Spandauer Str. 7, 10178 Berlin, Германия"}}},
+                {"opening_hours", QJsonObject{{"@type", "businessOpeningHours"}, {"opening_hours", QJsonArray{
+                    QJsonObject{{"start_minute", 540}, {"end_minute", 1080}}, QJsonObject{{"start_minute", 1980}, {"end_minute", 2520}},
+                    QJsonObject{{"start_minute", 3420}, {"end_minute", 3960}}, QJsonObject{{"start_minute", 4860}, {"end_minute", 5400}},
+                    QJsonObject{{"start_minute", 6300}, {"end_minute", 6840}}}}}}};
+        } else {
+            f["personal_chat_id"] = double(3);
+        }
+        reply(req, f);
+    } else if (t == "getChat") {
+        const qint64 cid = qint64(req.value("chat_id").toDouble());
+        const bool grp = cid == 1 || cid == 3 || cid == 4 || cid == 6;
+        reply(req, {{"@type", "chat"}, {"id", double(cid)}, {"title", cid == 3 ? "Chat Accounts · новости" : cid == 1 ? "Ghost Shell · админы" : "Собеседник"},
+                    {"type", grp ? QJsonObject{{"@type", "chatTypeSupergroup"}, {"supergroup_id", double(cid)}, {"is_channel", cid == 3}}
+                                 : QJsonObject{{"@type", "chatTypePrivate"}, {"user_id", double(cid)}}},
+                    {"notification_settings", QJsonObject{{"mute_for", cid == 3 ? 100000 : 0}}},
+                    {"last_message", message(cid, 1, false, QDateTime::currentSecsSinceEpoch() - 3600, "Вышла версия 2.8.0", cid)}});
+    } else if (t == "getSupergroup") {
+        reply(req, {{"@type", "supergroup"}, {"is_channel", qint64(req.value("supergroup_id").toDouble()) == 3},
+                    {"usernames", QJsonObject{{"active_usernames", QJsonArray{"ghostshell_admins"}}}}});
+    } else if (t == "getSupergroupFullInfo") {
+        reply(req, {{"@type", "supergroupFullInfo"}, {"description", "Обсуждаем бота, видеочат и записи. Без рекламы."}, {"member_count", 128},
+                    {"administrator_count", 5}, {"banned_count", 9}, {"slow_mode_delay", 10},
+                    {"invite_link", QJsonObject{{"invite_link", "https://t.me/+AbCdEfGh123"}}}});
+    } else if (t == "getSupergroupMembers") {
+        const bool adm = req.value("filter").toObject().value("@type").toString().contains("Administrators");
+        QJsonArray a;
+        a.append(QJsonObject{{"member_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 100.0}}}, {"status", QJsonObject{{"@type", "chatMemberStatusCreator"}, {"custom_title", "владелец"}}}});
+        a.append(QJsonObject{{"member_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 2.0}}}, {"status", QJsonObject{{"@type", "chatMemberStatusAdministrator"}}}});
+        if (!adm) { a.append(QJsonObject{{"member_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 5.0}}}, {"status", QJsonObject{{"@type", "chatMemberStatusMember"}}}});
+                    a.append(QJsonObject{{"member_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 6.0}}}, {"status", QJsonObject{{"@type", "chatMemberStatusMember"}}}}); }
+        reply(req, {{"@type", "chatMembers"}, {"total_count", a.size()}, {"members", a}});
+    } else if (t == "getChatMessageCount") {
+        const QString k = req.value("filter").toObject().value("@type").toString();
+        reply(req, {{"@type", "count"}, {"count", k.endsWith("Photo") ? 24 : k.endsWith("Video") ? 3 : k.endsWith("Document") ? 11 : k.endsWith("Url") ? 7 : k.endsWith("VoiceNote") ? 5 : 0}});
     } else if (t == "getScopeNotificationSettings") {
         reply(req, {{"@type", "scopeNotificationSettings"}, {"mute_for", req.value("scope").toObject().value("@type").toString().contains("Channel") ? 366 * 86400 : 0}, {"show_preview", true}});
     } else if (t == "getUserPrivacySettingRules") {
@@ -197,7 +236,27 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "searchChatMessages") {
         const qint64 cid = qint64(req.value("chat_id").toDouble());
         QJsonArray arr;
-        if (cid == 1) {
+        const QString fk = req.value("filter").toObject().value("@type").toString();
+        auto withContent = [&](const QJsonObject &content, qint64 ago) {
+            QJsonObject m = message(cid, 7000LL * 1048576 + ago, false, now - ago, "", 7);
+            m["content"] = content;
+            return m;
+        };
+        if (fk.endsWith("Url")) {
+            arr.append(withContent({{"@type", "messageText"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", "Инструкция: https://botsystemtioxsit.github.io/battle-admin-bot/public/ghost-shell/"},
+                {"entities", QJsonArray{QJsonObject{{"offset", 11}, {"length", 66}, {"type", QJsonObject{{"@type", "textEntityTypeUrl"}}}}}}}},
+                {"link_preview", QJsonObject{{"title", "Ghost Shell — экосистема"}}}}, 86400 * 2));
+            arr.append(withContent({{"@type", "messageText"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", "t.me/troll_battle_Terminal_bot"}}}}, 86400 * 6));
+        } else if (fk.endsWith("Document")) {
+            arr.append(withContent({{"@type", "messageDocument"}, {"document", QJsonObject{{"file_name", "GhostShellLauncher.exe"}, {"document", QJsonObject{{"size", 48234496}}}}}}, 86400));
+            arr.append(withContent({{"@type", "messageDocument"}, {"document", QJsonObject{{"file_name", "scripts.gsbundle"}, {"document", QJsonObject{{"size", 4096}}}}}}, 86400 * 4));
+        } else if (fk.endsWith("Photo")) {
+            arr.append(withContent({{"@type", "messagePhoto"}, {"caption", QJsonObject{{"text", "Панель управления"}}}}, 3600 * 5));
+        } else if (fk.endsWith("Video")) {
+            arr.append(withContent({{"@type", "messageVideo"}, {"video", QJsonObject{{"duration", 112}}}}, 86400 * 3));
+        } else if (fk.endsWith("VoiceNote")) {
+            arr.append(withContent({{"@type", "messageVoiceNote"}, {"voice_note", QJsonObject{{"duration", 14}}}}, 7200));
+        } else if (cid == 1) {
             arr.append(message(cid, 3000LL * 1048576, false, now - 86400 * 3, "Правила чата: без рекламы, без ссылок, уважаем друг друга", 7));
             arr.append(message(cid, 2900LL * 1048576, false, now - 86400 * 9, "Запись видеочата идёт отрезками по 3 часа", 7));
         }

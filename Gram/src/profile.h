@@ -1,12 +1,22 @@
 #pragma once
 #include <QDialog>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QHash>
+#include <QList>
+#include <QPair>
+#include <QSet>
+#include <functional>
 
 class Session;
 class QLabel;
 class QVBoxLayout;
 class QHBoxLayout;
+class QGridLayout;
 class QListWidget;
+class QTabBar;
+class QComboBox;
+class QLineEdit;
 
 // Профиль человека, группы или канала: что видно в обычном Telegram при нажатии на шапку чата.
 class ProfileDialog : public QDialog {
@@ -25,16 +35,32 @@ private:
     qint64 chatId_ = 0, userId_ = 0;
     bool self_ = false;
     QLabel *avatar_, *name_, *status_;
-    QHBoxLayout *actions_;
-    QVBoxLayout *info_;
-    QListWidget *members_ = nullptr;
+    QGridLayout *actions_;
+    QVBoxLayout *info_, *extras_;
+    QListWidget *members_ = nullptr, *mediaList_ = nullptr;
+    QWidget *mediaBox_ = nullptr, *membersBox_ = nullptr;
+    QTabBar *mediaTabs_ = nullptr;
+    QComboBox *memberFilter_ = nullptr;
+    QLineEdit *memberSearch_ = nullptr;
+    qint64 mediaChat_ = 0, sgId_ = 0;
+    QSet<int> mediaLoaded_;
+    struct Row { QString title, sub, url; qint64 chat = 0; };
+    QHash<int, QList<Row>> mediaRows_;
+    QJsonArray basicMembers_;
     void resolve();
     void loadUser(qint64 uid);
     void loadSupergroup(qint64 id);
     void loadBasicGroup(qint64 id);
+    void loadMembers();
+    void applyBasicFilter();
     void loadMedia(qint64 chat);
+    void loadMediaList(int tab);
+    void showMedia(int tab);
     void addInfo(const QString &title, const QString &value, bool copyable = true);
     void addAction(const QString &text, std::function<void()> fn);
+    void addMenu(const QList<QPair<QString, std::function<void()>>> &items);
+    void addCard(const QString &title, const QString &text, std::function<void()> fn);
+    void muteAction(qint64 chat, bool muted);
     void fillMembers(const QJsonArray &members);
 };
 
