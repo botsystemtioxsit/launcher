@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.81.2"
+VERSION = "1.81.3"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1210,6 +1210,9 @@ def _install_yml(item, tmp, progress, say):
     return {"path": target, "verified": True, "hint": "Готово. Нажмите «Запустить»."}
 
 
+SUM_RETRY_WAIT = 10    # секунд до второй попытки, если сумма не совпала (в тестах — 0)
+
+
 def install_extra(item, progress=None, note=None):
     """Скачать и разложить. Возвращает { path, hint, verified }."""
     say = note or (lambda *_: None)
@@ -1217,31 +1220,40 @@ def install_extra(item, progress=None, note=None):
     tmp = os.path.join(data_dir(), "tmp", item["id"] + "-" + str(os.getpid()) + ".part")
     if item.get("yml"):
         return _install_yml(item, tmp, progress, say)
-    say("Скачиваю %s…" % item["name"])
-    digest = _download_plain(extra_url(item), tmp, progress)
     verified = False
-    try:
-        want = http_get(extra_url(item, ".sha256"), max_bytes=4096).decode("utf-8", "replace").split()
-        if want:
-            if want[0].lower() != digest:
-                raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не принят.")
-            verified = True
-    except urllib.error.HTTPError as e:
-        if e.code not in (403, 404):
-            os.remove(tmp)
-            raise
-    except LauncherError:
-        os.remove(tmp)
-        raise
-    except Exception:
-        pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
-    if not verified:
-        d = _api_digest(item)           # файла .sha256 в выпуске нет — берём сумму, которую посчитал GitHub
-        if d:
-            if d != digest:
+    for attempt in (1, 2):
+        say("Скачиваю %s…" % item["name"])
+        digest = _download_plain(extra_url(item), tmp, progress)
+        verified, mismatch = False, False
+        try:
+            want = http_get(extra_url(item, ".sha256"), max_bytes=4096).decode("utf-8", "replace").split()
+            if want:
+                if want[0].lower() != digest:
+                    mismatch = True
+                else:
+                    verified = True
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 404):
                 os.remove(tmp)
-                raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не принят.")
-            verified = True
+                raise
+        except Exception:
+            pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
+        if not verified and not mismatch:
+            d = _api_digest(item)           # файла .sha256 в выпуске нет — берём сумму, которую посчитал GitHub
+            if d:
+                if d != digest:
+                    mismatch = True
+                else:
+                    verified = True
+        if not mismatch:
+            break
+        os.remove(tmp)
+        if attempt == 1:
+            # файл и его сумма в выпуске заменяются не одновременно: если скачали ровно в эту секунду, одна из них ещё старая
+            say("Файл в выпуске как раз обновляется — пробую ещё раз…")
+            time.sleep(SUM_RETRY_WAIT)
+            continue
+        raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не принят.")
     try:
         kind = item["kind"]
         if kind == "pyapp":

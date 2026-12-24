@@ -146,6 +146,7 @@ class T(unittest.TestCase):
         self.env = {"GSL_TEST_BASE": self.base, "GSL_HOME": os.path.join(self.tmp, "home"), "GSL_BIN": os.path.join(self.tmp, "bin"),
                     "GSL_APPLICATIONS": os.path.join(self.tmp, "apps"), "GSL_ICONS": os.path.join(self.tmp, "icons")}
         self.m = load(self.env)
+        self.m.SUM_RETRY_WAIT = 0
         Fake.version = "1.0.7"; Fake.app_bytes = b"#!/bin/sh\necho fake-terminal \"$@\"\n"; Fake.yml_override = None
         Fake.redirect_to = None; Fake.corrupt_app = False; Fake.files = {}
         Fake.db = {}; Fake.gw = []; Fake.emails = {}
@@ -1101,6 +1102,28 @@ class T(unittest.TestCase):
         self.assertTrue(os.path.islink(os.path.join(out, "python/bin/python3")))
         self.assertEqual(open(os.path.join(out, "python/bin/py"), "rb").read(), b"bin")
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+
+    def test_extra_install_retries_when_release_is_being_replaced(self):
+        # файл и его .sha256 в выпуске заменяются не одновременно: скачали в эту секунду — сумма старая; через миг всё согласовано
+        item = {"id": "retry-app", "name": "Retry", "desc": "x", "repo": "launcher", "tag": "t", "asset": "r.bin", "kind": "file", "foreign": "", "os": ["linux"]}
+        new = b"new-bytes"
+        base = "/botsystemtioxsit/launcher/releases/download/t/r.bin"
+        Fake.files[base] = new
+        Fake.files[base + ".sha256"] = (hashlib.sha256(b"old-bytes").hexdigest() + "  r.bin\n").encode()
+        said = []
+        def fix(_s):
+            Fake.files[base + ".sha256"] = (hashlib.sha256(new).hexdigest() + "  r.bin\n").encode()
+        self.m.time = type("T", (), {"sleep": staticmethod(fix), "time": staticmethod(time.time), "monotonic": staticmethod(time.monotonic)})
+        try:
+            r = self.m.install_extra(item, note=said.append)
+        finally:
+            self.m.time = time
+        self.assertTrue(r["verified"])
+        self.assertTrue(any("ещё раз" in x for x in said))
+        # а если и после второй попытки не совпало — файл не принимается
+        Fake.files[base + ".sha256"] = ("0" * 64 + "  r.bin\n").encode()
+        with self.assertRaises(self.m.LauncherError):
+            self.m.install_extra(item)
 
     def test_download_sha256_refuses_wrong_sum_and_leaves_nothing(self):
         Fake.files["/botsystemtioxsit/launcher/releases/download/py/p.tgz"] = b"python-bytes"
