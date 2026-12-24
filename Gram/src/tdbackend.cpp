@@ -62,6 +62,8 @@ bool TdBackend::load(QString *error) {
     }
     if (execute_) execute_("{\"@type\":\"setLogVerbosityLevel\",\"new_verbosity_level\":1}");
     client_ = create_();
+    // TDLib начинает присылать события только после первого запроса — без него «ждём вечно»
+    send_(client_, "{\"@type\":\"getOption\",\"name\":\"version\"}");
     started_ = true;
     thread_ = std::thread([this] { loop(); });
     return true;
