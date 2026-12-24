@@ -1,4 +1,5 @@
 #include "session.h"
+#include <algorithm>
 #include "prefs.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -8,6 +9,7 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -201,6 +203,25 @@ void Session::handle(const QJsonObject &o) {
             for (const QJsonValue &v : o.value("message_ids").toArray()) ids.push_back(i64(v));
             msgs.remove(ids);
         }
+    } else if (t == "updateMessageInteractionInfo") {
+        if (i64(o.value("chat_id")) == current_)
+            msgs.setReactions(i64(o.value("message_id")), reactionText(o.value("interaction_info").toObject()));
+    } else if (t == "updateChatAction") {
+        const qint64 chat = i64(o.value("chat_id"));
+        const QJsonObject snd = o.value("sender_id").toObject();
+        if (snd.value("@type").toString() == "messageSenderUser" && i64(snd.value("user_id")) == myId_) return;
+        const QString a = o.value("action").toObject().value("@type").toString();
+        QString text;
+        if (a == "chatActionTyping") text = "печатает…";
+        else if (a == "chatActionRecordingVoiceNote" || a == "chatActionRecordingVideoNote") text = "записывает голосовое…";
+        else if (a == "chatActionUploadingPhoto") text = "отправляет фото…";
+        else if (a.startsWith("chatActionUploading")) text = "отправляет файл…";
+        if (text.isEmpty()) typing_.remove(chat); else typing_[chat] = text;
+        emit typingChanged(chat, text);
+        if (!text.isEmpty())
+            QTimer::singleShot(6000, this, [this, chat, text] {      // Telegram не всегда присылает «перестал» — гасим сами
+                if (typing_.value(chat) == text) { typing_.remove(chat); emit typingChanged(chat, QString()); }
+            });
     } else if (t == "updateFile") {
         fileUpdated(o.value("file").toObject());
     }
@@ -506,6 +527,7 @@ MsgInfo Session::parseMessage(const QJsonObject &m) {
     r.pending = st == "messageSendingStatePending";
     r.failed = st == "messageSendingStateFailed";
     r.text = describe(m.value("content").toObject(), &r);
+    r.reactions = reactionText(m.value("interaction_info").toObject());
     return r;
 }
 
@@ -624,6 +646,170 @@ void Session::sendTextAt(const QString &text, qint64 when) {
 void Session::sendReplyText(qint64 replyTo, const QString &text) {
     if (!current_ || text.trimmed().isEmpty()) return;
     sendWithOptions(QJsonObject{{"@type", "inputMessageText"}, {"text", textObj(text.trimmed())}}, {}, replyTo, nullptr);
+}
+
+QString Session::reactionText(const QJsonObject &info) const {
+    const QJsonValue rv = info.value("reactions");
+    const QJsonArray arr = rv.isArray() ? rv.toArray() : rv.toObject().value("reactions").toArray();     // в разных версиях TDLib по-разному
+    QStringList parts;
+    for (const QJsonValue &v : arr) {
+        const QJsonObject r = v.toObject();
+        const QJsonObject ty = r.value("type").toObject();
+        QString e = ty.value("@type").toString() == "reactionTypeEmoji" ? ty.value("emoji").toString() : QStringLiteral("★");
+        const int n = r.value("total_count").toInt();
+        QString one = n > 1 ? e + " " + QString::number(n) : e;
+        parts << (r.value("is_chosen").toBool() ? "[" + one + "]" : one);
+    }
+    return parts.join("  ");
+}
+
+void Session::editMessage(qint64 id, const QString &text) {
+    const QString t = text.trimmed();
+    if (!current_ || !id || t.isEmpty()) return;
+    request({{"@type", "editMessageText"}, {"chat_id", double(current_)}, {"message_id", double(id)},
+             {"input_message_content", QJsonObject{{"@type", "inputMessageText"}, {"text", textObj(t)}}}},
+            [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Не удалось изменить: " + s(r.value("message"))); });
+}
+
+void Session::deleteMessage(qint64 id, bool revoke) {
+    if (!current_ || !id) return;
+    request({{"@type", "deleteMessages"}, {"chat_id", double(current_)}, {"message_ids", QJsonArray{double(id)}}, {"revoke", revoke}},
+            [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Не удалось удалить: " + s(r.value("message"))); });
+}
+
+void Session::forwardMessage(qint64 toChat, qint64 id) {
+    if (!current_ || !toChat || !id) return;
+    request({{"@type", "forwardMessages"}, {"chat_id", double(toChat)}, {"from_chat_id", double(current_)}, {"message_ids", QJsonArray{double(id)}}},
+            [this](const QJsonObject &r) {
+                if (r.value("@type").toString() == "error") emit infoMessage("Не удалось переслать: " + s(r.value("message")));
+                else emit infoMessage("Переслано");
+            });
+}
+
+void Session::pinMessage(qint64 id, bool pin) {
+    if (!current_ || !id) return;
+    QJsonObject req{{"@type", pin ? "pinChatMessage" : "unpinChatMessage"}, {"chat_id", double(current_)}, {"message_id", double(id)}};
+    if (pin) req["disable_notification"] = true;
+    request(req, [this](const QJsonObject &r) {
+        if (r.value("@type").toString() == "error") emit infoMessage("Не получилось: " + s(r.value("message")));
+        else loadPinned();
+    });
+}
+
+void Session::react(qint64 id, const QString &emoji, bool remove) {
+    if (!current_ || !id) return;
+    QJsonObject req{{"@type", remove ? "removeMessageReaction" : "addMessageReaction"}, {"chat_id", double(current_)}, {"message_id", double(id)},
+                    {"reaction_type", QJsonObject{{"@type", "reactionTypeEmoji"}, {"emoji", emoji}}}};
+    if (!remove) { req["is_big"] = false; req["update_recent_reactions"] = true; }
+    request(req, [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Реакция не поставилась: " + s(r.value("message"))); });
+}
+
+void Session::sendTyping() {
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (!current_ || Prefs::i().ghost() || now - lastTypingSent_ < 4) return;      // в режиме «Призрак» «печатает…» не показываем
+    lastTypingSent_ = now;
+    request({{"@type", "sendChatAction"}, {"chat_id", double(current_)}, {"action", QJsonObject{{"@type", "chatActionTyping"}}}});
+}
+
+void Session::setChatPinned(qint64 chat, bool pin) {
+    request({{"@type", "toggleChatIsPinned"}, {"chat_list", QJsonObject{{"@type", "chatListMain"}}}, {"chat_id", double(chat)}, {"is_pinned", pin}},
+            [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Не получилось закрепить: " + s(r.value("message"))); });
+}
+
+void Session::setChatMuted(qint64 chat, bool mute) {
+    QJsonObject ns{{"@type", "chatNotificationSettings"}, {"use_default_mute_for", false}, {"mute_for", mute ? 366 * 86400 : 0},
+                   {"use_default_sound", true}, {"use_default_show_preview", true}, {"use_default_mute_stories", true},
+                   {"use_default_story_sound", true}, {"use_default_show_story_poster", true},
+                   {"use_default_disable_pinned_message_notifications", true}, {"use_default_disable_mention_notifications", true}};
+    request({{"@type", "setChatNotificationSettings"}, {"chat_id", double(chat)}, {"notification_settings", ns}});
+}
+
+void Session::archiveChat(qint64 chat) {
+    request({{"@type", "addChatToList"}, {"chat_id", double(chat)}, {"chat_list", QJsonObject{{"@type", "chatListArchive"}}}});
+}
+
+void Session::markChatUnread(qint64 chat, bool unread) {
+    request({{"@type", "toggleChatIsMarkedAsUnread"}, {"chat_id", double(chat)}, {"is_marked_as_unread", unread}});
+}
+
+void Session::clearHistory(qint64 chat) {
+    request({{"@type", "deleteChatHistory"}, {"chat_id", double(chat)}, {"remove_from_chat_list", false}, {"revoke", false}},
+            [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Не удалось очистить: " + s(r.value("message"))); });
+}
+
+void Session::leaveChat(qint64 chat) {
+    const ChatInfo *c = chats.find(chat);
+    auto done = [this](const QJsonObject &r) { if (r.value("@type").toString() == "error") emit infoMessage("Не получилось: " + s(r.value("message"))); };
+    if (c && (c->kind == "group" || c->kind == "channel")) request({{"@type", "leaveChat"}, {"chat_id", double(chat)}}, done);
+    else request({{"@type", "deleteChatHistory"}, {"chat_id", double(chat)}, {"remove_from_chat_list", true}, {"revoke", false}}, done);
+    if (chat == current_) closeChat();
+}
+
+void Session::openFromChatObject(const QJsonObject &chat) {
+    if (chat.value("@type").toString() != "chat") {
+        emit infoMessage(chat.value("@type").toString() == "error" ? s(chat.value("message")) : QString("Не нашёл такой чат"));
+        return;
+    }
+    parseChat(chat);          // если updateNewChat ещё не пришёл — чат всё равно известен
+    emit openRequested(i64(chat.value("id")));
+}
+
+void Session::findChat(const QString &text) {
+    QString t = text.trimmed();
+    if (t.isEmpty()) return;
+    if (t.contains("t.me/+") || t.contains("t.me/joinchat") || t.contains("telegram.me/joinchat")) {
+        if (!t.startsWith("http")) t = "https://" + t;
+        request({{"@type", "joinChatByInviteLink"}, {"invite_link", t}}, [this](const QJsonObject &r) { openFromChatObject(r); });
+        return;
+    }
+    t.remove(QRegularExpression("^(https?://)?(t|telegram)\\.me/"));
+    t.remove(QRegularExpression("^@"));
+    t = t.section('/', 0, 0).section('?', 0, 0);
+    if (!QRegularExpression("^[A-Za-z][A-Za-z0-9_]{3,31}$").match(t).hasMatch()) { emit infoMessage("Нужно имя вида @name или ссылка t.me/name"); return; }
+    request({{"@type", "searchPublicChat"}, {"username", t}}, [this](const QJsonObject &r) { openFromChatObject(r); });
+}
+
+void Session::openUser(qint64 userId) {
+    request({{"@type", "createPrivateChat"}, {"user_id", double(userId)}, {"force", false}}, [this](const QJsonObject &r) { openFromChatObject(r); });
+}
+
+void Session::openSaved() { if (myId_) openUser(myId_); }
+
+void Session::loadContacts(std::function<void(const QVector<QPair<qint64, QString>> &)> cb) {
+    request({{"@type", "getContacts"}}, [this, cb](const QJsonObject &r) {
+        auto *left = new int(0);
+        auto *out = new QVector<QPair<qint64, QString>>;
+        const QJsonArray ids = r.value("user_ids").toArray();
+        if (ids.isEmpty()) { cb(*out); delete left; delete out; return; }
+        *left = ids.size();
+        for (const QJsonValue &v : ids) {
+            const qint64 uid = i64(v);
+            request({{"@type", "getUser"}, {"user_id", double(uid)}}, [this, uid, left, out, cb](const QJsonObject &u) {
+                learnUser(u);
+                out->push_back({uid, (s(u.value("first_name")) + " " + s(u.value("last_name"))).trimmed()});
+                if (--*left == 0) {
+                    std::sort(out->begin(), out->end(), [](const QPair<qint64, QString> &a, const QPair<qint64, QString> &b) { return a.second.toLower() < b.second.toLower(); });
+                    cb(*out); delete left; delete out;
+                }
+            });
+        }
+    });
+}
+
+void Session::createGroup(const QString &title, const QVector<qint64> &users) {
+    QJsonArray ids;
+    for (qint64 u : users) ids.append(double(u));
+    request({{"@type", "createNewBasicGroupChat"}, {"user_ids", ids}, {"title", title.trimmed()}},
+            [this](const QJsonObject &r) {
+                if (r.value("@type").toString() == "error") emit infoMessage("Не удалось создать группу: " + s(r.value("message")));
+                else if (r.contains("chat_id")) emit openRequested(i64(r.value("chat_id")));      // createdBasicGroupChat
+                else if (r.value("chat").isObject()) openFromChatObject(r.value("chat").toObject());
+            });
+}
+
+void Session::createChannel(const QString &title) {
+    request({{"@type", "createNewSupergroupChat"}, {"title", title.trimmed()}, {"is_channel", true}, {"description", ""}},
+            [this](const QJsonObject &r) { openFromChatObject(r); });
 }
 
 void Session::loadPinned() {

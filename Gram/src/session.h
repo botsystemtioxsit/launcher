@@ -25,6 +25,7 @@ public:
 
     Auth auth() const { return auth_; }
     qint64 currentChat() const { return current_; }
+    qint64 myId() const { return myId_; }
     QString userName(qint64 id) const { return names_.value(id); }
     QString myName() const { return myName_; }
     bool isMock() const { return be_->isMock(); }
@@ -45,6 +46,25 @@ public:
     void setActive(bool active);
     void sendTextAt(const QString &text, qint64 when);            // отправить позже (запланированное сообщение)
     void sendReplyText(qint64 replyTo, const QString &text);      // ответ на сообщение (так админ-инструменты шлют команды боту)
+    // --- обычные действия Telegram
+    void editMessage(qint64 id, const QString &text);
+    void deleteMessage(qint64 id, bool revoke);
+    void forwardMessage(qint64 toChat, qint64 id);
+    void pinMessage(qint64 id, bool pin);
+    void react(qint64 id, const QString &emoji, bool remove);
+    void sendTyping();
+    void setChatPinned(qint64 chat, bool pin);
+    void setChatMuted(qint64 chat, bool mute);
+    void archiveChat(qint64 chat);
+    void markChatUnread(qint64 chat, bool unread);
+    void clearHistory(qint64 chat);
+    void leaveChat(qint64 chat);           // группа и канал — выйти, личный чат — удалить переписку
+    void findChat(const QString &text);    // @имя, t.me/имя или ссылка-приглашение → откроем чат
+    void openSaved();                      // «Избранное»
+    void openUser(qint64 userId);
+    void loadContacts(std::function<void(const QVector<QPair<qint64, QString>> &)> cb);
+    void createGroup(const QString &title, const QVector<qint64> &users);
+    void createChannel(const QString &title);
     void loadPinned();                     // последнее закреплённое — в полосу над перепиской
     void loadPinnedAll();                  // весь список закреплённых
     void downloadPhoto(int fileId);        // фото по нажатию (экономия трафика)
@@ -67,6 +87,8 @@ signals:
     void pinnedBar(qint64 chat, const QString &text);
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
+    void openRequested(qint64 chat);                             // чат нашли или создали — показать
+    void typingChanged(qint64 chat, const QString &text);        // «печатает…» (пусто — перестал)
     void incoming(qint64 chatId, const QString &title, const QString &text, bool muted);   // новое чужое сообщение
 
 private:
@@ -85,6 +107,10 @@ private:
     QSet<int> downloading_;
     CallInfo call_;
     QTimer callTimer_;
+    QHash<qint64, QString> typing_;
+    qint64 lastTypingSent_ = 0;
+    QString reactionText(const QJsonObject &info) const;
+    void openFromChatObject(const QJsonObject &chat);
     void pollCall();
     void applyOnline();
     void sendWithOptions(const QJsonObject &content, const QJsonObject &opts, qint64 replyTo, std::function<void(const QJsonObject &)> cb);

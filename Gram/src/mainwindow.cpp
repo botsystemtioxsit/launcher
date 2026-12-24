@@ -13,6 +13,9 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QDialog>
+#include <QListWidget>
+#include <QDialogButtonBox>
 #include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
@@ -48,6 +51,7 @@ private:
 };
 
 void InputEdit::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Escape) { emit cancel(); return; }
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
         // по умолчанию Enter отправляет, Shift+Enter — новая строка; в настройках можно наоборот: Ctrl+Enter отправляет
         const bool ctrl = e->modifiers() & Qt::ControlModifier, shift = e->modifiers() & Qt::ShiftModifier;
@@ -113,6 +117,14 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         tray_->show();
     }
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
+    connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
+    connect(s_, &Session::typingChanged, this, [this](qint64 chat, const QString &text) {
+        if (chat != s_->currentChat()) return;
+        typingText_ = text;
+        updateHeader(chat);
+    });
+    connect(input_, &InputEdit::cancel, this, &MainWindow::clearCompose);
+    connect(input_, &QPlainTextEdit::textChanged, this, [this] { if (!input_->toPlainText().isEmpty() && !editing_) s_->sendTyping(); });
     if (!startError.isEmpty()) login_->showFatal(startError);
 }
 
@@ -156,6 +168,11 @@ void MainWindow::buildChats() {
     menu->addAction("Закрыть программу", this, &QWidget::close);
     menuBtn->setMenu(menu);
     top->addWidget(menuBtn);
+    auto *newBtn = new QPushButton("✎");
+    newBtn->setObjectName("icon");
+    newBtn->setToolTip("Новый чат: найти по @имени, контакты, группа, канал, Избранное");
+    connect(newBtn, &QPushButton::clicked, this, [this, newBtn] { newChatMenu(newBtn); });
+    top->addWidget(newBtn);
     search_ = new QLineEdit;
     search_->setPlaceholderText("/ поиск");
     top->addWidget(search_, 1);
@@ -306,6 +323,21 @@ void MainWindow::buildChats() {
     bl->addWidget(input_, 1);
     bl->addWidget(laterBtn_);
     bl->addWidget(sendBtn_);
+    replyBar_ = new QWidget;
+    replyBar_->setObjectName("inputBar");
+    replyBar_->setAttribute(Qt::WA_StyledBackground, true);
+    auto *rl = new QHBoxLayout(replyBar_);
+    rl->setContentsMargins(16, 6, 12, 6);
+    replyLbl_ = new QLabel;
+    replyLbl_->setObjectName("muted");
+    auto *replyX = new QPushButton("✕");
+    replyX->setObjectName("icon");
+    replyX->setToolTip("Отменить (Esc)");
+    connect(replyX, &QPushButton::clicked, this, &MainWindow::clearCompose);
+    rl->addWidget(replyLbl_, 1);
+    rl->addWidget(replyX);
+    replyBar_->hide();
+    pl->addWidget(replyBar_);
     pl->addWidget(bar);
     right_->addWidget(panel);
     h->addWidget(right_, 1);
@@ -315,17 +347,7 @@ void MainWindow::buildChats() {
         if (!cur.isValid()) return;
         const ChatInfo c = cur.data(ChatModel::InfoRole).value<ChatInfo>();
         if (c.id == s_->currentChat()) return;
-        saveDraft();
-        bubbles_->setGroup(c.kind == "group" || c.kind == "channel");
-        updateHeader(c.id);
-        right_->setCurrentIndex(1);
-        pinBar_->hide();
-        shownChat_ = c.id;
-        s_->openChat(c.id);
-        input_->setPlainText(Prefs::i().draft(c.id));
-        input_->moveCursor(QTextCursor::End);
-        refreshExtras();
-        input_->setFocus();
+        openChatId(c.id);
     });
     connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] {      // после пересортировки оставляем открытый чат выбранным
         const int r = s_->chats.rowOf(s_->currentChat());
@@ -372,6 +394,37 @@ void MainWindow::buildChats() {
     connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] { refreshExtras(); });
 }
 
+void MainWindow::openChatId(qint64 id) {
+    const ChatInfo *c = s_->chats.find(id);
+    if (!c) return;
+    saveDraft();
+    clearCompose();
+    bubbles_->setGroup(c->kind == "group" || c->kind == "channel");
+    typingText_.clear();
+    updateHeader(id);
+    right_->setCurrentIndex(1);
+    pinBar_->hide();
+    shownChat_ = id;
+    s_->openChat(id);
+    input_->setPlainText(Prefs::i().draft(id));
+    input_->moveCursor(QTextCursor::End);
+    refreshExtras();
+    input_->setFocus();
+}
+
+void MainWindow::showCompose(const QString &label) {
+    replyLbl_->setText(QFontMetrics(replyLbl_->font()).elidedText(label, Qt::ElideRight, 560));
+    replyBar_->show();
+    input_->setFocus();
+}
+
+void MainWindow::clearCompose() {
+    const bool wasEdit = editing_ != 0;
+    replyTo_ = editing_ = 0;
+    if (replyBar_) replyBar_->hide();
+    if (wasEdit) input_->clear();
+}
+
 void MainWindow::updateHeader(qint64 id) {
     ChatInfo *c = s_->chats.find(id);
     if (!c) return;
@@ -379,6 +432,7 @@ void MainWindow::updateHeader(qint64 id) {
     if (!c->photoPath.isEmpty()) photo.load(c->photoPath);
     hdrAvatar_->setPixmap(Theme::avatar(c->title, c->id, 40, photo, c->online));
     hdrTitle_->setText("<span style='color:#F5C542'>/</span> " + c->title.toHtmlEscaped());
+    if (id == s_->currentChat() && !typingText_.isEmpty()) { hdrSub_->setText(typingText_); return; }
     hdrSub_->setText(c->online ? "в сети" : c->kind == "channel" ? "канал" : c->kind == "group" ? "группа" : c->kind == "secret" ? "секретный чат" : "личная переписка");
 }
 
@@ -397,6 +451,8 @@ void MainWindow::updateInputHeight() {
 void MainWindow::doSend() {
     const QString t = input_->toPlainText().trimmed();
     if (t.isEmpty()) return;
+    if (editing_) { s_->editMessage(editing_, t); editing_ = 0; replyBar_->hide(); input_->clear(); return; }
+    if (replyTo_) { s_->sendReplyText(replyTo_, t); replyTo_ = 0; replyBar_->hide(); input_->clear(); return; }
     s_->sendText(t);
     input_->clear();
 }
@@ -567,11 +623,36 @@ void MainWindow::chatMenu(const QPoint &pos) {
     if (!i.isValid()) return;
     const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
     QMenu menu;
+    QAction *pinA = menu.addAction(c.pinned ? "Открепить" : "Закрепить");
+    QAction *muteA = menu.addAction(c.muted ? "Включить звук" : "Заглушить");
+    QAction *unreadA = menu.addAction(c.unread > 0 ? "Отметить прочитанным" : "Отметить непрочитанным");
+    QAction *archA = menu.addAction("В архив");
+    menu.addSeparator();
+    QAction *clearA = menu.addAction("Очистить историю");
+    QAction *leaveA = menu.addAction(c.kind == "group" || c.kind == "channel" ? "Покинуть" : "Удалить чат");
+    menu.addSeparator();
     QAction *hide = nullptr, *unhide = nullptr;
     if (Prefs::i().isHidden(c.id)) unhide = menu.addAction("Вернуть из скрытых");
     else hide = menu.addAction("Скрыть чат (по коду)");
     QAction *chosen = menu.exec(chatList_->viewport()->mapToGlobal(pos));
     if (!chosen) return;
+    if (chosen == pinA) { s_->setChatPinned(c.id, !c.pinned); return; }
+    if (chosen == muteA) { s_->setChatMuted(c.id, !c.muted); return; }
+    if (chosen == unreadA) {
+        if (c.unread > 0) { if (c.id == s_->currentChat()) s_->markReadNow(); else s_->markChatUnread(c.id, false); }
+        else s_->markChatUnread(c.id, true);
+        return;
+    }
+    if (chosen == archA) { s_->archiveChat(c.id); return; }
+    if (chosen == clearA) {
+        if (QMessageBox::question(this, "Очистить историю", "Очистить историю этого чата у вас?") == QMessageBox::Yes) s_->clearHistory(c.id);
+        return;
+    }
+    if (chosen == leaveA) {
+        if (QMessageBox::question(this, c.kind == "group" || c.kind == "channel" ? "Покинуть" : "Удалить чат",
+                QString("%1 «%2»?").arg(c.kind == "group" || c.kind == "channel" ? "Покинуть" : "Удалить чат").arg(c.title)) == QMessageBox::Yes) s_->leaveChat(c.id);
+        return;
+    }
     if (chosen == hide) {
         if (!Prefs::i().hasCode()) {
             bool ok = false;
@@ -589,13 +670,35 @@ void MainWindow::chatMenu(const QPoint &pos) {
     }
 }
 
+void MainWindow::forwardTo(const MsgInfo &m) {
+    QVector<ChatInfo> list = s_->chats.snapshot();
+    QStringList names;
+    for (const ChatInfo &c : list) names << c.title;
+    if (names.isEmpty()) return;
+    bool ok = false;
+    const QString pick = QInputDialog::getItem(this, "Переслать", "Куда переслать сообщение:", names, 0, false, &ok);
+    if (!ok) return;
+    const int i = names.indexOf(pick);
+    if (i >= 0) s_->forwardMessage(list[i].id, m.id);
+}
+
 void MainWindow::messageMenu(const QPoint &pos) {
     const QModelIndex i = msgView_->indexAt(pos);
     if (!i.isValid()) return;
     const MsgInfo m = i.data(MessageModel::InfoRole).value<MsgInfo>();
     ChatInfo *c = s_->chats.find(s_->currentChat());
     QMenu menu;
+    QAction *reply = menu.addAction("Ответить");
     QAction *copy = menu.addAction("Копировать текст");
+    QAction *edit = (m.out && !m.pending && !m.failed && !m.photoId) ? menu.addAction("Изменить") : nullptr;
+    QAction *fwd = menu.addAction("Переслать…");
+    QAction *pin = menu.addAction("Закрепить");
+    QAction *unpin = menu.addAction("Открепить");
+    QAction *del = menu.addAction(m.out ? "Удалить у всех" : "Удалить");
+    QMenu *rm = menu.addMenu("Реакция");
+    static const char *emo[] = {"👍", "❤", "😂", "😮", "😢", "🔥", "👎"};
+    QVector<QPair<QAction *, QString>> reacts;
+    for (const char *e : emo) reacts.push_back({rm->addAction(QString::fromUtf8(e)), QString::fromUtf8(e)});
     struct Tool { const char *title; const char *cmd; bool confirm; };
     static const Tool tools[] = {
         {"Мут на 10 минут", "/mute 10", false}, {"Мут на час", "/mute 1h", false}, {"Мут на сутки", "/mute 1d", false},
@@ -605,18 +708,97 @@ void MainWindow::messageMenu(const QPoint &pos) {
     if (c && c->kind == "group" && !m.out) {
         menu.addSeparator();
         QMenu *sub = menu.addMenu("🛡 Админ-инструменты (бот)");
-        sub->setToolTip("Команды боту «Терминал» ответом на это сообщение. Сработают, если вы администратор чата и бот включён (/admin_on).");
+        sub->setToolTip("Команды боту «Терминал» ответом на это сообщение. Сработают, если вы администратор чата.");
         for (const Tool &t : tools) acts.push_back({sub->addAction(QString::fromUtf8(t.title)), &t});
     }
     QAction *pick = menu.exec(msgView_->viewport()->mapToGlobal(pos));
     if (!pick) return;
     if (pick == copy) { QApplication::clipboard()->setText(m.text); return; }
+    if (pick == reply) {
+        clearCompose();
+        replyTo_ = m.id;
+        showCompose("Ответ: " + m.text.left(80).replace('\n', ' '));
+        return;
+    }
+    if (pick == edit) {
+        clearCompose();
+        editing_ = m.id;
+        input_->setPlainText(m.text);
+        input_->moveCursor(QTextCursor::End);
+        showCompose("Изменение сообщения — Enter сохранит, Esc отменит");
+        return;
+    }
+    if (pick == fwd) { forwardTo(m); return; }
+    if (pick == pin) { s_->pinMessage(m.id, true); return; }
+    if (pick == unpin) { s_->pinMessage(m.id, false); return; }
+    if (pick == del) {
+        if (QMessageBox::question(this, "Удалить сообщение", m.out ? "Удалить это сообщение у всех?" : "Удалить это сообщение?") == QMessageBox::Yes)
+            s_->deleteMessage(m.id, m.out);
+        return;
+    }
+    for (const auto &r : reacts)
+        if (r.first == pick) { s_->react(m.id, r.second, m.reactions.contains("[" + r.second)); return; }
     for (const auto &a : acts) {
         if (a.first != pick) continue;
         if (a.second->confirm && QMessageBox::question(this, "Админ-инструменты",
                 QString("Отправить боту команду %1 в ответ на это сообщение?").arg(a.second->cmd)) != QMessageBox::Yes) return;
         s_->sendReplyText(m.id, a.second->cmd);
         statusBar()->showMessage(QString("Команда %1 отправлена боту в чат").arg(a.second->cmd), 5000);
+    }
+}
+
+void MainWindow::newChatMenu(QWidget *anchor) {
+    QMenu menu;
+    QAction *find = menu.addAction("Найти по @имени или ссылке…");
+    QAction *contacts = menu.addAction("Контакты…");
+    QAction *saved = menu.addAction("Избранное");
+    menu.addSeparator();
+    QAction *group = menu.addAction("Новая группа…");
+    QAction *channel = menu.addAction("Новый канал…");
+    QAction *pick = menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
+    if (!pick) return;
+    if (pick == saved) { s_->openSaved(); return; }
+    if (pick == find) {
+        bool ok = false;
+        const QString t = QInputDialog::getText(this, "Найти", "@имя, ссылка t.me/имя или ссылка-приглашение:", QLineEdit::Normal, QString(), &ok);
+        if (ok) s_->findChat(t);
+        return;
+    }
+    if (pick == channel) {
+        bool ok = false;
+        const QString t = QInputDialog::getText(this, "Новый канал", "Название канала:", QLineEdit::Normal, QString(), &ok);
+        if (ok && !t.trimmed().isEmpty()) s_->createChannel(t);
+        return;
+    }
+    const bool forGroup = pick == group;
+    if (forGroup || pick == contacts) {
+        QString title;
+        if (forGroup) {
+            bool ok = false;
+            title = QInputDialog::getText(this, "Новая группа", "Название группы:", QLineEdit::Normal, QString(), &ok);
+            if (!ok || title.trimmed().isEmpty()) return;
+        }
+        s_->loadContacts([this, forGroup, title](const QVector<QPair<qint64, QString>> &people) {
+            if (people.isEmpty()) { QMessageBox::information(this, "Контакты", "В контактах пока никого нет."); return; }
+            QDialog d(this);
+            d.setWindowTitle(forGroup ? "Кого добавить в группу" : "Контакты");
+            d.resize(380, 460);
+            auto *l = new QVBoxLayout(&d);
+            auto *list = new QListWidget;
+            list->setSelectionMode(forGroup ? QAbstractItemView::MultiSelection : QAbstractItemView::SingleSelection);
+            for (const auto &p : people) { auto *it = new QListWidgetItem(p.second.isEmpty() ? QString("без имени") : p.second); it->setData(Qt::UserRole, double(p.first)); list->addItem(it); }
+            l->addWidget(list, 1);
+            auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+            l->addWidget(bb);
+            connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+            connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+            connect(list, &QListWidget::itemDoubleClicked, &d, [&d, forGroup] { if (!forGroup) d.accept(); });
+            if (d.exec() != QDialog::Accepted) return;
+            QVector<qint64> ids;
+            for (QListWidgetItem *it : list->selectedItems()) ids.push_back(qint64(it->data(Qt::UserRole).toDouble()));
+            if (ids.isEmpty()) return;
+            if (forGroup) s_->createGroup(title, ids); else s_->openUser(ids.first());
+        });
     }
 }
 
@@ -659,6 +841,16 @@ void MainWindow::runShots(const QString &dir) {
                 d.grab().save(dir + "/9-switcher.png");
                 printf("снимок 9-switcher.png\n");
                 d.close();            }
+            {   // ответ на сообщение и «печатает…» в шапке
+                replyTo_ = 1;
+                showCompose("Ответ: Привет! Проверка отправки");
+                typingText_ = "печатает…";
+                updateHeader(s_->currentChat());
+                QEventLoop w2; QTimer::singleShot(200, &w2, &QEventLoop::quit); w2.exec();
+                grab().save(dir + "/9c-reply-typing.png");
+                printf("снимок 9c-reply-typing.png\n");
+                typingText_.clear(); updateHeader(s_->currentChat()); clearCompose();
+            }
             {   // окно выбора файла (раньше было белым с белым текстом)
                 QFileDialog fd(this, "Отправить файл или фото");
                 fd.setOption(QFileDialog::DontUseNativeDialog);

@@ -62,7 +62,8 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
     L.textH = tr.height();
     const QString tm = QDateTime::fromSecsSinceEpoch(m.date).toString("HH:mm") + (m.out ? "  ✓" : "");
     const int timeW = fm.horizontalAdvance(tm) + 4;
-    int w = qMax(qMax(tr.width(), L.imgW), qMax(timeW, L.senderH ? QFontMetrics(nf).horizontalAdvance(m.senderName) : 0));
+    const int reactW = m.reactions.isEmpty() ? 0 : fm.horizontalAdvance(m.reactions) + 14;
+    int w = qMax(qMax(tr.width(), L.imgW), qMax(timeW + reactW, L.senderH ? QFontMetrics(nf).horizontalAdvance(m.senderName) : 0));
     L.w = w + 2 * kPad;
     L.h = L.senderH + (L.imgH ? L.imgH + kGap : 0) + (L.textH ? L.textH + kGap : 0) + fm.height() - 2 + 2 * kPad - 4;
     return L;
@@ -167,6 +168,11 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     p->setFont(sf);
     p->setPen(mc);
     p->drawText(QRect(bub.left() + kPad, bub.bottom() - kPad - 12, L.w - 2 * kPad, 16), Qt::AlignRight | Qt::AlignVCenter, tm + mark);
+    if (!m.reactions.isEmpty()) {
+        p->setFont(opt.font);
+        p->setPen(Theme::accent());
+        p->drawText(QRect(bub.left() + kPad, bub.bottom() - kPad - 14, L.w - 2 * kPad, 18), Qt::AlignLeft | Qt::AlignVCenter, m.reactions);
+    }
     p->restore();
 }
 
