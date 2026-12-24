@@ -6,7 +6,8 @@
    сообщения у вас на экране прочитанными выглядят, у собеседника остаются непрочитанными.
 Чего НЕ делает: не скрывает «в сети» (это отдельный запрос из сетевого слоя на C++, трогать его
 без проверки на телефоне рискованно) — в README и в интерфейсе об этом сказано честно.
-Включатель — настройка `gm_ghost` в общих настройках приложения (по умолчанию выключено).
+Включатель — настройка `gm_ghost` (по умолчанию выключено); переключатель «Режим Призрак» стоит в
+Настройки → Конфиденциальность (последняя строка, рядом с «Предпросмотр ссылок в секретных чатах»).
 """
 import pathlib
 
@@ -52,4 +53,24 @@ def apply(R, log):
         'private void completeReadTask(ReadTask task) {\n',
         'private void completeReadTask(ReadTask task) {\n'
         '        if (GhostMode.enabled()) {\n            return;\n        }\n', log)
-    log('режим «Призрак»: нет «печатает…» и отметки «прочитано» (включатель gm_ghost)')
+    ui = R / 'TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java'
+    _rw(ui, 'package org.telegram.ui;\n', 'package org.telegram.ui;\n\nimport org.telegram.messenger.GhostMode;\n', log)
+    _rw(ui, '    private int secretWebpageRow;\n', '    private int secretWebpageRow;\n    private int ghostModeRow;\n', log)
+    _rw(ui, '        secretWebpageRow = rowCount++;\n        secretDetailRow = rowCount++;\n',
+        '        secretWebpageRow = rowCount++;\n        ghostModeRow = rowCount++;\n        secretDetailRow = rowCount++;\n', log)
+    _rw(ui, '            } else if (position == secretWebpageRow) {\n                if (getMessagesController().secretWebpagePreview == 1) {\n',
+        '            } else if (position == ghostModeRow) {\n'
+        '                GhostMode.set(!GhostMode.enabled());\n'
+        '                if (view instanceof TextCheckCell) {\n'
+        '                    ((TextCheckCell) view).setChecked(GhostMode.enabled());\n'
+        '                }\n'
+        '            } else if (position == secretWebpageRow) {\n                if (getMessagesController().secretWebpagePreview == 1) {\n', log)
+    _rw(ui, '|| position == secretWebpageRow || position == webSessionsRow',
+        '|| position == secretWebpageRow || position == ghostModeRow || position == webSessionsRow', log)
+    _rw(ui, '                    if (position == secretWebpageRow) {\n                        textCheckCell.setTextAndCheck(',
+        '                    if (position == ghostModeRow) {\n'
+        '                        textCheckCell.setTextAndCheck("Режим «Призрак»: без «печатает…» и «прочитано»", GhostMode.enabled(), false);\n'
+        '                    } else if (position == secretWebpageRow) {\n                        textCheckCell.setTextAndCheck(', log)
+    _rw(ui, '} else if (position == secretWebpageRow || position == contactsSyncRow || position == contactsSuggestRow || position == newChatsRow) {\n                return 3;',
+        '} else if (position == secretWebpageRow || position == ghostModeRow || position == contactsSyncRow || position == contactsSuggestRow || position == newChatsRow) {\n                return 3;', log)
+    log('режим «Призрак»: нет «печатает…» и отметки «прочитано»; переключатель в Конфиденциальности (gm_ghost)')
