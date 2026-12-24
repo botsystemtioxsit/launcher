@@ -1,0 +1,56 @@
+#include "mainwindow.h"
+#include "mockbackend.h"
+#include "tdbackend.h"
+#include "theme.h"
+#include <QApplication>
+#include <QDir>
+#include <QFont>
+#include <QTimer>
+
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i)
+        if (QByteArray(argv[i]) == "--selftest-td" && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    app.setOrganizationName("GhostShell");
+    app.setApplicationName("GhostShellGram");
+    app.setApplicationVersion(GSG_VERSION);
+    app.setStyleSheet(Theme::styleSheet());
+    bool mock = false, selftestTd = false;
+    QString shots;
+    const QStringList args = app.arguments();
+    for (int i = 1; i < args.size(); ++i) {
+        if (args[i] == "--version") { printf("%s\n", GSG_VERSION); return 0; }
+        if (args[i] == "--mock") mock = true;
+        if (args[i] == "--selftest-td") selftestTd = true;
+        if (args[i] == "--shots" && i + 1 < args.size()) { shots = args[++i]; mock = true; }
+    }
+    QString err;
+    if (selftestTd) {   // проверка сборки: tdjson находится, открывается и TDLib доходит до «введите номер» (сеть не нужна)
+        TdBackend td;
+        if (!td.load(&err)) { fprintf(stderr, "tdjson: %s\n", qPrintable(err)); return 2; }
+        Session probe(&td);
+        int rc = 3;
+        QObject::connect(&probe, &Session::authChanged, &app, [&](int a, const QString &) {
+            if (a == Session::WaitPhone) { printf("TDLib отвечает: ждёт номер телефона\n"); rc = 0; app.quit(); }
+            if (a == Session::NeedKeys) { printf("TDLib загружен, но ключей api_id/api_hash нет\n"); rc = 0; app.quit(); }
+        });
+        QTimer::singleShot(40000, &app, [&] { fprintf(stderr, "TDLib не ответил за 40 секунд\n"); app.quit(); });
+        app.exec();
+        td.shutdown();
+        return rc;
+    }
+    Backend *be = nullptr;
+    if (mock) {
+        be = new MockBackend;
+    } else {
+        auto *td = new TdBackend;
+        if (!td->load(&err)) { delete td; td = nullptr; }
+        be = td;
+    }
+    Session *session = new Session(be ? be : static_cast<Backend *>(new MockBackend));
+    MainWindow w(session, be ? QString() : err);
+    w.show();
+    if (!shots.isEmpty()) { QDir().mkpath(shots); w.runShots(shots); }
+    const int rc = app.exec();
+    return rc;
+}

@@ -1,0 +1,165 @@
+#include "mockbackend.h"
+#include "session.h"
+#include <QDateTime>
+#include <QImage>
+#include <QJsonArray>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QTimer>
+
+MockBackend::MockBackend(QObject *parent) : Backend(parent) {
+    QImage img(640, 400, QImage::Format_RGB32);
+    QPainter p(&img);
+    QLinearGradient g(0, 0, 640, 400);
+    g.setColorAt(0, QColor("#8B5CF6"));
+    g.setColorAt(1, QColor("#F5C542"));
+    p.fillRect(img.rect(), g);
+    p.setPen(QColor("#12071F"));
+    QFont f;
+    f.setPixelSize(54);
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(img.rect(), Qt::AlignCenter, "Пробное фото");
+    p.end();
+    photoPath_ = Session::dataDir() + "/mock-photo.png";
+    img.save(photoPath_);
+    QTimer::singleShot(30, this, [this] {
+        emit received({{"@type", "updateAuthorizationState"}, {"authorization_state", QJsonObject{{"@type", "authorizationStateWaitTdlibParameters"}}}});
+    });
+}
+
+void MockBackend::later(int ms, const QJsonObject &o) {
+    QTimer::singleShot(ms, this, [this, o] { emit received(o); });
+}
+
+void MockBackend::reply(const QJsonObject &req, QJsonObject res) {
+    if (req.contains("@extra")) res["@extra"] = req.value("@extra");
+    QTimer::singleShot(5, this, [this, res] { emit received(res); });
+}
+
+static QJsonObject authState(const QString &t, const QJsonObject &extra = {}) {
+    QJsonObject s = extra;
+    s["@type"] = t;
+    return {{"@type", "updateAuthorizationState"}, {"authorization_state", s}};
+}
+
+QJsonObject MockBackend::message(qint64 chatId, qint64 id, bool out, qint64 date, const QString &text, qint64 user) {
+    return {{"@type", "message"}, {"id", double(id)}, {"chat_id", double(chatId)},
+            {"sender_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", double(out ? 100 : user)}}},
+            {"is_outgoing", out}, {"date", double(date)},
+            {"content", QJsonObject{{"@type", "messageText"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", text}}}}}};
+}
+
+QJsonObject MockBackend::chat(qint64 id, const QString &title, const QString &type, const QString &last, qint64 date, int unread, qint64 order, bool out) {
+    QJsonObject ty;
+    if (type == "user") ty = {{"@type", "chatTypePrivate"}, {"user_id", double(id)}};
+    else if (type == "channel") ty = {{"@type", "chatTypeSupergroup"}, {"supergroup_id", double(id)}, {"is_channel", true}};
+    else ty = {{"@type", "chatTypeSupergroup"}, {"supergroup_id", double(id)}, {"is_channel", false}};
+    QJsonObject c{{"@type", "chat"}, {"id", double(id)}, {"type", ty}, {"title", title}, {"unread_count", unread},
+                  {"notification_settings", QJsonObject{{"mute_for", type == "channel" ? 100000 : 0}}},
+                  {"last_message", message(id, nextId_ += 1048576, out, date, last, id)},
+                  {"positions", QJsonArray{QJsonObject{{"@type", "chatPosition"}, {"list", QJsonObject{{"@type", "chatListMain"}}}, {"order", QString::number(order)}, {"is_pinned", false}}}}};
+    return {{"@type", "updateNewChat"}, {"chat", c}};
+}
+
+QJsonObject MockBackend::history(qint64 chatId) {
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QJsonArray arr;
+    struct Row { int minsAgo; bool out; const char *text; };
+    const Row rows[] = {
+        {60 * 30, false, "Привет! Ты видел новую версию лаунчера?"},
+        {60 * 29, true, "Да, уже поставил. Очередь обновлений удобная."},
+        {60 * 28, false, "А кольцо с процентами при запуске нравится?"},
+        {60 * 28 - 2, true, "Очень. Только хочется ещё тёмную тему для чата 🙂"},
+        {60 * 5, false, "Смотри, какая картинка получилась:"},
+        {60 * 4, false, "Длинное сообщение, чтобы проверить перенос строк: Ghost Shell Gram — лёгкий клиент Telegram без историй, Premium и стикерных магазинов. Только переписка."},
+        {60 * 2, true, "Отлично, жду первую настоящую проверку."},
+        {20, false, "Принято."},
+    };
+    const int n = int(sizeof(rows) / sizeof(rows[0]));
+    for (int i = n - 1; i >= 0; --i) {
+        QJsonObject m = message(chatId, 5000LL * 1048576 + i * 1048576, rows[i].out, now - rows[i].minsAgo * 1, QString::fromUtf8(rows[i].text), chatId);
+        if (i == 4) {   // фото
+            m["content"] = QJsonObject{{"@type", "messagePhoto"}, {"caption", QJsonObject{{"text", "Пробное фото"}}},
+                {"photo", QJsonObject{{"sizes", QJsonArray{QJsonObject{{"type", "m"}, {"width", 640}, {"height", 400},
+                    {"photo", QJsonObject{{"id", 77}, {"size", 1}, {"local", QJsonObject{{"path", photoPath_}, {"is_downloading_completed", true}}}}}}}}}}};
+        }
+        arr.append(m);
+    }
+    // вчерашнее сообщение для разделителя дней
+    arr.append(message(chatId, 4000LL * 1048576, false, now - 86400 - 3600, "Вчерашнее сообщение", chatId));
+    return {{"@type", "messages"}, {"total_count", arr.size()}, {"messages", arr}};
+}
+
+void MockBackend::send(const QJsonObject &req) {
+    const QString t = req.value("@type").toString();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (t == "setTdlibParameters") {
+        reply(req, {{"@type", "ok"}});
+        later(120, authState("authorizationStateWaitPhoneNumber"));
+    } else if (t == "setAuthenticationPhoneNumber") {
+        reply(req, {{"@type", "ok"}});
+        later(250, authState("authorizationStateWaitCode", {{"code_info", QJsonObject{{"phone_number", req.value("phone_number")}, {"type", QJsonObject{{"@type", "authenticationCodeTypeTelegramMessage"}}}}}}));
+    } else if (t == "checkAuthenticationCode") {
+        const QString c = req.value("code").toString();
+        if (c == "12345") {
+            reply(req, {{"@type", "ok"}});
+            later(150, authState("authorizationStateReady"));
+        } else if (c == "11111") {
+            reply(req, {{"@type", "ok"}});
+            later(150, authState("authorizationStateWaitPassword", {{"password_hint", "кличка первой собаки"}}));
+        } else {
+            reply(req, {{"@type", "error"}, {"code", 400}, {"message", "PHONE_CODE_INVALID"}});
+        }
+    } else if (t == "checkAuthenticationPassword") {
+        if (req.value("password").toString() == "pass") {
+            reply(req, {{"@type", "ok"}});
+            later(150, authState("authorizationStateReady"));
+        } else {
+            reply(req, {{"@type", "error"}, {"code", 400}, {"message", "PASSWORD_HASH_INVALID"}});
+        }
+    } else if (t == "getMe") {
+        reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", ""}});
+    } else if (t == "getUser") {
+        reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""}});
+    } else if (t == "loadChats") {
+        reply(req, {{"@type", "ok"}});
+        struct C { qint64 id; const char *title; const char *type; const char *last; int mins; int unread; };
+        const C cs[] = {
+            {1, "Ghost Shell · админы", "group", "Запись за 07:00 пришла одним файлом", 3, 4},
+            {2, "Мама", "user", "Не забудь позвонить вечером", 25, 1},
+            {3, "Chat Accounts · новости", "channel", "Вышла версия 2.8.0", 90, 12},
+            {4, "Тролль-Баттл", "group", "Кто сегодня играет?", 600, 0},
+            {5, "Саша Д.", "user", "ок, договорились", 1500, 0},
+            {6, "Работа", "group", "Релиз перенесли на пятницу", 3000, 0},
+            {7, "Сохранённое", "user", "ссылка на инструкцию", 9000, 0},
+        };
+        int k = 0;
+        for (const C &c : cs) {
+            const qint64 order = 9000000000000LL - c.mins * 1000 + (7 - k);
+            later(10 + 8 * k, chat(c.id, QString::fromUtf8(c.title), c.type, QString::fromUtf8(c.last), now - c.mins * 60, c.unread, order, c.id == 5));
+            ++k;
+        }
+    } else if (t == "getChatHistory") {
+        if (req.value("from_message_id").toDouble() > 0) reply(req, {{"@type", "messages"}, {"total_count", 0}, {"messages", QJsonArray()}});
+        else reply(req, history(qint64(req.value("chat_id").toDouble())));
+    } else if (t == "sendMessage") {
+        const qint64 cid = qint64(req.value("chat_id").toDouble());
+        const QString text = req.value("input_message_content").toObject().value("text").toObject().value("text").toString();
+        const qint64 tmpId = nextId_ += 1048576;
+        QJsonObject m = message(cid, tmpId, true, now, text.isEmpty() ? QString("Файл") : text);
+        m["sending_state"] = QJsonObject{{"@type", "messageSendingStatePending"}};
+        reply(req, m);
+        later(20, {{"@type", "updateNewMessage"}, {"message", m}});
+        QJsonObject ok = message(cid, tmpId + 5 * 1048576, true, now, text.isEmpty() ? QString("Файл") : text);
+        later(500, {{"@type", "updateMessageSendSucceeded"}, {"message", ok}, {"old_message_id", double(tmpId)}});
+        QJsonObject in = message(cid, tmpId + 9 * 1048576, false, now + 1, "Принято 👍", cid);
+        later(1400, {{"@type", "updateNewMessage"}, {"message", in}});
+    } else if (t == "logOut") {
+        reply(req, {{"@type", "ok"}});
+        later(100, authState("authorizationStateLoggingOut"));
+        later(200, authState("authorizationStateWaitPhoneNumber"));
+    } else {
+        reply(req, {{"@type", "ok"}});
+    }
+}
