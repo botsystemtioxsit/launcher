@@ -21,6 +21,10 @@
         "tag": "android-latest",
         "asset": "troll-battle.apk",
         "package": "com.tioxsit.trollbattle.icontest"
+      },
+      "linux": {
+        "repo": "index.html",
+        "yml": true
       }
     },
     {
@@ -231,6 +235,11 @@
         "tag": "world-domination-latest",
         "asset": "WorldDomination.exe",
         "name": "Мировое господство"
+      },
+      "linux": {
+        "repo": "launcher",
+        "tag": "world-domination-latest",
+        "asset": "WorldDomination.AppImage"
       }
     },
     {

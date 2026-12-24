@@ -667,7 +667,7 @@ public partial class MainWindow : Window
         BrowserPluginList.Children.Add(tilesB);
         foreach (var p in browserInfos) tilesB.Children.Add(BrowserPluginCard(p));
         // Расширения, которые лаунчер сам не ставит (zip по ссылке), лежат здесь же, а не среди приложений
-        foreach (var d in Catalog.Downloads.Where(x => x.Os.Contains("windows") && Catalog.IsExtension(x))) tilesB.Children.Add(DownloadCard(d));
+        foreach (var d in Catalog.Downloads.Where(x => Catalog.IsExtension(x))) tilesB.Children.Add(DownloadCard(d));
     }
 
     UIElement BrowserPluginCard(BrowserPluginInfo p)
@@ -869,11 +869,11 @@ public partial class MainWindow : Window
         var tilesA = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var a in apps.Where(x => x.Allowed)) tilesA.Children.Add(AppCard(a));
         AppList.Children.Add(tilesA);
-        var downloads = Catalog.Downloads.Where(d => d.Os.Contains("windows") && !Catalog.IsExtension(d)).ToArray();
+        var downloads = Catalog.Downloads.Where(d => !Catalog.IsExtension(d)).OrderBy(d => d.Os.Contains("windows") ? 0 : 1).ToArray();   // всё, что есть в каталоге: и для Windows, и для телефона, и для Linux
         if (downloads.Length > 0)
         {
             AppList.Children.Add(new TextBlock { Text = "ДОПОЛНИТЕЛЬНО", FontFamily = (FontFamily)FindResource("Mono"), FontWeight = FontWeights.Bold, Foreground = Res("Accent2"), Margin = new Thickness(0, 14, 0, 4) });
-            AppList.Children.Add(new TextBlock { Text = "Эти программы лаунчер сам не ставит — он даёт файл для скачивания.", Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 10) });
+            AppList.Children.Add(new TextBlock { Text = "Эти программы лаунчер сам не ставит — он даёт файл для скачивания. Часть из них для других систем (Android, Linux): на этом компьютере они не заработают, файл нужен, чтобы перенести его на нужное устройство.", Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 10) });
             var tilesD = new WrapPanel { Orientation = Orientation.Horizontal };
             foreach (var d in downloads) tilesD.Children.Add(DownloadCard(d));
             AppList.Children.Add(tilesD);
