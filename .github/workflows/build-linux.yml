@@ -36,6 +36,7 @@ jobs:
         run: |
           mkdir -p linux-shots
           xvfb-run -a -s "-screen 0 800x600x24" /usr/bin/python3 tests/linux/gui_shot.py linux-shots
+          xvfb-run -a -s "-screen 0 1100x740x24" /usr/bin/python3 tests/linux/gui_shot_accounts.py linux-shots
           ls -la linux-shots
 
       - uses: actions/upload-artifact@v4

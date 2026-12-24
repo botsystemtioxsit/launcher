@@ -16,6 +16,9 @@ class Fake:
     launcher_tar = b""
     launcher_sha = ""
     corrupt_app = False
+    db = {}         # узлы «базы» для проверок входа: путь без .json → значение
+    gw = []         # что пришло на «Worker»: (путь, тело)
+    emails = {}     # почта → номер аккаунта (ответ /email/lookup)
     files = {}      # путь → байты: произвольные файлы «релизов» и каталога для проверок программ и расширений
 
 
@@ -44,10 +47,48 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else b""
+
+    def _db_key(self):
+        return self.path[len("/__db/"):].rsplit(".json", 1)[0]
+
+    def do_POST(self):
+        p = self.path
+        raw = self._body()
+        if p.startswith("/__gw/"):
+            body = json.loads(raw or b"{}")
+            Fake.gw.append((p[len("/__gw"):], body))
+            if p == "/__gw/email/lookup":
+                if Fake.emails.get("__429"):
+                    return self.send(429, b"{}")
+                tid = Fake.emails.get(body.get("email", "").strip().lower())
+                return self.send(200, json.dumps({"telegramId": tid}).encode())
+            return self.send(200, b"{}")
+        if p.startswith("/__db/") and p.endswith("/loginRequests.json"):
+            key = self._db_key()
+            Fake.db[key + "/req1"] = json.loads(raw)
+            Fake.db[key + "/req1/status"] = "pending"
+            return self.send(200, json.dumps({"name": "req1"}).encode())
+        self.send(404, b"no")
+
+    def do_DELETE(self):
+        if self.path.startswith("/__db/"):
+            key = self._db_key()
+            for k in [k for k in Fake.db if k == key or k.startswith(key + "/")]:
+                del Fake.db[k]
+            return self.send(200, b"null")
+        self.send(404, b"no")
+
     def do_GET(self):
         p = self.path
+        if p.startswith("/__db/"):
+            return self.send(200, json.dumps(Fake.db.get(self._db_key())).encode())
         if p == "/botsystemtioxsit/battle-admin-bot/releases/latest":
             return self.send(302, b"", {"Location": Fake.redirect_to or "/botsystemtioxsit/battle-admin-bot/releases/tag/v" + Fake.version})
+        if p == "/botsystemtioxsit/index.html/releases/latest":
+            return self.send(302, b"", {"Location": "/botsystemtioxsit/index.html/releases/tag/v1.0.5"})
         if p.endswith("/latest-linux.yml"):
             return self.send(200, yml())
         if p.endswith(".AppImage"):
@@ -95,6 +136,7 @@ class T(unittest.TestCase):
         self.m = load(self.env)
         Fake.version = "1.0.7"; Fake.app_bytes = b"#!/bin/sh\necho fake-terminal \"$@\"\n"; Fake.yml_override = None
         Fake.redirect_to = None; Fake.corrupt_app = False; Fake.files = {}
+        Fake.db = {}; Fake.gw = []; Fake.emails = {}
         Fake.launcher_version = "9.9.9"; Fake.launcher_tar = b""; Fake.launcher_sha = ""
 
     def tearDown(self):
@@ -308,7 +350,149 @@ class T(unittest.TestCase):
 
     def test_extras_catalog_fallback(self):
         ids = [i["id"] for i in self.m.extras_catalog()]   # каталога нет (404) — запасной список
-        self.assertEqual(ids, ["solitaire-linux", "phonecast", "tab-unloader", "mask-plus"])
+        self.assertEqual(ids, ["gram", "solitaire-linux", "phonecast", "world-domination", "troll-battle", "tab-unloader", "mask-plus"])
+
+    def test_linux_builds_of_apps_and_plugins_and_foreign_files(self):
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({
+            "apps": [{"id": "troll-battle", "name": "Тролль-Баттл", "desc": "игра", "linux": {"repo": "index.html", "yml": True}}],
+            "plugins": [
+                {"id": "world-domination", "name": "Мировое господство", "desc": "стратегия", "desktop": {"repo": "launcher", "tag": "world-domination-latest", "asset": "WorldDomination.exe"},
+                 "linux": {"repo": "launcher", "tag": "world-domination-latest", "asset": "WorldDomination.AppImage"}},
+                {"id": "dns-plus", "name": "DNS Plus", "desc": "dns", "desktop": {"repo": "launcher", "tag": "latest", "asset": "DnsPlus.exe"}},
+                {"id": "chat-accounts", "name": "Chat Accounts", "desc": "x", "desktop": {"repo": "launcher", "tag": "ca", "asset": "ChatAccounts.exe"}},
+                {"id": "evil", "name": "Плохой", "desc": "x", "desktop": {"repo": "../x", "tag": "latest", "asset": "a.exe"}}],
+            "downloads": [
+                {"id": "solitaire-linux", "name": "Косынка", "desc": "x", "repo": "game-linux", "tag": "latest", "asset": "s.deb", "os": ["linux"]},
+                {"id": "gw-android", "name": "Gateway (Android)", "desc": "vpn", "platform": "Android", "repo": "launcher", "tag": "android-gateway-latest", "asset": "GatewayPlus.apk", "os": ["android"]},
+                {"id": "weird", "name": "Странный", "desc": "x", "platform": "Android", "repo": "launcher", "tag": "latest", "asset": "run.sh", "os": ["android"]}]}).encode()
+        native = [i["id"] for i in self.m.extras_catalog()]
+        self.assertEqual(native, ["solitaire-linux", "world-domination", "troll-battle"])
+        foreign = {i["id"]: i for i in self.m.foreign_catalog()}
+        self.assertEqual(sorted(foreign), ["dns-plus", "gw-android"])          # chat-accounts, evil, weird и то, что есть для Linux, сюда не попадают
+        self.assertEqual(foreign["gw-android"]["foreign"], "Android"); self.assertEqual(foreign["dns-plus"]["foreign"], "Windows")
+        # файл для другой системы скачивается в «Загрузки» и проверяется по сумме
+        body = b"apk-bytes"
+        Fake.files["/botsystemtioxsit/launcher/releases/download/android-gateway-latest/GatewayPlus.apk"] = body
+        Fake.files["/botsystemtioxsit/launcher/releases/download/android-gateway-latest/GatewayPlus.apk.sha256"] = (hashlib.sha256(body).hexdigest() + "  GatewayPlus.apk\n").encode()
+        r = self.m.install_extra(foreign["gw-android"])
+        self.assertTrue(r["verified"]); self.assertTrue(os.path.isfile(r["path"])); self.assertIn("телефон", r["hint"])
+        self.assertEqual(self.m.extra_state(foreign["gw-android"]), r["path"])
+        self.assertTrue(self.m.remove_extra(foreign["gw-android"])); self.assertFalse(os.path.exists(r["path"]))
+        Fake.files["/botsystemtioxsit/launcher/releases/download/android-gateway-latest/GatewayPlus.apk.sha256"] = (("0" * 64) + "  x\n").encode()
+        with self.assertRaises(self.m.LauncherError):
+            self.m.install_extra(foreign["gw-android"])
+        self.assertIsNone(self.m.extra_state(foreign["gw-android"]))
+        # AppImage с постоянным именем: скачивается в свою папку, получает права на запуск и запускается
+        wd = next(i for i in self.m.extras_catalog() if i["id"] == "world-domination")
+        Fake.files["/botsystemtioxsit/launcher/releases/download/world-domination-latest/WorldDomination.AppImage.sha256"] = (hashlib.sha256(Fake.app_bytes).hexdigest() + "  W\n").encode()
+        r = self.m.install_extra(wd)
+        self.assertTrue(r["verified"]); p = self.m.extra_run_path(wd); self.assertTrue(p and os.access(p, os.X_OK))
+        proc = self.m.extra_run(wd); proc.wait(timeout=10); self.assertEqual(proc.returncode, 0)
+        self.assertTrue(self.m.remove_extra(wd)); self.assertIsNone(self.m.extra_run_path(wd))
+
+    def test_troll_battle_found_by_release_yml(self):
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"apps": [
+            {"id": "troll-battle", "name": "Тролль-Баттл", "desc": "игра", "linux": {"repo": "index.html", "yml": True}}]}).encode()
+        sha = base64.b64encode(hashlib.sha512(Fake.app_bytes).digest()).decode()
+        name = "troll-battle-desktop-1.0.5-x86_64.AppImage"
+        Fake.yml_override = ("version: 1.0.5\nfiles:\n  - url: %s\n    sha512: %s\n    size: %d\n" % (name, sha, len(Fake.app_bytes))).encode()
+        it = self.m.extras_catalog()[0]
+        self.assertTrue(it.get("yml")); self.assertEqual(self.m.extra_update_state(it), "none")
+        r = self.m.install_extra(it)
+        self.assertTrue(r["verified"]); self.assertTrue(self.m.extra_run_path(it))
+        self.assertEqual(self.m.extra_update_state(it), "ok")
+        # вышел другой файл — «вышла новая версия»
+        Fake.app_bytes = Fake.app_bytes + b"#new\n"
+        sha2 = base64.b64encode(hashlib.sha512(Fake.app_bytes).digest()).decode()
+        Fake.yml_override = ("version: 1.0.5\nfiles:\n  - url: %s\n    sha512: %s\n    size: %d\n" % (name, sha2, len(Fake.app_bytes))).encode()
+        self.m._YML_CACHE.clear()
+        self.assertEqual(self.m.extra_update_state(it), "newer")
+        # подмена файла: сумма из описания не сходится — не ставим, старая версия остаётся
+        Fake.corrupt_app = True
+        with self.assertRaises(self.m.LauncherError):
+            self.m.install_extra(it)
+        self.assertTrue(self.m.extra_run_path(it))
+
+    # --- аккаунт: вход по почте с подтверждением и по токену
+    def _login_env(self):
+        Fake.emails["owner@example.com"] = "777"
+        Fake.db.update({"users/777/firstName": "Хозяин", "users/777/role": "superadmin", "users/777/status": "active"})
+
+    def test_login_by_email_approved(self):
+        self._login_env()
+        seen = []
+
+        def ev(kind, rid):
+            seen.append((kind, rid))
+            Fake.db["users/777/loginRequests/" + rid + "/status"] = "approved"     # «владелец нажал Разрешить»
+        acc = self.m.login_by_email("Owner@Example.com", ev, poll=0.05)
+        self.assertEqual(acc, {"kind": "email", "id": "777", "name": "Хозяин", "role": "superadmin"})
+        self.assertEqual(self.m.read_account(), acc); self.assertTrue(self.m.is_staff()); self.assertEqual(self.m.account_role(), "superadmin")
+        for r in ("admin", "moderator", "token", "user", "guest"):
+            self.assertFalse(self.m.is_staff(r), r)
+        self.assertNotIn("users/777/loginRequests/req1", Fake.db)                    # заявка за собой убрана
+        sent = [b for pth, b in Fake.gw if pth == "/login-notify"]
+        self.assertEqual(sent, [{"telegramId": "777", "requestId": "req1"}])         # владельцу ушло сообщение с кнопками
+        self.assertEqual(Fake.db.get("users/777/loginRequests/req1/device"), None)
+        # устройство в заявке подписано как Linux (метка идёт в сообщение бота)
+        self.assertEqual(oct(os.stat(self.m._account_file()).st_mode & 0o777), "0o600")
+
+    def test_login_by_email_denied_unknown_banned_timeout(self):
+        self._login_env()
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_email("nobody@example.com", poll=0.05)
+        self.assertIn("не привязана", str(c.exception))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_email("не почта", poll=0.05)
+
+        def deny(kind, rid):
+            Fake.db["users/777/loginRequests/" + rid + "/status"] = "denied"
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_email("owner@example.com", deny, poll=0.05)
+        self.assertIn("отклонён", str(c.exception)); self.assertIsNone(self.m.read_account()); self.assertNotIn("users/777/loginRequests/req1", Fake.db)
+        Fake.db["users/777/status"] = "banned"
+
+        def ok(kind, rid):
+            Fake.db["users/777/loginRequests/" + rid + "/status"] = "approved"
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_email("owner@example.com", ok, poll=0.05)
+        self.assertIn("заблокирован", str(c.exception)); self.assertIsNone(self.m.read_account())
+        Fake.db["users/777/status"] = "active"
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_email("owner@example.com", poll=0.05, ttl=0.3)           # никто не подтвердил
+        self.assertIn("истекло", str(c.exception)); self.assertNotIn("users/777/loginRequests/req1", Fake.db)
+        Fake.emails["__429"] = True
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_email("owner@example.com", poll=0.05)
+        self.assertIn("Слишком много", str(c.exception))
+
+    def test_login_by_token_and_refresh(self):
+        Fake.db["accessTokens/tok123"] = {"label": "Помощник", "expiresAt": int(time.time() * 1000) + 100000}
+        acc = self.m.login_by_token("tok123")
+        self.assertEqual((acc["kind"], acc["role"], acc["name"]), ("token", "token", "Помощник")); self.assertFalse(self.m.is_staff())   # Terminal — только Супердоступ
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_token("нет такого!")
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_token("zzz")                                              # токена нет в базе
+        Fake.db["accessTokens/old"] = {"label": "x", "expiresAt": 1000}
+        with self.assertRaises(self.m.LauncherError) as c:
+            self.m.login_by_token("old")
+        self.assertIn("истёк", str(c.exception))
+        self.assertEqual(self.m.refresh_account()["role"], "token")
+        del Fake.db["accessTokens/tok123"]                                            # Супердоступ отозвал токен
+        self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account()); self.assertFalse(self.m.is_staff())
+
+    def test_account_file_garbage_and_role_refresh(self):
+        os.makedirs(self.m.paths()["root"], exist_ok=True)
+        for bad in ("не json", '{"kind": "email", "id": "../x"}', '{"kind": "token", "token": "a b"}', '[]'):
+            open(self.m._account_file(), "w").write(bad)
+            self.assertIsNone(self.m.read_account()); self.assertEqual(self.m.account_role(), "guest")
+        self._login_env()
+        self.m.write_account({"kind": "email", "id": "777", "name": "Старое", "role": "user"})
+        Fake.db["users/777/role"] = "admin"                                           # роль сменилась — подхватываем
+        self.assertEqual(self.m.refresh_account()["role"], "admin")
+        Fake.db["users/777/status"] = "banned"
+        self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account())
 
     def _item(self, id_):
         return next(i for i in self.m.extras_catalog() if i["id"] == id_)
@@ -334,6 +518,77 @@ class T(unittest.TestCase):
         self._publish("Remote", "phonecast-linux.tar.gz", self._tar({"phonecast/install.sh": b"#!/bin/sh\n", "phonecast/app.py": b"x"}))
         r = self.m.install_extra(self._item("phonecast"))
         self.assertIn("install.sh", r["hint"]); self.assertTrue(os.path.isfile(os.path.join(r["path"], "phonecast", "install.sh")))
+
+    def _gram_tar(self):
+        b = io.BytesIO()
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            body = b"#!/bin/sh\necho started > \"$(dirname \"$0\")/ran.txt\"\n"
+            ti = tarfile.TarInfo("GhostShellGram/GhostShellGram"); ti.size = len(body); ti.mode = 0o755
+            tf.addfile(ti, io.BytesIO(body))
+            ti = tarfile.TarInfo("GhostShellGram/GhostShellGram.bin"); ti.size = 1; ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(b"x"))
+        return b.getvalue()
+
+    def test_tar_program_with_run(self):
+        data = self._gram_tar()
+        asset = "GhostShellGram-linux-x86_64.tar.gz"
+        Fake.files["/botsystemtioxsit/launcher/releases/download/gram-latest/" + asset] = data
+        Fake.files["/botsystemtioxsit/launcher/releases/download/gram-latest/" + asset + ".sha256"] = (hashlib.sha256(data).hexdigest() + "  " + asset + "\n").encode()
+        it = self._item("gram")
+        self.assertEqual(it["run"], "GhostShellGram/GhostShellGram")
+        self.assertIsNone(self.m.extra_run_path(it))                 # пока не скачано — запускать нечего
+        r = self.m.install_extra(it)
+        self.assertTrue(r["verified"]); self.assertIn("Запустить", r["hint"])
+        p = self.m.extra_run_path(it)
+        self.assertTrue(p and p.endswith("GhostShellGram/GhostShellGram"))
+        proc = self.m.extra_run(it)
+        proc.wait(timeout=10)
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(p), "ran.txt")))   # программа действительно запустилась
+        self.assertTrue(self.m.remove_extra(it)); self.assertIsNone(self.m.extra_run_path(it))
+
+    def test_ring_frame(self):
+        size = 64
+        empty, full = self.m.ring_rgba(size, 0), self.m.ring_rgba(size, 100)
+        self.assertEqual(len(empty), size * size * 4)
+        arc = (0xF5, 0xC5, 0x42)
+        def count(buf, col):
+            return sum(1 for i in range(0, len(buf), 4) if buf[i + 3] > 200 and tuple(buf[i:i + 3]) == col)
+        self.assertEqual(count(empty, arc), 0)               # 0% — вся дорожка тёмная
+        self.assertGreater(count(full, arc), 300)            # 100% — всё кольцо цвета акцента
+        half = self.m.ring_rgba(size, 50)
+        self.assertTrue(0.35 < count(half, arc) / count(full, arc) < 0.65)
+
+    def test_setup_then_run(self):
+        b = io.BytesIO()
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            for name, body in (("phonecast/install.sh", b"#!/bin/sh\nmkdir -p .venv\n"), ("phonecast/run.sh", b"#!/bin/sh\necho ok > ran.txt\n")):
+                ti = tarfile.TarInfo(name); ti.size = len(body); ti.mode = 0o755
+                tf.addfile(ti, io.BytesIO(body))
+        data = b.getvalue()
+        self._publish("Remote", "phonecast-linux.tar.gz", data)
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"downloads": [
+            {"id": "phonecast", "name": "Phonecast", "desc": "x", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz", "os": ["linux"],
+             "run": "phonecast/run.sh", "setup": "phonecast/install.sh"}]}).encode()
+        it = self._item("phonecast")
+        self.m.install_extra(it)
+        self.assertTrue(self.m.extra_needs_setup(it))                 # окружения ещё нет — сначала «Подготовить»
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extra_run(it)
+        self.m.extra_run_setup(it)
+        self.assertFalse(self.m.extra_needs_setup(it))
+        steps = []
+        self.m.extra_run(it, lambda p, t: steps.append(p)).wait(timeout=10)
+        self.assertEqual(steps[0], 5); self.assertEqual(steps[-1], 100)
+
+    def test_run_field_validated(self):
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"downloads": [
+            {"id": "a", "name": "A", "desc": "x", "repo": "launcher", "tag": "t", "asset": "a.tar.gz", "os": ["linux"], "run": "../../bin/sh"},
+            {"id": "b", "name": "B", "desc": "x", "repo": "launcher", "tag": "t", "asset": "b.tar.gz", "os": ["linux"], "run": "/bin/sh"},
+            {"id": "c", "name": "C", "desc": "x", "repo": "launcher", "tag": "t", "asset": "c.deb", "os": ["linux"], "run": "x/y"},
+            {"id": "d", "name": "D", "desc": "x", "repo": "launcher", "tag": "t", "asset": "d.tar.gz", "os": ["linux"], "run": "D/d"}]}).encode()
+        items = {i["id"]: i for i in self.m.extras_catalog()}
+        self.assertNotIn("run", items["a"]); self.assertNotIn("run", items["b"]); self.assertNotIn("run", items["c"])
+        self.assertEqual(items["d"]["run"], "D/d")
 
     def test_tar_traversal_refused(self):
         self._publish("Remote", "phonecast-linux.tar.gz", self._tar({"../evil.sh": b"x"}))

@@ -21,6 +21,10 @@
         "tag": "android-latest",
         "asset": "troll-battle.apk",
         "package": "com.tioxsit.trollbattle.icontest"
+      },
+      "linux": {
+        "repo": "index.html",
+        "yml": true
       }
     },
     {
@@ -28,10 +32,7 @@
       "name": "Ghost Shell Terminal",
       "desc": "Панель администратора: игроки, заявки, журнал, бэкапы, ВидеоЧат.",
       "roles": [
-        "moderator",
-        "admin",
-        "superadmin",
-        "token"
+        "superadmin"
       ],
       "lite": {
         "repo": "battle-admin-bot",
@@ -68,14 +69,16 @@
     {
       "id": "phonecast",
       "name": "Phonecast",
-      "desc": "Экран Android-телефона на ноутбуке с Linux по USB, с управлением мышью и клавиатурой. Распаковать и запустить install.sh.",
+      "desc": "Экран Android-телефона на ноутбуке с Linux по USB, с управлением мышью и клавиатурой. Нажмите «Подготовить» (один раз ставит нужное), потом «Запустить».",
       "platform": "Linux",
       "repo": "Remote",
       "tag": "latest",
       "asset": "phonecast-linux.tar.gz",
       "os": [
         "linux"
-      ]
+      ],
+      "run": "phonecast/run.sh",
+      "setup": "phonecast/install.sh"
     },
     {
       "id": "tab-unloader",
@@ -216,6 +219,11 @@
         "tag": "world-domination-latest",
         "asset": "WorldDomination.exe",
         "name": "Мировое господство"
+      },
+      "linux": {
+        "repo": "launcher",
+        "tag": "world-domination-latest",
+        "asset": "WorldDomination.AppImage"
       }
     }
   ],

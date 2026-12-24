@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.4"
+VERSION = "1.80.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -257,14 +257,18 @@ def parse_latest_yml(text):
 
 def find_release():
     """Что сейчас выпущено: {version, tag, name, url, sha512, size}."""
-    repo = APP["repo"]
+    return find_release_for(APP["repo"], APP["asset"])
+
+
+def find_release_for(repo, name_re):
+    """То же для любого нашего репозитория: файл выбираем по шаблону имени из latest-linux.yml (имя меняется с версией)."""
     tag = latest_tag(repo)
     base = "%s/%s/releases/download/%s/" % (GITHUB, repo, urllib.parse.quote(tag))
     text = http_get(base + "latest-linux.yml").decode("utf-8", "replace")
     version, files = parse_latest_yml(text)
     for f in files:
         name = os.path.basename(f["url"])
-        m = APP["asset"].match(name)
+        m = name_re.match(name)
         if not m:
             continue
         if "sha512" not in f:
@@ -556,6 +560,39 @@ def launch_command(app_file):
     return cmd, env
 
 
+_RING = {}
+
+
+def ring_rgba(size, pct, track=(0x3B, 0x2A, 0x5C), arc=(0xF5, 0xC5, 0x42)):
+    """Кадр кольца с процентами (RGBA, size×size) без cairo: кольцо — дорожка и дуга цвета акцента от верха по часовой стрелке.
+    Таблица пикселей кольца считается один раз на размер; кадр — копия дорожки и закраска нужной доли дуги."""
+    tab = _RING.get(size)
+    if tab is None:
+        cx = cy = (size - 1) / 2.0
+        r_out, r_in = size / 2.0 - 1.5, size / 2.0 - 1.5 - max(5.0, size * 0.085)
+        px = []
+        for y in range(size):
+            for x in range(size):
+                dx, dy = x - cx, y - cy
+                d = math.hypot(dx, dy)
+                cov = min(d - r_in + 0.5, r_out - d + 0.5)
+                if cov <= 0:
+                    continue
+                a = max(0.0, min(1.0, cov))
+                frac = (math.atan2(dx, -dy) % (2 * math.pi)) / (2 * math.pi)     # 0 вверху, растёт по часовой
+                px.append(((y * size + x) * 4, frac, int(round(a * 255))))
+        tab = _RING[size] = px
+    buf = bytearray(size * size * 4)
+    p = max(0.0, min(1.0, pct / 100.0))
+    for off, frac, a in tab:
+        c = arc if frac <= p else track
+        buf[off] = c[0]
+        buf[off + 1] = c[1]
+        buf[off + 2] = c[2]
+        buf[off + 3] = a
+    return bytes(buf)
+
+
 def run_terminal(progress=None):
     """Запускает Terminal. progress(процент, подпись) — необязательно: окно «приложение открывается» (как в Windows-лаунчере).
     Проценты по шагам: файл найден 5% → процесс запущен 20% → ждём, не упадёт ли он (20–95%, плавно) → пережил проверку 100%."""
@@ -711,7 +748,7 @@ def self_update(note=None, force=False):
     return ver
 
 
-def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
+def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024, keep_exec=False):
     """Распаковка без выхода за папку: только обычные файлы и папки, без ссылок и абсолютных путей."""
     dest = os.path.realpath(dest)
     with tarfile.open(tgz, "r:gz") as t:
@@ -727,7 +764,7 @@ def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
             if m.isfile() and m.size > max_file:
                 raise LauncherError("В архиве слишком большой файл.")
         for m in members:
-            m.mode = 0o755 if (m.isdir() or m.name.endswith(".py")) else 0o644
+            m.mode = 0o755 if (m.isdir() or m.name.endswith(".py") or (keep_exec and m.isfile() and m.mode & 0o111)) else 0o644
         try:
             t.extractall(dest, members=members, filter="data")  # Python 3.12+
         except TypeError:
@@ -740,13 +777,17 @@ def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
 
 # Запасной список (если не удалось прочитать catalog.json): те же записи, что в catalog.json → downloads / browserPlugins.
 EXTRAS_DEFAULT = [
+    {"id": "gram", "name": "Ghost Shell Gram", "desc": "Лёгкий неофициальный клиент Telegram в цветах Ghost Shell: только переписка. «Призрак», «прочитаю сам», отправить позже, заметки, скрытые чаты по коду, Ctrl+K. Не связан с Telegram.", "repo": "launcher", "tag": "gram-latest", "asset": "GhostShellGram-linux-x86_64.tar.gz", "run": "GhostShellGram/GhostShellGram"},
     {"id": "solitaire-linux", "name": "Косынка", "desc": "Пасьянс «Косынка» (пакет .deb: Debian, Ubuntu, Linux Mint).", "repo": "game-linux", "tag": "latest", "asset": "solitaire-linux.deb"},
-    {"id": "phonecast", "name": "Phonecast", "desc": "Экран Android-телефона на ноутбуке по USB, с управлением мышью и клавиатурой.", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz"},
+    {"id": "phonecast", "name": "Phonecast", "desc": "Экран Android-телефона на ноутбуке по USB, с управлением мышью и клавиатурой.", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz", "run": "phonecast/run.sh", "setup": "phonecast/install.sh"},
+    {"id": "world-domination", "name": "Мировое господство", "desc": "Стратегия в реальном времени: захват регионов, политика, шпионы. Как приложение, без браузера.", "repo": "launcher", "tag": "world-domination-latest", "asset": "WorldDomination.AppImage"},
+    {"id": "troll-battle", "name": "Тролль-Баттл", "desc": "Голосовые баттлы — та же игра, что в Telegram.", "repo": "index.html", "tag": "latest", "asset": "troll-battle.AppImage", "yml": True},
     {"id": "tab-unloader", "name": "Tab Unloader", "desc": "Расширение для Chrome: выгружает неактивные вкладки, когда мало памяти.", "repo": "sstr", "tag": "latest", "asset": "tab-unloader.zip"},
     {"id": "mask-plus", "name": "Mask Plus", "desc": "Расширение для Chrome, Edge, Brave: подменяет часовой пояс, язык и местоположение под выбранную страну, закрывает утечку адреса через WebRTC. IP не меняет.", "repo": "launcher", "tag": "latest", "asset": "MaskPlus-extension.zip"},
 ]
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 _ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+_RUN_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,119}$")
 
 
 def extra_kind(asset):
@@ -757,7 +798,36 @@ def extra_kind(asset):
         return "tar"
     if a.endswith(".zip"):
         return "ext"
+    if a.endswith(".appimage"):
+        return "appimage"
     return None
+
+
+_FILE_RE = re.compile(r"\.(apk|exe|msi|zip|deb|appimage|tar\.gz|tgz|dmg)$", re.I)
+# Выпуски, где имя файла меняется с версией: файл находим по описанию выпуска (latest-linux.yml), а не по имени.
+YML_ASSETS = {"troll-battle": re.compile(r"^troll-battle-desktop-(\d+\.\d+\.\d+)-x86_64\.AppImage$")}
+
+
+def _clean_build(d, blk, label=None):
+    """Запись каталога + её блок сборки blk ({repo, tag, asset}) → проверенный словарь или None. label — сборка для другой системы."""
+    try:
+        item = {"id": str(d.get("id", "")), "name": str(d.get("name", ""))[:60], "desc": re.sub(r"\s+", " ", str(d.get("desc", ""))).strip()[:300],
+                "repo": str(blk.get("repo", "")), "tag": str(blk.get("tag", "latest")), "asset": str(blk.get("asset", ""))}
+    except AttributeError:
+        return None
+    if not label and item["id"] in YML_ASSETS and blk.get("yml"):
+        item["asset"] = item["id"] + ".AppImage"
+        item["yml"] = True
+    if not (_ID_RE.match(item["id"]) and item["name"] and all(_NAME_RE.match(item[k]) for k in ("repo", "tag", "asset"))):
+        return None
+    if label:
+        if not _FILE_RE.search(item["asset"]):
+            return None
+        item["kind"] = "file"
+        item["foreign"] = re.sub(r"[^A-Za-z0-9А-Яа-я /._-]", "", str(label))[:30] or "другая система"
+        return item
+    item["kind"] = extra_kind(item["asset"])
+    return item if item["kind"] else None
 
 
 def _clean_extra(d, extra_zip=None):
@@ -771,17 +841,38 @@ def _clean_extra(d, extra_zip=None):
     if not (_ID_RE.match(item["id"]) and item["name"] and all(_NAME_RE.match(item[k]) for k in ("repo", "tag", "asset"))):
         return None
     item["kind"] = extra_kind(item["asset"])
+    run = str(d.get("run", "") or "")
+    if run and item["kind"] == "tar" and _RUN_RE.match(run) and ".." not in run.split("/"):
+        item["run"] = run          # путь к запускаемому файлу внутри архива (только для программ-архивов)
+        setup = str(d.get("setup", "") or "")
+        if setup and _RUN_RE.match(setup) and ".." not in setup.split("/"):
+            item["setup"] = setup  # скрипт, который один раз готовит программу (например, ставит зависимости)
     return item if item["kind"] else None
 
 
+_CAT_CACHE = {}
+
+
+def catalog_data():
+    """catalog.json целиком (читаем прямым адресом raw, один раз за запуск)."""
+    if "d" not in _CAT_CACHE:
+        _CAT_CACHE["d"] = json.loads(http_get(RAW + "/" + OWNER + "/launcher/main/catalog.json", max_bytes=512 * 1024).decode("utf-8"))
+    return _CAT_CACHE["d"]
+
+
 def extras_catalog():
-    """Список программ для Linux: из catalog.json (его читаем прямым адресом raw), при неудаче — запасной список."""
+    """Список программ для Linux: из catalog.json, при неудаче — запасной список."""
     items = []
     try:
-        data = json.loads(http_get(RAW + "/" + OWNER + "/launcher/main/catalog.json", max_bytes=512 * 1024).decode("utf-8"))
+        data = catalog_data()
         for d in data.get("downloads", []):
             if isinstance(d, dict) and "linux" in (d.get("os") or []):
                 it = _clean_extra(d)
+                if it:
+                    items.append(it)
+        for d in list(data.get("plugins", [])) + list(data.get("apps", [])):   # у записи может быть своя сборка под Linux
+            if isinstance(d, dict) and isinstance(d.get("linux"), dict):
+                it = _clean_build(d, d["linux"])
                 if it:
                     items.append(it)
         for d in data.get("browserPlugins", []):
@@ -794,7 +885,45 @@ def extras_catalog():
     return items or [dict(i, kind=extra_kind(i["asset"])) for i in EXTRAS_DEFAULT]
 
 
+def foreign_catalog():
+    """Всё остальное, что есть в каталоге, но для других систем (Windows, Android…): лаунчер на Linux даёт файл, чтобы перенести его на нужное устройство."""
+    out = []
+    try:
+        data = catalog_data()
+    except Exception:
+        return out
+    for d in data.get("downloads", []):
+        if isinstance(d, dict) and "linux" not in (d.get("os") or []):
+            it = _clean_build(d, d, d.get("platform") or "другая система")
+            if it:
+                out.append(it)
+    for d in data.get("plugins", []):
+        if isinstance(d, dict) and isinstance(d.get("desktop"), dict) and not isinstance(d.get("linux"), dict) and d.get("id") != "chat-accounts":
+            it = _clean_build(d, d["desktop"], "Windows")
+            if it:
+                out.append(it)
+    return out
+
+
+_YML_CACHE = {}
+
+
+def _yml_release(item):
+    c = _YML_CACHE.get(item["id"])
+    if c and time.time() - c[0] < 300:
+        return c[1]
+    rel = find_release_for(OWNER + "/" + item["repo"], YML_ASSETS[item["id"]])
+    _YML_CACHE[item["id"]] = (time.time(), rel)
+    return rel
+
+
+def _yml_digest(sha512_b64):
+    return hashlib.sha256(sha512_b64.encode()).hexdigest()
+
+
 def extra_url(item, suffix=""):
+    if item.get("yml") and not suffix:
+        return _yml_release(item)["url"]
     if item["tag"] == "latest":
         return "%s/%s/%s/releases/latest/download/%s%s" % (GITHUB, OWNER, item["repo"], item["asset"], suffix)
     return "%s/%s/%s/releases/download/%s/%s%s" % (GITHUB, OWNER, item["repo"], item["tag"], item["asset"], suffix)
@@ -815,7 +944,7 @@ def downloads_dir():
 
 def extra_state(item):
     """Что уже скачано: путь (папка для архивов и расширений, файл для .deb) или None."""
-    p = os.path.join(downloads_dir(), item["asset"]) if item["kind"] == "deb" else extra_dir(item)
+    p = os.path.join(downloads_dir(), item["asset"]) if item["kind"] in ("deb", "file") else extra_dir(item)
     return p if os.path.exists(p) else None
 
 
@@ -886,11 +1015,28 @@ def safe_extract_zip(zpath, dest):
             os.chmod(target, 0o644)
 
 
+def _install_yml(item, tmp, progress, say):
+    """Программа, у которой имя файла меняется с версией (Тролль-Баттл): файл и сумма sha512 берутся из описания выпуска."""
+    _YML_CACHE.pop(item["id"], None)
+    rel = _yml_release(item)
+    say("Скачиваю %s…" % item["name"])
+    download(rel["url"], tmp, rel["sha512"], progress, rel["size"])
+    target = extra_dir(item)
+    os.makedirs(target, exist_ok=True)
+    dest = os.path.join(target, item["asset"])
+    shutil.move(tmp, dest)
+    os.chmod(dest, 0o755)
+    _remember_extra(item, _yml_digest(rel["sha512"]))
+    return {"path": target, "verified": True, "hint": "Готово. Нажмите «Запустить»."}
+
+
 def install_extra(item, progress=None, note=None):
     """Скачать и разложить. Возвращает { path, hint, verified }."""
     say = note or (lambda *_: None)
     os.makedirs(os.path.join(data_dir(), "tmp"), exist_ok=True)
     tmp = os.path.join(data_dir(), "tmp", item["id"] + "-" + str(os.getpid()) + ".part")
+    if item.get("yml"):
+        return _install_yml(item, tmp, progress, say)
     say("Скачиваю %s…" % item["name"])
     digest = _download_plain(extra_url(item), tmp, progress)
     verified = False
@@ -911,6 +1057,21 @@ def install_extra(item, progress=None, note=None):
         pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
     try:
         kind = item["kind"]
+        if kind == "file":
+            dest = os.path.join(downloads_dir(), item["asset"])
+            shutil.move(tmp, dest)
+            _remember_extra(item, digest)
+            where = {"Android": "Отправьте файл на телефон и установите его там (Android может спросить разрешение на установку из этого источника).",
+                     "Windows": "Это файл для Windows: перенесите его на компьютер с Windows."}.get(item.get("foreign"), "Это файл для другой системы: перенесите его на нужное устройство.")
+            return {"path": dest, "verified": verified, "hint": "Файл сохранён:\n  %s\n%s" % (dest, where)}
+        if kind == "appimage":
+            target = extra_dir(item)
+            os.makedirs(target, exist_ok=True)
+            dest = os.path.join(target, item["asset"])
+            shutil.move(tmp, dest)
+            os.chmod(dest, 0o755)
+            _remember_extra(item, digest)
+            return {"path": target, "verified": verified, "hint": "Готово. Нажмите «Запустить»."}
         if kind == "deb":
             dest = os.path.join(downloads_dir(), item["asset"])
             shutil.move(tmp, dest)
@@ -923,7 +1084,7 @@ def install_extra(item, progress=None, note=None):
         say("Распаковываю…")
         try:
             if kind == "tar":
-                safe_extract(tmp, stage, max_files=2000, max_file=200 * 1024 * 1024)
+                safe_extract(tmp, stage, max_files=2000, max_file=200 * 1024 * 1024, keep_exec=bool(item.get("run")))
             else:
                 safe_extract_zip(tmp, stage)
                 if not os.path.isfile(os.path.join(stage, "manifest.json")):
@@ -943,6 +1104,8 @@ def install_extra(item, progress=None, note=None):
         if kind == "tar":
             inst = next((os.path.join(r, "install.sh") for r, _, fs in os.walk(target) if "install.sh" in fs), None)
             hint = ("Установить:\n  cd %s && sh ./install.sh" % _sh_quote(os.path.dirname(inst))) if inst else "Папка с программой: " + target
+            if item.get("run") and not inst:
+                hint = "Готово. Нажмите «Запустить»."
         else:
             hint = ("Подключить в браузере: откройте chrome://extensions, включите «Режим разработчика», нажмите «Загрузить распакованное расширение» "
                     "и выберите папку:\n  %s\nПосле обновления нажмите круглую стрелку у расширения." % target)
@@ -953,6 +1116,105 @@ def install_extra(item, progress=None, note=None):
             os.remove(tmp)
         except OSError:
             pass
+
+
+def extra_run_path(item):
+    """Запускаемый файл программы-архива, если он есть и внутри её папки."""
+    if item.get("kind") == "appimage":
+        p = os.path.join(extra_dir(item), item["asset"])
+        return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+    run = item.get("run")
+    if not run or item.get("kind") != "tar":
+        return None
+    base = os.path.realpath(extra_dir(item))
+    p = os.path.realpath(os.path.join(base, run))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p) or not os.access(p, os.X_OK):
+        return None
+    return p
+
+
+def extra_run(item, progress=None):
+    """Запустить программу из архива отдельным процессом (процент по шагам, как у Terminal). Бросает LauncherError."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
+    p = extra_run_path(item)
+    if not p:
+        raise LauncherError("Не нашла запускаемый файл программы. Нажмите «Обновить».")
+    if extra_needs_setup(item):
+        raise LauncherError("Программу нужно один раз подготовить: нажмите «Подготовить».")
+    log_path = os.path.join(data_dir(), item["id"] + ".log")
+    say(20, "Запускаю")
+    out = open(log_path, "wb")
+    try:
+        cmd, env = ([p], None)
+        if item.get("kind") == "appimage":
+            cmd, env = launch_command(p)
+        proc = subprocess.Popen(cmd, cwd=os.path.dirname(p), env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+    finally:
+        out.close()
+    t0 = time.time()
+    while time.time() - t0 < 3.0 and proc.poll() is None:
+        time.sleep(0.1)
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-(time.time() - t0) / 1.2))))), "Жду окно приложения")
+    code = proc.poll()
+    if code not in (None, 0):
+        tail = _log_tail(log_path) if os.path.exists(log_path) else ""
+        lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
+        raise LauncherError("Программа закрылась сразу (код %s).%s" % (code, ("\nПоследние строки журнала (%s):\n%s" % (log_path, "\n".join(lines))) if lines else ""))
+    say(100, "Готово")
+    return proc
+
+
+def extra_setup_path(item):
+    run = item.get("setup")
+    if not run or item.get("kind") != "tar":
+        return None
+    base = os.path.realpath(extra_dir(item))
+    p = os.path.realpath(os.path.join(base, run))
+    return p if p.startswith(base + os.sep) and os.path.isfile(p) else None
+
+
+def extra_needs_setup(item):
+    """Нужна ли подготовка: у программы есть скрипт подготовки, а окружения (.venv рядом с ним) ещё нет."""
+    sp = extra_setup_path(item)
+    return bool(sp and not os.path.isdir(os.path.join(os.path.dirname(sp), ".venv")))
+
+
+def extra_run_setup(item, progress=None, note=None):
+    """Один раз готовит программу: запускает её скрипт установки зависимостей (без прав администратора)."""
+    sp = extra_setup_path(item)
+    if not sp:
+        raise LauncherError("Нет скрипта подготовки — нажмите «Обновить».")
+    log_path = os.path.join(data_dir(), item["id"] + "-setup.log")
+    if note:
+        note("Ставлю зависимости (это один раз, нужен интернет)…")
+    with open(log_path, "wb") as out:
+        proc = subprocess.Popen(["bash", sp], cwd=os.path.dirname(sp), stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+        t0 = time.time()
+        while proc.poll() is None:
+            time.sleep(0.5)
+            if progress:
+                progress(int(min(90, 10 + (time.time() - t0) * 1.5)))
+            if time.time() - t0 > 900:
+                proc.kill()
+                raise LauncherError("Подготовка заняла больше 15 минут — остановила. Журнал: " + log_path)
+    if proc.returncode != 0:
+        tail = _log_tail(log_path)
+        fix = ""
+        for ln in tail.splitlines():
+            if "sudo " in ln and ("apt" in ln or "dnf" in ln or "pacman" in ln):
+                fix = ln[ln.index("sudo "):].strip()
+                break
+        err = LauncherError("Подготовка не удалась.\n%s%s" % ("\n".join([x for x in tail.strip().splitlines() if x.strip()][-5:]), ("\nВыполните в терминале Linux: " + fix) if fix else ""))
+        err.fix = fix
+        raise err
+    if progress:
+        progress(100)
 
 
 def remove_extra(item):
@@ -1013,6 +1275,11 @@ def _forget_extra(item):
 
 def extra_remote_sha(item):
     """Контрольная сумма файла в выпуске (файл .sha256 рядом) или None, если её нет."""
+    if item.get("yml"):
+        try:
+            return _yml_digest(_yml_release(item)["sha512"])
+        except Exception:
+            return None
     try:
         t = http_get(extra_url(item, ".sha256"), max_bytes=4096).decode("utf-8", "replace").split()
         if t and re.fullmatch(r"[0-9a-fA-F]{64}", t[0]):
@@ -1261,6 +1528,259 @@ def check_everything(cat):
     except Exception as e:
         out["launcher_err"] = e
     return out
+
+
+# ---------------------------------------------------------------- аккаунт: вход, как в Windows-лаунчере (по почте с подтверждением в Telegram и по токену доступа)
+DB_URL = (_TEST_BASE + "/__db") if _TEST_BASE else "https://zolotaya-kletka-default-rtdb.firebaseio.com"
+GATEWAY = (_TEST_BASE + "/__gw") if _TEST_BASE else "https://battle-role-gateway.tioxsit.workers.dev"
+_OUR_HOSTS = ("zolotaya-kletka-default-rtdb.firebaseio.com", "battle-role-gateway.tioxsit.workers.dev")
+STAFF_ROLES = ("superadmin",)      # Terminal — только с Супердоступом (так же в Windows-лаунчере)
+LOGIN_TTL = 300
+LOGIN_POLL = 2.0
+_SAFE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _our_host_ok(url):
+    p = urllib.parse.urlparse(url)
+    if _TEST_HOST and p.netloc == _TEST_HOST:
+        return True
+    return p.scheme == "https" and (p.hostname or "").lower() in _OUR_HOSTS
+
+
+def _web(method, url, body=None, timeout=20, max_bytes=256 * 1024):
+    """Запрос к нашей базе или Worker. Возвращает (код, текст). Чужие адреса и переадресации на чужие не открываем."""
+    if not _our_host_ok(url):
+        raise LauncherError("Адрес не наш — не открываю.")
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    hdr = dict(_ua())
+    if data is not None:
+        hdr["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=hdr)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if not _our_host_ok(r.geturl()):
+                raise LauncherError("Ответ пришёл с чужого адреса — не доверяю.")
+            raw = r.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise LauncherError("Ответ слишком большой.")
+            return r.status, raw.decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+def _safe_id(x):
+    if not isinstance(x, str) or not _SAFE_RE.match(x):
+        raise LauncherError("Некорректный номер.")
+    return x
+
+
+def db_get(path):
+    """Значение узла базы (разобранный JSON) по безопасному пути. Сетевые ошибки пробрасываются."""
+    parts = [_safe_id(x) for x in path.split("/")]
+    code, text = _web("GET", "%s/%s.json" % (DB_URL, "/".join(parts)))
+    if code != 200:
+        raise LauncherError("База ответила ошибкой %s." % code)
+    return json.loads(text) if text.strip() else None
+
+
+def _scalar(path):
+    v = db_get(path)
+    return str(v) if isinstance(v, (str, int)) and not isinstance(v, bool) else None
+
+
+def valid_email(email):
+    e = (email or "").strip()
+    at = e.find("@")
+    return len(e) <= 254 and at > 0 and e.find(".", at) > at + 1 and " " not in e and not e.endswith(".")
+
+
+def find_account_by_email(email):
+    """Номер аккаунта по почте. Почты в базе лежат зашифрованными: сперва спрашиваем Worker, не ответил — по-старому, напрямую."""
+    e = email.strip()
+    try:
+        code, text = _web("POST", GATEWAY + "/email/lookup", {"email": e})
+        if code == 429:
+            raise LauncherError("Слишком много попыток. Подождите минуту.")
+        if code == 200:
+            tid = json.loads(text).get("telegramId")
+            return tid if isinstance(tid, str) and _SAFE_RE.match(tid) else None
+    except LauncherError:
+        raise
+    except Exception:
+        pass
+    key = urllib.parse.quote(e.lower().replace(".", ","), safe=",@-_")
+    code, text = _web("GET", "%s/emailLogins/%s.json" % (DB_URL, key))
+    v = json.loads(text) if code == 200 and text.strip() else None
+    v = str(v) if isinstance(v, (str, int)) and not isinstance(v, bool) else None
+    return v if v and _SAFE_RE.match(v) else None
+
+
+def create_login_request(tid):
+    """Заявка на вход + сообщение владельцу в Telegram (Worker). Возвращает номер заявки."""
+    _safe_id(tid)
+    body = {"device": "Лаунчер (Linux)", "app": "launcher", "requestedAt": int(time.time() * 1000), "status": "pending"}
+    code, text = _web("POST", "%s/users/%s/loginRequests.json" % (DB_URL, tid), body)
+    rid = json.loads(text).get("name") if code == 200 and text.strip() else None
+    if not isinstance(rid, str) or not _SAFE_RE.match(rid):
+        raise LauncherError("База не приняла заявку.")
+    try:
+        _web("POST", GATEWAY + "/login-notify", {"telegramId": tid, "requestId": rid}, timeout=10)
+    except Exception:
+        pass        # сообщение в Telegram не ушло — заявку всё равно можно подтвердить в игре или в панели
+    return rid
+
+
+def remove_login_request(tid, rid):
+    try:
+        _web("DELETE", "%s/users/%s/loginRequests/%s.json" % (DB_URL, _safe_id(tid), _safe_id(rid)), timeout=10)
+    except Exception:
+        pass
+
+
+def get_profile(tid):
+    """Имя, роль, состояние — по одному полю (в профиле лежит аватарка, целиком она не нужна)."""
+    tid = _safe_id(tid)
+    name = _scalar("users/%s/firstName" % tid) or ""
+    role = _scalar("users/%s/role" % tid) or "user"
+    status = _scalar("users/%s/status" % tid) or "active"
+    return {"id": tid, "name": name[:40], "role": role[:20], "status": status[:20]}
+
+
+def get_access_token(token):
+    """None — токена нет (отозван). Иначе {label, expiresAt}."""
+    d = db_get("accessTokens/" + _safe_id(token))
+    if not isinstance(d, dict):
+        return None
+    lab = d.get("label") if isinstance(d.get("label"), str) else ""
+    exp = d.get("expiresAt") if isinstance(d.get("expiresAt"), (int, float)) and not isinstance(d.get("expiresAt"), bool) else None
+    return {"label": lab[:40], "expiresAt": exp}
+
+
+def _account_file():
+    return os.path.join(paths()["root"], "account.json")
+
+
+def read_account():
+    """Сохранённый аккаунт или None. Мусор в файле игнорируется."""
+    try:
+        with open(_account_file(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or d.get("kind") not in ("email", "token"):
+        return None
+    name = d.get("name") if isinstance(d.get("name"), str) else ""
+    if d["kind"] == "email":
+        if not (isinstance(d.get("id"), str) and _SAFE_RE.match(d["id"])):
+            return None
+        role = d.get("role") if isinstance(d.get("role"), str) and re.fullmatch(r"[a-z]{2,20}", d.get("role")) else "user"
+        return {"kind": "email", "id": d["id"], "name": name[:40], "role": role}
+    if not (isinstance(d.get("token"), str) and _SAFE_RE.match(d["token"])):
+        return None
+    return {"kind": "token", "token": d["token"], "name": name[:40], "role": "token"}
+
+
+def write_account(acc):
+    os.makedirs(paths()["root"], exist_ok=True)
+    tmp = _account_file() + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # в файле токен доступа — читать может только владелец
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(acc, f, ensure_ascii=False)
+    os.replace(tmp, _account_file())
+
+
+def forget_account():
+    try:
+        os.remove(_account_file())
+    except OSError:
+        pass
+
+
+def account_role():
+    a = read_account()
+    return a["role"] if a else "guest"
+
+
+def is_staff(role=None):
+    return (role or account_role()) in STAFF_ROLES
+
+
+def login_by_email(email, on_event=None, cancelled=None, ttl=LOGIN_TTL, poll=None):
+    """Заявка на вход по почте: владелец подтверждает кнопкой в Telegram (или в игре/панели). Возвращает аккаунт и сохраняет его."""
+    say = on_event or (lambda *_: None)
+    poll = poll or LOGIN_POLL
+    if not valid_email(email):
+        raise LauncherError("Впишите почту целиком.")
+    tid = find_account_by_email(email)
+    if not tid:
+        raise LauncherError("Эта почта не привязана ни к одному аккаунту. Привяжите её в игре: Настройки → Аккаунт.")
+    rid = create_login_request(tid)
+    say("sent", rid)
+    deadline = time.time() + ttl
+    try:
+        while time.time() < deadline:
+            if cancelled and cancelled():
+                raise LauncherError("Отменено.")
+            time.sleep(poll)
+            try:
+                st = _scalar("users/%s/loginRequests/%s/status" % (tid, rid))
+            except Exception:
+                continue            # сеть моргнула — спросим снова
+            if st == "approved":
+                remove_login_request(tid, rid)
+                rid = None
+                prof = get_profile(tid)
+                if prof["status"] == "banned":
+                    raise LauncherError("Аккаунт заблокирован.")
+                acc = {"kind": "email", "id": tid, "name": prof["name"], "role": prof["role"]}
+                write_account(acc)
+                return acc
+            if st == "denied":
+                remove_login_request(tid, rid)
+                rid = None
+                raise LauncherError("Вход отклонён на другом устройстве.")
+        raise LauncherError("Время ожидания истекло, попробуйте ещё раз.")
+    finally:
+        if rid:
+            remove_login_request(tid, rid)        # заявка, которую никто не подтвердил, не должна висеть в базе
+
+
+def login_by_token(token):
+    token = (token or "").strip()
+    if not _SAFE_RE.match(token):
+        raise LauncherError("Впишите токен целиком.")
+    info = get_access_token(token)
+    if not info:
+        raise LauncherError("Токен не найден или уже отозван Супердоступом.")
+    if info["expiresAt"] is not None and info["expiresAt"] <= time.time() * 1000:
+        raise LauncherError("Срок действия токена истёк — попросите у Супердоступа новый.")
+    acc = {"kind": "token", "token": token, "name": info["label"], "role": "token"}
+    write_account(acc)
+    return acc
+
+
+def refresh_account():
+    """Роль могла смениться, токен — отозваться, аккаунт — получить бан. Возвращает свежий аккаунт или None (тогда вход сброшен).
+    Нет связи — остаётся прежнее, ничего не сбрасываем."""
+    a = read_account()
+    if not a:
+        return None
+    try:
+        if a["kind"] == "token":
+            info = get_access_token(a["token"])
+            if not info or (info["expiresAt"] is not None and info["expiresAt"] <= time.time() * 1000):
+                forget_account()
+                return None
+            return a
+        prof = get_profile(a["id"])
+        if prof["status"] == "banned":
+            forget_account()
+            return None
+        a = {"kind": "email", "id": a["id"], "name": prof["name"] or a["name"], "role": prof["role"]}
+        write_account(a)
+        return a
+    except Exception:
+        return a
 
 
 # ---------------------------------------------------------------- Chat Accounts: то же окно, что .exe в Windows (из Tools/ChatAccounts)
@@ -1599,10 +2119,17 @@ def ca_diagnose(code, tail):
     return "Окно закрылось сразу (код %s)." % code, ""
 
 
-def ca_window_open(on_closed=None):
+def ca_window_open(on_closed=None, progress=None):
     """Открывает окно Chat Accounts — то же самое приложение, что .exe в Windows (app.py, tkinter).
     Возвращает False, если окно уже открыто; on_closed вызывается, когда окно закрыли.
     Всё, что окно пишет об ошибках, лежит в файле window.log (показываем его конец, если окно не открылось)."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
     if not ca_installed():
         raise LauncherError("Сначала нажмите «Установить».")
     if ca_pids():
@@ -1614,6 +2141,7 @@ def ca_window_open(on_closed=None):
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
     os.makedirs(ca_data_dir(), exist_ok=True)
+    say(20, "Запускаю")
     log = open(ca_window_log(), "wb")
     try:
         proc = subprocess.Popen([py, os.path.join(d, "app.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
@@ -1626,8 +2154,10 @@ def ca_window_open(on_closed=None):
         if on_closed:
             on_closed()
     threading.Thread(target=wait, daemon=True).start()
+    t0 = time.time()
     for _ in range(30):                                    # до 3 секунд: если окно упадёт при запуске, это видно сразу
         time.sleep(0.1)
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-(time.time() - t0) / 1.2))))), "Жду окно приложения")
         if proc.poll() is not None:
             break
     if proc.poll() not in (None, 0):
@@ -1636,6 +2166,7 @@ def ca_window_open(on_closed=None):
         lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
         more = ("\nПоследние строки журнала (%s):\n%s" % (ca_window_log(), "\n".join(lines))) if lines else ""
         raise _ca_fail((why + (" Выполните в терминале: " + fix if fix else "") + more).strip(), fix)
+    say(100, "Готово")
     return True
 
 
@@ -1745,7 +2276,7 @@ def cli(argv):
         elif cmd == "list":
             for it in extras_catalog():
                 st = extra_state(it)
-                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера"}[it["kind"]], " — скачано" if st else ""))
+                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера", "appimage": "программа", "file": "файл для другой системы"}[it["kind"]], " — скачано" if st else ""))
         elif cmd == "get":
             it = find_extra(extras_catalog(), argv[1] if len(argv) > 1 else "")
             if not it:
@@ -1768,6 +2299,26 @@ def cli(argv):
         elif cmd == "self-update":
             v = self_update(say)
             say("Лаунчер обновлён до %s." % v if v else "Лаунчер последней версии (%s)." % VERSION)
+        elif cmd == "account":
+            a = read_account()
+            say("Вошли: %s (%s)" % (a["name"] or a["id"] if a["kind"] == "email" else a["name"] or "токен", a["role"]) if a else "Вход не выполнен.")
+        elif cmd == "login":
+            if len(argv) < 2:
+                say("Использование: ghost-shell-launcher login <почта>   или   login-token <токен>")
+                return 2
+            def ev(kind, rid):
+                say("Заявка отправлена. Откройте в Telegram бота и нажмите «Разрешить» (жду до 5 минут)…")
+            a = login_by_email(argv[1], ev)
+            say("Вы вошли: %s (%s)." % (a["name"] or a["id"], a["role"]))
+        elif cmd == "login-token":
+            if len(argv) < 2:
+                say("Использование: ghost-shell-launcher login-token <токен>")
+                return 2
+            a = login_by_token(argv[1])
+            say("Вход по токену выполнен.")
+        elif cmd == "logout":
+            forget_account()
+            say("Вы вышли.")
         elif cmd in ("version", "--version", "-V"):
             say(VERSION)
         elif cmd in ("help", "--help", "-h"):
@@ -1795,6 +2346,7 @@ USAGE = """Ghost Shell Launcher %s (Linux)
   ghost-shell-launcher update-all обновить всё, что установлено и скачано (и сам лаунчер)
   ghost-shell-launcher run        запустить
   ghost-shell-launcher remove     удалить приложение (лаунчер остаётся)
+  ghost-shell-launcher account | login <почта> | login-token <токен> | logout   вход, как в лаунчере для Windows
   ghost-shell-launcher chat-accounts <install|open|status|remove>   Chat Accounts — то же окно, что в Windows
   ghost-shell-launcher list       программы и расширения для Linux (Косынка, Phonecast, Tab Unloader, Mask Plus)
   ghost-shell-launcher get <имя>  скачать и разложить (имя — из списка), в конце подскажет, что делать дальше
@@ -1858,10 +2410,15 @@ button.warn label { color: #12071F; font-weight: 600; }
 button.warn:hover { background-color: #FFD66B; }
 button.flat { background-color: transparent; border-color: transparent; }
 button.flat:hover { background-color: #261640; }
-.launch-pct { color: #F5C542; font-size: 34px; font-weight: 800; }
+.launch-pct { color: #F5C542; font-size: 22px; font-weight: 800; }
 progressbar trough { background-color: #3B2A5C; min-height: 4px; border-radius: 2px; border: none; }
 progressbar progress { background-color: #F5C542; min-height: 4px; border-radius: 2px; border: none; }
 scrollbar slider { background-color: #4B3A75; border-radius: 4px; min-width: 6px; }
+entry { background-color: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 4px; padding: 6px 10px; caret-color: #F5C542; }
+entry:focus { border-color: #F5C542; }
+.acc-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 10px; padding: 20px; }
+.acc-err { color: #FF6B6B; }
+.acc-ok { color: #00BF63; }
 .dl-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; padding: 16px; }
 .dl-icon { background-color: #261640; border-radius: 8px; }
 .dl-icon label { color: #F5C542; font-size: 44px; }
@@ -1915,8 +2472,9 @@ def run_gui(on_ready=None):
             box.remove(c)
 
     class LaunchWin(Gtk.Window):
-        """Окно «приложение открывается»: логотип, название, крупные проценты и полоса (в Windows-лаунчере там кольцо — оно рисуется
-        через cairo, которого в минимальном контейнере Linux нет, поэтому здесь крупные проценты вместо дуги)."""
+        """Окно «приложение открывается» — то же, что в Windows-лаунчере: кольцо с процентами внутри, справа логотип, название и шаг.
+        Кольцо рисуется без cairo (его в минимальном контейнере Linux нет): кадр собирается из пикселей и кладётся в Gtk.Image."""
+        RING = 104
 
         def __init__(self, main, name, key):
             super().__init__(title="Запуск")
@@ -1925,31 +2483,43 @@ def run_gui(on_ready=None):
             self.set_decorated(False)
             self.set_resizable(False)
             self.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
-            self.set_default_size(470, 150)
-            frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+            self.set_default_size(420, 150)
+            frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
             frame.get_style_context().add_class("tile")
             frame.set_border_width(20)
+            ov = Gtk.Overlay()
+            self.ring = Gtk.Image()
+            ov.add(self.ring)
             self.pct = lbl("0%", "launch-pct", xalign=0.5)
-            self.pct.set_size_request(120, -1)
-            frame.pack_start(self.pct, False, False, 0)
+            self.pct.set_halign(Gtk.Align.CENTER)
+            self.pct.set_valign(Gtk.Align.CENTER)
+            ov.add_overlay(self.pct)
+            ov.set_size_request(self.RING, self.RING)
+            frame.pack_start(ov, False, False, 0)
             right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            right.set_valign(Gtk.Align.CENTER)
             head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             img = main.icon_image(key, 36)
             if img:
                 head.pack_start(img, False, False, 0)
             head.pack_start(lbl(name, "name"), False, False, 0)
             right.pack_start(head, False, False, 0)
-            self.bar = Gtk.ProgressBar()
-            right.pack_start(self.bar, False, False, 0)
             self.stage = lbl("Приложение открывается…", "muted")
             right.pack_start(self.stage, False, False, 0)
             frame.pack_start(right, True, True, 0)
             self.add(frame)
+            self.set(0, "Приложение открывается…")
             self.show_all()
 
         def set(self, pct, text):
+            pct = max(0, min(100, int(pct)))
+            try:
+                data = ring_rgba(self.RING, pct)
+                self.ring.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, True, 8,
+                                                                         self.RING, self.RING, self.RING * 4))
+            except Exception:
+                pass
             self.pct.set_text("%d%%" % pct)
-            self.bar.set_fraction(max(0.0, min(1.0, pct / 100.0)))
             self.stage.set_text(text)
             return False
 
@@ -2091,7 +2661,10 @@ def run_gui(on_ready=None):
             self.view = "apps"
             self.tchk = None            # (текущая, новая|None, выпуск) или None
             self.xstate = {}            # id → none/ok/newer/unknown
-            self.sizes = {}             # адрес → размер
+            self.sizes = {}             # id программы → размер
+            self.fcat = []              # то, что есть только для других систем
+            self.account = read_account()   # кто вошёл (или None)
+            self.login = {"busy": False, "msg": "", "cls": "muted", "cancel": False}
             self.hints = {}             # ключ → (текст, класс)
             self.fix_cmd = ""
             self.launcher_newer = None
@@ -2153,8 +2726,12 @@ def run_gui(on_ready=None):
             self.nav = {}
             self.nav["apps"] = self.nav_button("▦", "Приложения", lambda: self.show_view("apps"))
             self.nav["ext"] = self.nav_button("✚", "Расширения", lambda: self.show_view("ext"))
+            self.nav["other"] = self.nav_button("⇄", "Другие системы", lambda: self.show_view("other"))
             side.pack_start(self.nav["apps"], False, False, 0)
             side.pack_start(self.nav["ext"], False, False, 8)
+            side.pack_start(self.nav["other"], False, False, 0)
+            self.nav["account"] = self.nav_button("☺", "Аккаунт", lambda: self.show_view("account"))
+            side.pack_start(self.nav["account"], False, False, 8)
             side.pack_start(Gtk.Box(), True, True, 0)
             self.q_btn = self.nav_button("☰", "Очередь", self.open_ops)
             self.all_btn = self.nav_button("⟳", "Обновить всё", self.on_update_all)
@@ -2224,6 +2801,7 @@ def run_gui(on_ready=None):
             self.show_view("apps")
             self.render()
             self.load_all()
+            self.refresh_account_ui()
             GLib.timeout_add_seconds(900, self.periodic)   # как в лаунчере для Windows: раз в 15 минут
             GLib.timeout_add(400, self.tick_progress)
 
@@ -2249,7 +2827,7 @@ def run_gui(on_ready=None):
             elif key == "ca":
                 name = "chat-accounts.png"
             elif key.startswith("x:"):
-                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], "placeholder.png")
+                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], key[2:] + ".png" if key[2:] in ("solitaire-linux", "phonecast", "gram") else "placeholder.png")
             else:
                 name = "placeholder.png"
             for d in _icon_sources():
@@ -2293,10 +2871,18 @@ def run_gui(on_ready=None):
             if v == "apps":
                 self.title.set_text("Приложения")
                 self.sub.set_text("Ghost Shell Terminal и программы для Linux. Установка и обновление идут по очереди, по одной.")
+            elif v == "account":
+                self.title.set_text("Аккаунт")
+                self.sub.set_text("Вход нужен для Ghost Shell Terminal: он открывается только с Супердоступом. Так же, как в лаунчере для Windows: заявка по почте с подтверждением в Telegram или токен доступа.")
+            elif v == "other":
+                self.title.set_text("Для других систем")
+                self.sub.set_text("Программы Windows и Android из нашего каталога. На Linux они не работают: лаунчер скачивает файл, чтобы вы перенесли его на нужное устройство.")
             else:
                 self.title.set_text("Расширения")
                 self.sub.set_text("Расширения для Chrome, Edge и Brave. Лаунчер скачивает и распаковывает их, а подключаете их вы сами в браузере.")
             self.h_launch.set_visible(v == "apps")
+            self.h_update.set_visible(v != "account")
+            self.h_check.set_visible(v != "account")
             self.render()
 
         def open_ops(self):
@@ -2356,15 +2942,151 @@ def run_gui(on_ready=None):
             self.check_now(quiet=True)
             return True
 
+        # ---------------------------------------------------------------- аккаунт
+        def staff(self):
+            return bool(self.account and self.account["role"] in STAFF_ROLES)
+
+        ROLE_NAMES = {"superadmin": "Супердоступ", "admin": "Администратор", "moderator": "Модератор", "token": "Токен доступа", "user": "Игрок"}
+
+        def update_account_nav(self):
+            try:
+                t = self.nav["account"]._text
+                t.set_text(("Аккаунт · " + (self.account["name"] or "вошли")[:14]) if self.account else "Аккаунт")
+            except Exception:
+                pass
+
+        def refresh_account_ui(self):
+            def work():
+                a = refresh_account()
+                GLib.idle_add(lambda: (self.set_account(a), False)[1])
+            if self.account:
+                threading.Thread(target=work, daemon=True).start()
+
+        def set_account(self, a):
+            self.account = a
+            self.render()
+
+        def terminal_locked_tile(self):
+            chips = [("Только Супердоступ", "")]
+            btns = [btn("Войти", "primary", lambda: self.show_view("account"))]
+            return self.tile("▦", "Ghost Shell Terminal", "Админ-панель проекта. Открывается только с Супердоступом: нажмите «Войти» и подтвердите вход в Telegram.",
+                             "Нужен вход", chips, btns, None, None, None, "terminal")
+
+        def account_card(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.get_style_context().add_class("acc-card")
+            box.set_size_request(560, -1)
+            box._wide = True
+            L = self.login
+            a = self.account
+            if a:
+                box.pack_start(lbl(a["name"] or "Вы вошли", "page-title"), False, False, 0)
+                how = "по токену доступа" if a["kind"] == "token" else "по почте (номер %s)" % a["id"]
+                box.pack_start(lbl("%s · вход %s" % (self.ROLE_NAMES.get(a["role"], a["role"]), how), "muted", wrap=True), False, False, 0)
+                ok = self.staff()
+                box.pack_start(lbl("Ghost Shell Terminal открыт: его можно установить и запустить в «Приложениях»." if ok else
+                                   "У этой роли нет доступа к Ghost Shell Terminal: он только для Супердоступа.", "acc-ok" if ok else "muted", wrap=True), False, False, 4)
+                box.pack_start(btn("Выйти", "danger", self.on_logout), False, False, 6)
+                return box
+            box.pack_start(lbl("Вход по почте", "name"), False, False, 0)
+            box.pack_start(lbl("Впишите почту, привязанную к аккаунту в игре (Настройки → Аккаунт). Придёт заявка: нажмите «Разрешить» в сообщении бота в Telegram.", "muted", wrap=True), False, False, 0)
+            self.email_entry = Gtk.Entry()
+            self.email_entry.set_placeholder_text("почта@пример.ru")
+            self.email_entry.set_sensitive(not L["busy"])
+            self.email_entry.connect("activate", lambda *_: self.on_login_email())
+            box.pack_start(self.email_entry, False, False, 0)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            go = btn("Отправить заявку", "primary", self.on_login_email)
+            go.set_sensitive(not L["busy"])
+            row.pack_start(go, False, False, 0)
+            if L["busy"]:
+                row.pack_start(btn("Отменить", None, self.on_login_cancel), False, False, 0)
+            box.pack_start(row, False, False, 0)
+            box.pack_start(lbl("Вход по токену доступа", "name"), False, False, 8)
+            box.pack_start(lbl("Токен выдаёт Супердоступ. Он даёт вход помощнику без аккаунта в игре.", "muted", wrap=True), False, False, 0)
+            self.token_entry = Gtk.Entry()
+            self.token_entry.set_visibility(False)
+            self.token_entry.set_placeholder_text("токен")
+            self.token_entry.set_sensitive(not L["busy"])
+            self.token_entry.connect("activate", lambda *_: self.on_login_token())
+            box.pack_start(self.token_entry, False, False, 0)
+            tb = btn("Войти по токену", None, self.on_login_token)
+            tb.set_sensitive(not L["busy"])
+            box.pack_start(tb, False, False, 0)
+            if L["msg"]:
+                box.pack_start(lbl(L["msg"], L["cls"], wrap=True), False, False, 6)
+            return box
+
+        def login_say(self, msg, cls="muted", busy=None):
+            self.login["msg"] = msg
+            self.login["cls"] = cls
+            if busy is not None:
+                self.login["busy"] = busy
+            GLib.idle_add(lambda: (self.render() if self.view == "account" else None, False)[1])
+
+        def on_login_email(self):
+            if self.login["busy"]:
+                return
+            email = self.email_entry.get_text().strip()
+            if not valid_email(email):
+                self.login_say("Впишите почту целиком.", "acc-err")
+                return
+            self.login["cancel"] = False
+            self.login_say("Ищу аккаунт…", "muted", True)
+
+            def work():
+                try:
+                    def ev(kind, rid):
+                        if kind == "sent":
+                            self.login_say("⏳ Заявка отправлена. Откройте в Telegram бота и нажмите «Разрешить» в его сообщении (можно и в игре: Сообщество → Запросы). Жду 5 минут.", "muted", True)
+                    acc = login_by_email(email, ev, cancelled=lambda: self.login["cancel"])
+                except Exception as e:
+                    self.login_say(explain(e), "acc-err", False)
+                    return
+                self.login["msg"] = ""
+                self.login["busy"] = False
+                GLib.idle_add(lambda: (self.set_account(acc), self.toast("Вы вошли: %s." % (acc["name"] or "аккаунт")), False)[2])
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_login_cancel(self):
+            self.login["cancel"] = True
+            self.login_say("Отменяю…", "muted", True)
+
+        def on_login_token(self):
+            if self.login["busy"]:
+                return
+            token = self.token_entry.get_text().strip()
+            self.login_say("Проверяю токен…", "muted", True)
+
+            def work():
+                try:
+                    acc = login_by_token(token)
+                except Exception as e:
+                    self.login_say(explain(e), "acc-err", False)
+                    return
+                self.login["msg"] = ""
+                self.login["busy"] = False
+                GLib.idle_add(lambda: (self.set_account(acc), self.toast("Вход по токену выполнен."), False)[2])
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_logout(self):
+            forget_account()
+            self.login.update({"msg": "", "busy": False, "cancel": False})
+            self.set_account(None)
+            self.toast("Вы вышли из аккаунта.")
+
         def load_all(self):
             def work():
                 cat = extras_catalog()
-                GLib.idle_add(lambda: (self.set_cat(cat), False)[1])
+                fcat = foreign_catalog()
+                GLib.idle_add(lambda: (self.set_cat(cat, fcat), False)[1])
                 self.check_worker(cat, quiet=True)
             threading.Thread(target=work, daemon=True).start()
 
-        def set_cat(self, cat):
+        def set_cat(self, cat, fcat=None):
             self.cat = cat
+            if fcat is not None:
+                self.fcat = fcat
             self.render()
 
         def check_now(self, quiet=False):
@@ -2389,12 +3111,14 @@ def run_gui(on_ready=None):
             finally:
                 self.chk_busy = False
             GLib.idle_add(lambda: (self.apply_check(res, quiet), False)[1])
-            for it in cat:                                   # размеры — после, чтобы не задерживать список
-                u = extra_url(it)
-                if u not in self.sizes:
-                    n = head_size(u)
+            for it in list(cat) + list(self.fcat):           # размеры — после, чтобы не задерживать список
+                if it["id"] not in self.sizes:
+                    try:
+                        n = _yml_release(it)["size"] if it.get("yml") else head_size(extra_url(it))
+                    except Exception:
+                        n = None
                     if n:
-                        self.sizes[u] = n
+                        self.sizes[it["id"]] = n
                         GLib.idle_add(self.schedule_redraw)
 
         def apply_check(self, res, quiet):
@@ -2538,19 +3262,34 @@ def run_gui(on_ready=None):
                     chips.append(("▲ Вышла новая версия", "chip-new"))
             else:
                 chips.append(("Не скачано", ""))
-            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение"}[it["kind"]]
+            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "file": "файл"}[it["kind"]]
             chips.append((kind, ""))
+            if it.get("foreign"):
+                chips.append(("Для " + it["foreign"], "chip-new"))
             busy, pct = self.op_busy(key)
             btns = []
             if not busy:
                 if have:
-                    btns.append(btn("Открыть папку", "primary", lambda it=it: self.on_extra_open(it)))
-                    btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    if extra_run_path(it):
+                        if extra_needs_setup(it):
+                            btns.append(btn("Подготовить", "primary", lambda it=it: self.on_extra_setup(it)))
+                        else:
+                            btns.append(btn("Запустить", "primary", lambda it=it: self.on_extra_run(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    elif it["kind"] == "deb":
+                        btns.append(btn("Скопировать команду", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    elif it["kind"] == "ext":
+                        btns.append(btn("Скопировать путь", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
+                    else:
+                        btns.append(btn("Скопировать путь", "primary", lambda it=it: self.on_extra_copy(it)))
+                        btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     btns.append(btn("Убрать", "danger", lambda it=it: self.on_extra_drop(it)))
                 else:
-                    btns.append(btn("Скачать", "primary", lambda it=it: self.on_extra_get(it)))
-            ver = "—" if it["tag"] == "latest" else it["tag"]
-            meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get(extra_url(it))), ver)
+                    btns.append(btn("Скачать файл" if it["kind"] == "file" else "Скачать", "primary", lambda it=it: self.on_extra_get(it)))
+            ver = "—" if it["tag"] == "latest" or it.get("yml") else it["tag"]
+            meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get(it["id"])), ver)
             return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, self.hints.get(key), busy, pct, key)
 
         def on_page_size(self, sw, alloc):
@@ -2561,14 +3300,22 @@ def run_gui(on_ready=None):
 
         def layout_tiles(self):
             clear(self.tiles)
-            for i, t in enumerate(self.tile_list):
-                self.tiles.attach(t, i % max(1, self.cols), i // max(1, self.cols), 1, 1)
+            if len(self.tile_list) == 1 and getattr(self.tile_list[0], "_wide", False):
+                self.tiles.attach(self.tile_list[0], 0, 0, max(1, self.cols), 1)
+            else:
+                for i, t in enumerate(self.tile_list):
+                    self.tiles.attach(t, i % max(1, self.cols), i // max(1, self.cols), 1, 1)
             self.tiles.show_all()
 
         def render(self):
             self.busy_ui = {}
-            if self.view == "apps":
-                lst = [self.terminal_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext"]
+            self.update_account_nav()
+            if self.view == "account":
+                lst = [self.account_card()]
+            elif self.view == "apps":
+                lst = [self.terminal_tile() if self.staff() else self.terminal_locked_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext"]
+            elif self.view == "other":
+                lst = [self.extra_tile(it) for it in self.fcat] or [lbl("Загружаю список…" if not self.cat else "Для других систем пока ничего нет.", "small")]
             else:
                 lst = [self.extra_tile(it) for it in self.cat if it["kind"] == "ext"] or [lbl("Загружаю список…" if not self.cat else "Расширений пока нет.", "muted")]
             self.tile_list = lst
@@ -2626,22 +3373,21 @@ def run_gui(on_ready=None):
         def on_ca_window(self):
             self.ca_fix = ""
             self.set_hint("ca", None)
+            state = {}
 
-            def work():
-                try:
-                    opened = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]))
-                    GLib.idle_add(lambda: (self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_ca(), False)[2])
-                except CaNeedsRepair:
-                    GLib.idle_add(lambda: (self.ca_repair_and_open(), False)[1])       # нет Tk: лаунчер сам готовит Python, sudo не нужен
-                except Exception as e:
-                    fix = getattr(e, "fix", "")
+            def work_fn(progress):
+                state["opened"] = ca_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_ca(), False)[1]), progress=progress)
 
-                    def show():
-                        self.ca_fix = fix
-                        self.set_hint("ca", explain(e), "bad")       # остаётся в плитке, а не пропадает, как всплывающая подсказка
-                        return False
-                    GLib.idle_add(show)
-            threading.Thread(target=work, daemon=True).start()
+            def done(err):
+                if err is None:
+                    self.toast("Окно открыто." if state.get("opened") else "Окно уже открыто.")
+                    self.load_ca()
+                elif isinstance(err, CaNeedsRepair):
+                    self.ca_repair_and_open()               # нет Tk: лаунчер сам готовит Python, sudo не нужен
+                else:
+                    self.ca_fix = getattr(err, "fix", "")
+                    self.set_hint("ca", explain(err), "bad")   # остаётся в плитке, а не пропадает, как всплывающая подсказка
+            self.run_with_ring("Chat Accounts", "ca", work_fn, done)
 
         def ca_repair_and_open(self):
             self.set_hint("ca", "В системе нет Tk для окна — готовлю свой Python (около 20 МБ, один раз). Окно откроется само.", "ok")
@@ -2705,6 +3451,29 @@ def run_gui(on_ready=None):
             have = status()["installed"]
             self.ops.enqueue("terminal", APP["name"], "Обновление" if have else "Установка", fn)
 
+        def run_with_ring(self, name, icon_key, work_fn, on_done):
+            """Показывает окно с кольцом, выполняет work_fn(progress) в потоке и вызывает on_done(исключение или None) в главном потоке."""
+            win = LaunchWin(self, name, icon_key)
+            self.launch_win = win
+
+            def progress(pct, text):
+                GLib.idle_add(win.set, pct, text)
+
+            def work():
+                err = None
+                try:
+                    work_fn(progress)
+                    time.sleep(0.4)
+                except Exception as e:
+                    err = e
+
+                def done():
+                    win.destroy()
+                    on_done(err)
+                    return False
+                GLib.idle_add(done)
+            threading.Thread(target=work, daemon=True).start()
+
         def on_run(self):
             win = LaunchWin(self, APP["name"], "terminal")
             self.launch_win = win
@@ -2760,7 +3529,10 @@ def run_gui(on_ready=None):
             self.set_hint(key, None)
 
             def fn(op):
-                op.size = head_size(extra_url(it)) or 0
+                try:
+                    op.size = (_yml_release(it)["size"] if it.get("yml") else head_size(extra_url(it))) or 0
+                except Exception:
+                    op.size = 0
                 res = install_extra(it, op.set_pct, op.set_phase)
                 note = res["hint"] + ("" if res["verified"] else "\n(контрольной суммы в релизе нет — файл не сверен)")
                 GLib.idle_add(lambda: (self.set_hint(key, note, "ok"), self.check_now(True), False)[2])
@@ -2768,13 +3540,35 @@ def run_gui(on_ready=None):
                 return True
             self.ops.enqueue(key, it["name"], "Обновление" if extra_state(it) else "Скачивание", fn)
 
-        def on_extra_open(self, it):
-            p = extra_state(it)
-            if p:
+        def on_extra_run(self, it):
+            key = "x:" + it["id"]
+            self.set_hint(key, None)
+            self.run_with_ring(it["name"], key, lambda progress: extra_run(it, progress),
+                               lambda err: self.set_hint(key, explain(err), "bad") if err else self.toast("%s запущен." % it["name"]))
+
+        def on_extra_setup(self, it):
+            key = "x:" + it["id"]
+            self.set_hint(key, None)
+
+            def fn(op):
                 try:
-                    subprocess.Popen(["xdg-open", p if os.path.isdir(p) else os.path.dirname(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except OSError:
-                    self.set_hint("x:" + it["id"], "Не получилось открыть папку: " + p, "warn")
+                    extra_run_setup(it, op.set_pct, op.set_phase)
+                except Exception as e:
+                    GLib.idle_add(lambda: (self.set_hint(key, explain(e), "bad"), False)[1])
+                    raise
+                GLib.idle_add(lambda: (self.set_hint(key, "Готово. Нажмите «Запустить».", "ok"), self.render(), False)[2])
+                op.note = "подготовлено"
+                return True
+            self.ops.enqueue(key, it["name"], "Подготовка", fn)
+
+        def on_extra_copy(self, it):
+            """Скопировать команду установки или путь: папку лаунчер не «открывает» — в Chromebook она открывалась как веб-страница."""
+            p = extra_state(it)
+            if not p:
+                return
+            text = ("sudo apt install '%s'" % p) if it["kind"] == "deb" else p
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+            self.toast("Команда скопирована. Вставьте её в терминал Linux." if it["kind"] == "deb" else "Путь скопирован.")
 
         def on_extra_drop(self, it):
             remove_extra(it)
@@ -2784,7 +3578,7 @@ def run_gui(on_ready=None):
 
         def on_update_all(self):
             todo = []
-            if self.tchk and self.tchk[0] and self.tchk[1]:
+            if self.tchk and self.tchk[0] and self.tchk[1] and self.staff():
                 todo.append("terminal")
             for it in self.cat:
                 if self.xstate.get(it["id"]) == "newer":
@@ -2806,6 +3600,9 @@ def run_gui(on_ready=None):
             self.toast("Поставил в очередь обновлений: %d. Смотрите «Очередь»." % len(todo))
 
         def on_launch_all(self):
+            if not self.staff():
+                self.toast("Ghost Shell Terminal открывается только с Супердоступом: войдите в «Аккаунте» слева.")
+                return
             if not status()["installed"]:
                 self.toast("Запускать нечего: Ghost Shell Terminal не установлен.")
                 return

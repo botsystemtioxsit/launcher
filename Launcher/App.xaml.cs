@@ -31,6 +31,10 @@ public partial class App : Application
         var ot = e.Args.FirstOrDefault(a => a.StartsWith("--selftest-ops=", StringComparison.Ordinal));
         if (ot != null) { Task.Run(() => OpsSelfTest.Run(ot["--selftest-ops=".Length..])).GetAwaiter().GetResult(); var code = Environment.ExitCode; Shutdown(code); return; }
 
+        // --selftest-zip=<папка>: служебная проверка установки программы из архива (хороший, обновление, архивы с подвохом)
+        var zt = e.Args.FirstOrDefault(a => a.StartsWith("--selftest-zip=", StringComparison.Ordinal));
+        if (zt != null) { ZipSelfTest.Run(zt["--selftest-zip=".Length..].Trim('"')); var zcode = Environment.ExitCode; Shutdown(zcode); return; }
+
         // --selftest-selfupdate=<папка>: служебная проверка «лаунчер находит свой новый выпуск прямыми адресами» на настоящем релизе
         var st = e.Args.FirstOrDefault(a => a.StartsWith("--selftest-selfupdate=", StringComparison.Ordinal));
         if (st != null) { Task.Run(() => SelfUpdate.SelfTest(st["--selftest-selfupdate=".Length..].Trim('"'))).GetAwaiter().GetResult(); var scode = Environment.ExitCode; Shutdown(scode); return; }

@@ -93,6 +93,7 @@ def main():
     gsl, gst, ghst = circle(load("gsl")), circle(load("gst")), circle(load("ghst"))
     dns, gp, ca, mp = circle(load("dnsplus")), circle(load("gp")), circle(load("ca")), circle(load("mp"))
     lsp, lspc, ghost = circle(load("lsp")), circle(load("lspc")), circle(load("ghost-mascot-green"))
+    wd, pc, tub, sol = circle(load("wd")), circle(load("pc")), circle(load("tub")), circle(load("sol"))
 
     # Windows: .ico
     save_ico(gsl, "Launcher/app.ico")
@@ -107,12 +108,15 @@ def main():
     save_png(gsl, "Linux/icons/ghost-shell-launcher.png", 256)
     save_png(gst, "Linux/icons/ghost-shell-terminal.png", 256)
     tu, ph = circle(load("tu")), circle(load("placeholder"))
-    for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder")):
+    for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder"),
+                    (sol, "solitaire-linux"), (pc, "phonecast"), (circle(load("gsg")), "gram"), (wd, "world-domination"), (tub, "troll-battle")):
         save_png(img, "Linux/icons/%s.png" % nm, 256)
     # плитки Windows-лаунчера: круглые логотипы (вшиваются в exe) и заглушка для приложений без значка
-    for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc"):
+    for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc", "wd", "pc", "tub", "sol", "gsg"):
         save_png(circle(load(n)), "Launcher/logos/%s.png" % n, 256)
     save_png(ph, "Launcher/placeholder.png", 256)
+    # Мировое господство (Windows): значок exe
+    save_png(wd, "Games/WorldDomination/desktop/icon.png", 512)
     # расширение для браузера
     for s in (16, 32, 48, 128):
         save_png(mp, "BrowserPlugins/MaskPlus/icons/%d.png" % s, s)
