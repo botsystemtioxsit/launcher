@@ -535,6 +535,45 @@ class T(unittest.TestCase):
             self.m.login_by_code(None, cancelled=lambda: True, poll=0.05)
         self.assertFalse([k for k in Fake.db if k.startswith("devicePairings/")])
 
+    @staticmethod
+    def _deb(members, comp="xz"):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:" + comp) as tf:
+            for name, data in members:
+                ti = tarfile.TarInfo(name); ti.size = len(data); ti.mtime = 0
+                tf.addfile(ti, io.BytesIO(data))
+        body = buf.getvalue()
+        def hdr(n, size):
+            return ("%-16s%-12s%-6s%-6s%-8s%-10d`\n" % (n, "0", "0", "0", "100644", size)).encode()
+        out = b"!<arch>\n" + hdr("debian-binary", 4) + b"2.0\n" + hdr("data.tar." + comp, len(body)) + body
+        if len(body) & 1: out += b"\n"
+        return out
+
+    def test_extract_deb_app(self):
+        import tempfile
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        deb = os.path.join(d, "a.deb")
+        open(deb, "wb").write(self._deb([("./usr/share/solitaire-linux/solitaire/__main__.py", b"print(1)"),
+                                         ("./usr/share/solitaire-linux/solitaire/game.py", b"x=1"),
+                                         ("./usr/bin/solitaire-linux", b"#!/bin/sh")]))
+        out = os.path.join(d, "out"); os.makedirs(out)
+        self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "solitaire"))), ["__main__.py", "game.py"])
+        self.assertFalse(os.path.exists(os.path.join(out, "usr")))                       # лишнее мимо папки программы не берём
+        # выход за папку
+        open(deb, "wb").write(self._deb([("./usr/share/solitaire-linux/../../../evil.py", b"x")]))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        self.assertFalse(os.path.exists(os.path.join(d, "evil.py")))
+        # не пакет и пакет без программы
+        open(deb, "wb").write(b"junk")
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        open(deb, "wb").write(self._deb([("./usr/bin/other", b"x")]))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+
     def test_games_split_and_icons(self):
         self.assertEqual(self.m.GAME_IDS, ("troll-battle", "world-domination", "world-domination-phone", "solitaire-linux"))
 

@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.80.2"
+VERSION = "1.80.3"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -785,6 +785,8 @@ EXTRAS_DEFAULT = [
     {"id": "tab-unloader", "name": "Tab Unloader", "desc": "Расширение для Chrome: выгружает неактивные вкладки, когда мало памяти.", "repo": "sstr", "tag": "latest", "asset": "tab-unloader.zip"},
     {"id": "mask-plus", "name": "Mask Plus", "desc": "Расширение для Chrome, Edge, Brave: подменяет часовой пояс, язык и местоположение под выбранную страну, закрывает утечку адреса через WebRTC. IP не меняет.", "repo": "launcher", "tag": "latest", "asset": "MaskPlus-extension.zip"},
 ]
+# Программы, которые целиком на Python (Косынка): пакет .deb лаунчер распаковывает сам, в свою папку, и запускает без прав администратора.
+PYAPPS = {"solitaire-linux": {"root": "usr/share/solitaire-linux", "module": "solitaire"}}
 GAME_IDS = ("troll-battle", "world-domination", "world-domination-phone", "solitaire-linux")   # что показываем во вкладке «Игры»
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 _ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
@@ -828,6 +830,8 @@ def _clean_build(d, blk, label=None):
         item["foreign"] = re.sub(r"[^A-Za-z0-9А-Яа-я /._-]", "", str(label))[:30] or "другая система"
         return item
     item["kind"] = extra_kind(item["asset"])
+    if item["kind"] == "deb" and item["id"] in PYAPPS:
+        item["kind"] = "pyapp"
     return item if item["kind"] else None
 
 
@@ -842,6 +846,8 @@ def _clean_extra(d, extra_zip=None):
     if not (_ID_RE.match(item["id"]) and item["name"] and all(_NAME_RE.match(item[k]) for k in ("repo", "tag", "asset"))):
         return None
     item["kind"] = extra_kind(item["asset"])
+    if item["kind"] == "deb" and item["id"] in PYAPPS:
+        item["kind"] = "pyapp"
     run = str(d.get("run", "") or "")
     if run and item["kind"] == "tar" and _RUN_RE.match(run) and ".." not in run.split("/"):
         item["run"] = run          # путь к запускаемому файлу внутри архива (только для программ-архивов)
@@ -1016,6 +1022,88 @@ def safe_extract_zip(zpath, dest):
             os.chmod(target, 0o644)
 
 
+def extract_deb_app(deb_path, dest, root, max_files=300, max_file=5 * 1024 * 1024):
+    """Достаёт из .deb только папку программы (usr/share/<имя>/…) в dest. Без прав администратора. Только обычные файлы, пути строго внутри dest."""
+    import io
+    with open(deb_path, "rb") as f:
+        raw = f.read(60 * 1024 * 1024)
+    if raw[:8] != b"!<arch>\n":
+        raise LauncherError("Это не пакет .deb.")
+    pos, data, name = 8, None, ""
+    while pos + 60 <= len(raw):
+        hdr = raw[pos:pos + 60]
+        name = hdr[:16].decode("ascii", "replace").strip().rstrip("/")
+        try:
+            size = int(hdr[48:58].decode("ascii").strip())
+        except ValueError:
+            raise LauncherError("Пакет .deb повреждён.")
+        body = raw[pos + 60:pos + 60 + size]
+        if name.startswith("data.tar"):
+            data = (name, body)
+            break
+        pos += 60 + size + (size & 1)
+    if not data:
+        raise LauncherError("В пакете нет данных программы.")
+    name, body = data
+    if name.endswith(".zst"):
+        z = shutil.which("zstd")
+        if not z:
+            raise LauncherError("Пакет сжат zstd, а у вас нет программы zstd. Подождите обновлённый пакет или поставьте: sudo apt install zstd")
+        body = subprocess.run([z, "-dc"], input=body, capture_output=True, timeout=120).stdout
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(body), mode="r:*")
+    except tarfile.TarError:
+        raise LauncherError("Не получилось открыть данные пакета.")
+    n = 0
+    base = os.path.realpath(dest)
+    pref = root.strip("/") + "/"
+    with tf:
+        for m in tf.getmembers():
+            rel = m.name[2:] if m.name.startswith("./") else m.name
+            if not rel.startswith(pref):
+                continue
+            rel = rel[len(pref):]
+            if not rel or m.isdir():
+                continue
+            if not m.isfile():
+                raise LauncherError("В пакете лишнее (ссылки или особые файлы) — не распаковываю.")
+            if m.size > max_file:
+                raise LauncherError("В пакете слишком большой файл.")
+            n += 1
+            if n > max_files:
+                raise LauncherError("В пакете слишком много файлов.")
+            target = os.path.realpath(os.path.join(base, rel))
+            if not target.startswith(base + os.sep):
+                raise LauncherError("Пакет пытается выйти за свою папку — не распаковываю.")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with tf.extractfile(m) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(target, 0o644)
+    if not n:
+        raise LauncherError("В пакете не нашлось программы.")
+
+
+def _py_has_tkinter(py):
+    try:
+        return subprocess.run([py, "-c", "import tkinter"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def tk_python(note=None, progress=None):
+    """Python с Tk для программ на tkinter. Системный, если в нём есть Tk, иначе наш готовый (качается один раз, без прав администратора)."""
+    forced = os.environ.get("GSL_CA_PYTHON")           # только для проверок
+    if forced:
+        return forced
+    seen = []
+    for c in (sys.executable, shutil.which("python3"), "/usr/bin/python3"):
+        if c and c not in seen and os.path.isfile(c):
+            seen.append(c)
+            if _py_has_tkinter(c):
+                return c
+    return ca_base_python(note, progress)
+
+
 def _install_yml(item, tmp, progress, say):
     """Программа, у которой имя файла меняется с версией (Тролль-Баттл): файл и сумма sha512 берутся из описания выпуска."""
     _YML_CACHE.pop(item["id"], None)
@@ -1058,6 +1146,25 @@ def install_extra(item, progress=None, note=None):
         pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
     try:
         kind = item["kind"]
+        if kind == "pyapp":
+            target = extra_dir(item)
+            stage = target + ".new"
+            shutil.rmtree(stage, ignore_errors=True)
+            os.makedirs(stage)
+            say("Распаковываю…")
+            try:
+                extract_deb_app(tmp, stage, PYAPPS[item["id"]]["root"])
+                if not os.path.isdir(os.path.join(stage, PYAPPS[item["id"]]["module"])):
+                    raise LauncherError("В пакете нет нужной программы.")
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+            shutil.rmtree(target, ignore_errors=True)
+            os.replace(stage, target)
+            say("Готовлю Python с Tk (один раз)…")
+            tk_python(say, None)
+            _remember_extra(item, digest)
+            return {"path": target, "verified": verified, "hint": "Готово. Нажмите «Запустить»."}
         if kind == "file":
             dest = os.path.join(downloads_dir(), item["asset"])
             shutil.move(tmp, dest)
@@ -1124,6 +1231,9 @@ def extra_run_path(item):
     if item.get("kind") == "appimage":
         p = os.path.join(extra_dir(item), item["asset"])
         return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+    if item.get("kind") == "pyapp":
+        d = extra_dir(item)
+        return d if os.path.isdir(os.path.join(d, PYAPPS[item["id"]]["module"])) else None
     run = item.get("run")
     if not run or item.get("kind") != "tar":
         return None
@@ -1152,10 +1262,14 @@ def extra_run(item, progress=None):
     say(20, "Запускаю")
     out = open(log_path, "wb")
     try:
-        cmd, env = ([p], None)
+        cmd, env, cwd = ([p], None, os.path.dirname(p))
         if item.get("kind") == "appimage":
             cmd, env = launch_command(p)
-        proc = subprocess.Popen(cmd, cwd=os.path.dirname(p), env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+        elif item.get("kind") == "pyapp":
+            cmd = [tk_python(), "-m", PYAPPS[item["id"]]["module"]]
+            env = dict(os.environ, PYTHONPATH=p)
+            cwd = p
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
     finally:
         out.close()
     t0 = time.time()
@@ -2385,7 +2499,7 @@ def cli(argv):
         elif cmd == "list":
             for it in extras_catalog():
                 st = extra_state(it)
-                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера", "appimage": "программа", "file": "файл для другой системы"}[it["kind"]], " — скачано" if st else ""))
+                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера", "appimage": "программа", "pyapp": "программа", "file": "файл для другой системы"}[it["kind"]], " — скачано" if st else ""))
         elif cmd == "get":
             it = find_extra(extras_catalog(), argv[1] if len(argv) > 1 else "")
             if not it:
@@ -3401,7 +3515,7 @@ def run_gui(on_ready=None):
                     chips.append(("▲ Вышла новая версия", "chip-new"))
             else:
                 chips.append(("Не скачано", ""))
-            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "file": "файл"}[it["kind"]]
+            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "pyapp": "программа", "file": "файл"}[it["kind"]]
             chips.append((kind, ""))
             if it.get("foreign"):
                 chips.append(("Для " + it["foreign"], "chip-new"))
