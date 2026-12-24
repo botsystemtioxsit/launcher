@@ -592,7 +592,8 @@ public partial class MainWindow : Window
         {
             var found = await Task.Run(() => NativeInstaller.Find(p.Def));
             if (found == null) { Toast("Плагин не установлен"); await LoadPlugins(true); return; }
-            NativeInstaller.Launch(found);
+            if (!await LaunchRing.Run(this, p.Def.Name, IconOfPlugin(p.Def), found.Exe, () => NativeInstaller.Launch(found)))
+                Toast("Запускается дольше обычного — подождите, окно появится само");
         }
         catch (Exception ex) { Toast("Не получилось запустить: " + ex.Message); }
     }
@@ -1120,7 +1121,8 @@ public partial class MainWindow : Window
             if (!await RequireAllowed(a.Def)) return;
             var found = await Task.Run(() => NativeInstaller.Find(a.Def));
             if (found == null) { Toast("EXE-версия не установлена"); await LoadApps(true); return; }
-            NativeInstaller.Launch(found);
+            if (!await LaunchRing.Run(this, a.Def.NativeName ?? a.Def.Name, IconOfApp(a.Def.Id), found.Exe, () => NativeInstaller.Launch(found)))
+                Toast("Запускается дольше обычного — подождите, окно появится само");
         }
         catch (Exception ex) { Toast("Не получилось запустить: " + ex.Message); }
     }
@@ -1132,7 +1134,8 @@ public partial class MainWindow : Window
             if (!await RequireAllowed(a.Def)) return;
             var found = await Task.Run(() => Installer.FindInstalled(a.Def.ProductName));
             if (found == null) { Toast("Приложение не установлено"); await LoadApps(true); return; }
-            Installer.Launch(found.Exe);
+            if (!await LaunchRing.Run(this, a.Def.Name, IconOfApp(a.Def.Id), found.Exe, () => Installer.Launch(found.Exe)))
+                Toast("Запускается дольше обычного — подождите, окно появится само");
         }
         catch (Exception ex) { Toast("Не получилось запустить: " + ex.Message); }
     }
@@ -1224,6 +1227,14 @@ public partial class MainWindow : Window
                 await Task.Delay(1500);
                 await SnapWindow(dw, Path.Combine(dir, "launcher-10-downloads.png"));
                 dw.Close();
+            }
+            {   // окно «приложение открывается»: кольцо с процентами + логотип
+                var lw = new LaunchWindow("Ghost Shell Terminal", "logo:gst") { WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowInTaskbar = false, Topmost = false };
+                lw.Set(64, "Жду окно приложения");
+                lw.Show();
+                await Task.Delay(600);
+                await SnapWindow(lw, Path.Combine(dir, "launcher-11-launch.png"));
+                lw.Close();
             }
         }
         Loc.WriteAudit(dir);
