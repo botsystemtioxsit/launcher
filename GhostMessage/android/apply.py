@@ -107,6 +107,30 @@ def main(root, suffix):
         src.resize(sz, Image.LANCZOS).save(f, 'WEBP'); cnt += 1
     log(f'значки: {cnt} файлов')
 
+    # Современные телефоны (Android 8+) рисуют «адаптивный» значок: передний план + фон из отдельных файлов, а не ic_launcher.png —
+    # поэтому без этого шага на телефоне оставался синий бумажный самолётик Telegram. Фон — фирменный зелёный (#00BF63, как у значка),
+    # передний план — привидение в центральных 66% (запас под круглую и скруглённую маски).
+    res = R / 'TMessagesProj/src/main/res'
+    fg = 0
+    for f in res.glob('mipmap-*/icon_foreground*.png'):
+        sz = Image.open(f).size
+        canvas = Image.new('RGBA', sz, (0, 0, 0, 0))
+        inner = int(sz[0] * 0.66)
+        canvas.paste(src.resize((inner, inner), Image.LANCZOS).convert('RGBA'), ((sz[0] - inner) // 2, (sz[1] - inner) // 2))
+        canvas.save(f); fg += 1
+    solid = '<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n    <solid android:color="#00BF63" />\n</shape>\n'
+    bg = 0
+    for name in ('icon_background.xml', 'icon_background_round.xml'):
+        for f in res.glob('drawable*/' + name):
+            f.write_text(solid, encoding='utf-8'); bg += 1
+    mono = 0
+    for f in res.glob('mipmap-anydpi*/ic_launcher*.xml'):
+        t = f.read_text(encoding='utf-8')
+        t2 = re.sub(r'\s*<monochrome[^>]*/>', '', t)       # однотонный «тематический» значок был самолётиком
+        if t2 != t:
+            f.write_text(t2, encoding='utf-8'); mono += 1
+    log(f'адаптивный значок: передний план {fg}, фон {bg}, однотонный убран в {mono} файлах')
+
     # 8. наш стиль: тёмная неоновая тема по умолчанию
     sys.path.insert(0, str(HERE))
     import theme
