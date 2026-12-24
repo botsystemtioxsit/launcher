@@ -77,6 +77,7 @@ void Session::saveProxy(const Proxy &p) {
 
 Session::Session(Backend *backend, QObject *parent) : QObject(parent), be_(backend) {
     msgs.nameOf = [this](qint64 id) { return names_.value(id); };
+    connect(this, &Session::emojiReady, &msgs, &MessageModel::refreshAll);
     connect(be_, &Backend::received, this, &Session::handle);
     connect(&Prefs::i(), &Prefs::changed, this, [this] { applyOnline(); emit unreadChanged(chats.totalUnread()); });
     connect(&Prefs::i(), &Prefs::hiddenChanged, this, [this] { emit unreadChanged(chats.totalUnread()); });
@@ -201,7 +202,7 @@ void Session::handle(const QJsonObject &o) {
         if (i64(o.value("chat_id")) == current_) {
             MsgInfo tmp;
             const QString text = describe(o.value("new_content").toObject(), &tmp);
-            msgs.setContent(i64(o.value("message_id")), text, true);
+            msgs.setContent(i64(o.value("message_id")), text, true, tmp.ems);
         }
     } else if (t == "updateDeleteMessages") {
         if (i64(o.value("chat_id")) == current_ && o.value("is_permanent").toBool()) {
@@ -418,6 +419,37 @@ void Session::downloadPhoto(int fileId) {
     request({{"@type", "downloadFile"}, {"file_id", fileId}, {"priority", 8}, {"offset", 0}, {"limit", 0}, {"synchronous", false}});
 }
 
+void Session::wantCustomEmoji(const QVector<qint64> &ids) {
+    QJsonArray ask;
+    for (qint64 id : ids) {
+        if (EmojiCache::has(id) || emojiAsked_.contains(id)) continue;
+        emojiAsked_.insert(id);
+        ask.append(QString::number(id));
+    }
+    if (ask.isEmpty()) return;
+    request({{"@type", "getCustomEmojiStickers"}, {"custom_emoji_ids", ask}}, [this](const QJsonObject &r) {
+        for (const QJsonValue &v : r.value("stickers").toArray()) {
+            const QJsonObject st = v.toObject();
+            qint64 eid = i64(st.value("full_type").toObject().value("custom_emoji_id"));
+            if (!eid) eid = i64(st.value("custom_emoji_id"));
+            if (!eid) continue;
+            // обычная картинка (webp) — сам стикер; анимированные (tgs, webm) — их маленькая картинка-превью
+            QJsonObject file;
+            if (st.value("format").toObject().value("@type").toString() == "stickerFormatWebp") file = st.value("sticker").toObject();
+            else {
+                const QJsonObject th = st.value("thumbnail").toObject();
+                const QString f = th.value("format").toObject().value("@type").toString();
+                if (f == "thumbnailFormatWebp" || f == "thumbnailFormatJpeg" || f == "thumbnailFormatPng") file = th.value("file").toObject();
+            }
+            if (file.isEmpty()) continue;
+            int fid = 0; QString path;
+            wantFile(file, &fid, &path, true);
+            if (!path.isEmpty()) { EmojiCache::set(eid, path); emit emojiReady(); }
+            else if (fid) emojiFile_[fid] = eid;
+        }
+    });
+}
+
 void Session::fileUpdated(const QJsonObject &file) {
     const QJsonObject local = file.value("local").toObject();
     if (!local.value("is_downloading_completed").toBool()) return;
@@ -426,6 +458,7 @@ void Session::fileUpdated(const QJsonObject &file) {
     if (path.isEmpty()) return;
     filePaths_[id] = path;
     downloading_.remove(id);
+    if (emojiFile_.contains(id)) { EmojiCache::set(emojiFile_.take(id), path); emit emojiReady(); return; }
     chats.photoReady(id, path);
     msgs.photoReady(id, path);
 }
@@ -492,7 +525,24 @@ QString Session::describe(const QJsonObject &c, MsgInfo *into) {
     const QString t = c.value("@type").toString();
     const QString caption = s(c.value("caption").toObject().value("text"));
     auto withCap = [&](const QString &head) { return caption.isEmpty() ? head : head + "\n" + caption; };
-    if (t == "messageText") return s(c.value("text").toObject().value("text"));
+    if (t == "messageText") {
+        const QJsonObject ft = c.value("text").toObject();
+        if (into) {
+            into->ems.clear();
+            QVector<qint64> want;
+            for (const QJsonValue &e : ft.value("entities").toArray()) {
+                const QJsonObject eo = e.toObject(), ty = eo.value("type").toObject();
+                if (ty.value("@type").toString() != "textEntityTypeCustomEmoji") continue;
+                CustomEm ce;
+                ce.off = eo.value("offset").toInt();
+                ce.len = eo.value("length").toInt();
+                ce.id = i64(ty.value("custom_emoji_id"));
+                if (ce.id) { into->ems.append(ce); want.append(ce.id); }
+            }
+            if (!want.isEmpty()) wantCustomEmoji(want);
+        }
+        return s(ft.value("text"));
+    }
     if (t == "messagePhoto") {
         const QJsonArray sizes = c.value("photo").toObject().value("sizes").toArray();
         QJsonObject pick;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(GhostShellGram VERSION 0.6.0 LANGUAGES CXX)
+project(GhostShellGram VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,7 @@ set(GSG_API_HASH "" CACHE STRING "Telegram api_hash")
 set(SRC
   src/backend.h src/main.cpp src/theme.cpp src/session.cpp src/models.cpp src/tdbackend.cpp src/mockbackend.cpp
   src/loginwidget.cpp src/mainwindow.cpp src/proxydialog.cpp src/bubbledelegate.cpp
-  src/prefs.cpp src/dialogs.cpp src/profile.cpp src/selftest.cpp
+  src/prefs.cpp src/dialogs.cpp src/profile.cpp src/emoji.cpp src/selftest.cpp
   res/resources.qrc)
 if(WIN32)
   list(APPEND SRC res/app.rc)

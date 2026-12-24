@@ -1,4 +1,7 @@
 #include "bubbledelegate.h"
+#include "emoji.h"
+#include <QTextDocument>
+#include <QtMath>
 #include "models.h"
 #include "prefs.h"
 #include "theme.h"
@@ -58,7 +61,15 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
     const bool photoOnlyText = m.photoId && (m.text == QStringLiteral("🖼 Фото"));
     const QString txt = photoOnlyText ? QString() : m.text;
     const int textMax = qMax(L.imgW, maxW - 2 * kPad);
-    QRect tr = txt.isEmpty() ? QRect() : fm.boundingRect(QRect(0, 0, textMax, 100000), Qt::TextWordWrap | Qt::AlignLeft, txt);
+    QRect tr;
+    if (!txt.isEmpty() && !m.ems.isEmpty()) {
+        // есть кастомные эмодзи — считаем высоту по тексту с картинками
+        auto doc = EmojiCache::document(txt, m.ems, opt.font, textMax, Theme::text());
+        doc->setTextWidth(textMax);
+        tr = QRect(0, 0, qCeil(doc->idealWidth()), qCeil(doc->size().height()));
+    } else if (!txt.isEmpty()) {
+        tr = fm.boundingRect(QRect(0, 0, textMax, 100000), Qt::TextWordWrap | Qt::AlignLeft, txt);
+    }
     L.text = tr;
     L.textH = tr.height();
     const QString tm = QDateTime::fromSecsSinceEpoch(m.date).toString("HH:mm") + (m.out ? "  ✓" : "");
@@ -152,7 +163,15 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     p->setPen(ink);
     const bool photoOnlyText = m.photoId && (m.text == QStringLiteral("🖼 Фото"));
     if (!photoOnlyText && L.textH) {
-        p->drawText(QRect(bub.left() + kPad, y, L.w - 2 * kPad + 2, L.textH), Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, m.text);
+        if (!m.ems.isEmpty()) {
+            auto doc = EmojiCache::document(m.text, m.ems, opt.font, L.w - 2 * kPad + 2, ink);
+            p->save();
+            p->translate(bub.left() + kPad, y);
+            doc->drawContents(p);
+            p->restore();
+        } else {
+            p->drawText(QRect(bub.left() + kPad, y, L.w - 2 * kPad + 2, L.textH), Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, m.text);
+        }
         y += L.textH + kGap;
     }
     QString tm = QDateTime::fromSecsSinceEpoch(m.date).toString("HH:mm");

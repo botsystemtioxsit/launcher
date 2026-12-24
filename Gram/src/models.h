@@ -1,4 +1,5 @@
 #pragma once
+#include "emoji.h"
 #include <QAbstractListModel>
 #include <QMetaType>
 #include <QSortFilterProxyModel>
@@ -41,6 +42,7 @@ struct MsgInfo {
     bool edited = false;
     bool photoManual = false;   // фото не загружено само (экономия трафика) — ждёт нажатия
     QString reactions;          // «👍 2  [❤ 1]» — реакции под сообщением ([…] — ваша)
+    QVector<CustomEm> ems;      // кастомные эмодзи (Premium) в тексте
 };
 Q_DECLARE_METATYPE(MsgInfo)
 Q_DECLARE_METATYPE(ChatInfo)
@@ -79,12 +81,13 @@ public:
     void reset(qint64 chatId);
     void addOrReplace(const MsgInfo &m, qint64 replaceId = 0);
     void prepend(const QVector<MsgInfo> &olderFirstAscending);
-    void setContent(qint64 id, const QString &text, bool edited);
+    void setContent(qint64 id, const QString &text, bool edited, const QVector<CustomEm> &ems = {});
     void setReactions(qint64 id, const QString &text);
     void remove(const QVector<qint64> &ids);
     void markFailed(qint64 id);
     void photoReady(int fileId, const QString &path);
     void photoLoading(int fileId);
+    void refreshAll();                              // картинки эмодзи подгрузились — перерисовать (пачкой)
     void namesChanged();
     qint64 oldestId() const { return list_.isEmpty() ? 0 : list_.first().id; }
     qint64 newestId() const { return list_.isEmpty() ? 0 : list_.last().id; }
@@ -93,6 +96,7 @@ public:
     int count() const { return list_.size(); }
 private:
     qint64 chatId_ = 0;
+    bool refreshQueued_ = false;
     QVector<MsgInfo> list_;
     int rowOfId(qint64 id) const;
 };

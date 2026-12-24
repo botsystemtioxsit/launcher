@@ -36,6 +36,7 @@ private:
     bool self_ = false;
     QLabel *avatar_, *name_, *status_;
     QGridLayout *actions_;
+    QHBoxLayout *badges_;
     QVBoxLayout *info_, *extras_;
     QListWidget *members_ = nullptr, *mediaList_ = nullptr;
     QWidget *mediaBox_ = nullptr, *membersBox_ = nullptr;
@@ -44,7 +45,7 @@ private:
     QLineEdit *memberSearch_ = nullptr;
     qint64 mediaChat_ = 0, sgId_ = 0;
     QSet<int> mediaLoaded_;
-    struct Row { QString title, sub, url; qint64 chat = 0; };
+    struct Row { QString title, sub, url; qint64 chat = 0; QString icon; };
     QHash<int, QList<Row>> mediaRows_;
     QJsonArray basicMembers_;
     void resolve();
@@ -57,9 +58,9 @@ private:
     void loadMediaList(int tab);
     void showMedia(int tab);
     void addInfo(const QString &title, const QString &value, bool copyable = true);
-    void addAction(const QString &text, std::function<void()> fn);
+    void addAction(const QString &text, std::function<void()> fn, const QString &icon = QString());
     void addMenu(const QList<QPair<QString, std::function<void()>>> &items);
-    void addCard(const QString &title, const QString &text, std::function<void()> fn);
+    void addCard(const QString &title, const QString &text, std::function<void()> fn, const QString &icon = QString());
     void muteAction(qint64 chat, bool muted);
     void fillMembers(const QJsonArray &members);
 };

@@ -58,7 +58,7 @@ jobs:
       - name: Build app
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qt6-base-dev libgl1-mesa-dev ninja-build cmake g++ libssl3 zlib1g xvfb
+          sudo apt-get install -y -qq qt6-base-dev qt6-image-formats-plugins libgl1-mesa-dev ninja-build cmake g++ libssl3 zlib1g xvfb
           cmake -S Gram -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGSG_API_ID='${{ secrets.GM_API_ID }}' -DGSG_API_HASH='${{ secrets.GM_API_HASH }}'
           cmake --build build
           build/GhostShellGram --version
@@ -144,7 +144,7 @@ jobs:
         shell: pwsh
         run: |
           pip install aqtinstall
-          aqt install-qt windows desktop 6.6.3 win64_msvc2019_64 --outputdir "$env:RUNNER_TEMP\Qt"
+          aqt install-qt windows desktop 6.6.3 win64_msvc2019_64 -m qtimageformats --outputdir "$env:RUNNER_TEMP\Qt"
           "QT_DIR=$env:RUNNER_TEMP\Qt\6.6.3\msvc2019_64" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build app

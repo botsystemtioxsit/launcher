@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "emoji.h"
 #include "prefs.h"
 #include "session.h"
 #include "theme.h"
@@ -68,7 +69,7 @@ QString birthdayText(const QJsonObject &bd) {
         if (today.month() < m || (today.month() == m && today.day() < d)) --age;
         if (age >= 0 && age < 130) s += QString(" (%1 %2)").arg(age).arg(yearsWord(age));
     }
-    if (today.month() == m && today.day() == d) s += "  🎂 сегодня!";
+    if (today.month() == m && today.day() == d) s += "  — сегодня день рождения!";
     return s;
 }
 
@@ -105,7 +106,7 @@ QString sizeText(qint64 b) {
 }
 
 // Что показать про сообщение во вкладках «Фото / Видео / Файлы / Ссылки…».
-struct MediaRow { QString title, sub, url; };
+struct MediaRow { QString title, sub, url, icon; };
 MediaRow mediaRow(const QJsonObject &m) {
     const QJsonObject c = m.value("content").toObject();
     const QString t = c.value("@type").toString();
@@ -113,16 +114,16 @@ MediaRow mediaRow(const QJsonObject &m) {
     const QString cap = FT(c.value("caption")).simplified();
     MediaRow r;
     r.sub = date + (cap.isEmpty() ? QString() : " · " + cap.left(60));
-    if (t == "messagePhoto") r.title = "🖼 Фото";
-    else if (t == "messageVideo") r.title = "🎞 Видео · " + duration(c.value("video").toObject().value("duration").toInt());
+    if (t == "messagePhoto") { r.title = "Фото"; r.icon = "photo"; }
+    else if (t == "messageVideo") { r.title = "Видео · " + duration(c.value("video").toObject().value("duration").toInt()); r.icon = "video"; }
     else if (t == "messageDocument") {
         const QJsonObject d = c.value("document").toObject();
-        r.title = "📄 " + S(d.value("file_name")) + " · " + sizeText(I(d.value("document").toObject().value("size")));
+        r.title = S(d.value("file_name")) + " · " + sizeText(I(d.value("document").toObject().value("size"))); r.icon = "file";
     } else if (t == "messageAudio") {
         const QJsonObject a = c.value("audio").toObject();
         const QString who = S(a.value("performer")), ti = S(a.value("title"));
-        r.title = "🎵 " + (who.isEmpty() ? (ti.isEmpty() ? S(a.value("file_name")) : ti) : who + " — " + ti) + " · " + duration(a.value("duration").toInt());
-    } else if (t == "messageVoiceNote") r.title = "🎤 Голосовое · " + duration(c.value("voice_note").toObject().value("duration").toInt());
+        r.title = (who.isEmpty() ? (ti.isEmpty() ? S(a.value("file_name")) : ti) : who + " — " + ti) + " · " + duration(a.value("duration").toInt()); r.icon = "music";
+    } else if (t == "messageVoiceNote") { r.title = "Голосовое · " + duration(c.value("voice_note").toObject().value("duration").toInt()); r.icon = "voice"; }
     else if (t == "messageText") {
         const QJsonObject ft = c.value("text").toObject();
         const QString text = S(ft.value("text"));
@@ -134,11 +135,11 @@ MediaRow mediaRow(const QJsonObject &m) {
             if (et == "textEntityTypeTextUrl") { url = S(eo.value("type").toObject().value("url")); break; }
         }
         const QString pv = S(c.value("link_preview").toObject().value("title"));
-        r.title = "🔗 " + (url.isEmpty() ? text.simplified().left(80) : url);
+        r.title = url.isEmpty() ? text.simplified().left(80) : url; r.icon = "link";
         if (!pv.isEmpty()) r.sub = date + " · " + pv.left(60);
         if (url.startsWith("http", Qt::CaseInsensitive)) r.url = url;
         else if (!url.isEmpty() && url.contains('.')) r.url = "https://" + url;
-    } else r.title = "• " + t;
+    } else r.title = t;
     return r;
 }
 
@@ -212,6 +213,10 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     name_->setWordWrap(true);
     name_->setStyleSheet("font-size: 22px; font-weight: 800;");
     bl->addWidget(name_);
+    badges_ = new QHBoxLayout;
+    badges_->setAlignment(Qt::AlignHCenter);
+    badges_->setSpacing(6);
+    bl->addLayout(badges_);
     status_ = new QLabel;
     status_->setObjectName("muted");
     status_->setAlignment(Qt::AlignCenter);
@@ -244,6 +249,7 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     ml->addWidget(mediaTabs_);
     mediaList_ = new QListWidget;
     mediaList_->setMinimumHeight(240);
+    mediaList_->setIconSize(QSize(22, 22));
     mediaList_->setToolTip("Двойное нажатие: ссылку откроет в браузере, остальное — перейдёт в чат");
     ml->addWidget(mediaList_);
     mediaBox_->hide();
@@ -310,15 +316,18 @@ void ProfileDialog::addInfo(const QString &title, const QString &value, bool cop
     info_->addWidget(box);
 }
 
-void ProfileDialog::addAction(const QString &text, std::function<void()> fn) {
+void ProfileDialog::addAction(const QString &text, std::function<void()> fn, const QString &icon) {
     auto *b = new QPushButton(text);
+    if (!icon.isEmpty()) { b->setIcon(Icons::icon(icon, 18, Theme::text())); b->setIconSize(QSize(18, 18)); }
     connect(b, &QPushButton::clicked, this, [fn] { fn(); });
     const int n = actions_->count();
     actions_->addWidget(b, n / 3, n % 3);
 }
 
 void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &items) {
-    auto *b = new QPushButton("⋯ Ещё");
+    auto *b = new QPushButton("Ещё");
+    b->setIcon(Icons::icon("more", 18, Theme::text()));
+    b->setIconSize(QSize(18, 18));
     auto *menu = new QMenu(b);
     for (const auto &it : items) {
         auto fn = it.second;
@@ -329,8 +338,9 @@ void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &
     actions_->addWidget(b, n / 3, n % 3);
 }
 
-void ProfileDialog::addCard(const QString &title, const QString &text, std::function<void()> fn) {
+void ProfileDialog::addCard(const QString &title, const QString &text, std::function<void()> fn, const QString &icon) {
     auto *b = new QPushButton;
+    if (!icon.isEmpty()) { b->setIcon(Icons::icon(icon, 22, Theme::accent())); b->setIconSize(QSize(22, 22)); }
     b->setObjectName("cardButton");
     b->setStyleSheet("QPushButton#cardButton { text-align: left; padding: 10px 14px; }");
     b->setText(title + "\n" + text);
@@ -340,11 +350,14 @@ void ProfileDialog::addCard(const QString &title, const QString &text, std::func
 
 void ProfileDialog::muteAction(qint64 chat, bool muted) {
     auto *state = new bool(muted);
-    auto *b = new QPushButton(muted ? "🔕 Уведомления выкл." : "🔔 Уведомления вкл.");
+    auto *b = new QPushButton(muted ? "Уведомления выкл." : "Уведомления вкл.");
+    b->setIcon(Icons::icon(muted ? "bellOff" : "bell", 18, Theme::text()));
+    b->setIconSize(QSize(18, 18));
     connect(b, &QPushButton::clicked, this, [this, chat, state, b] {
         *state = !*state;
         s_->setChatMuted(chat, *state);
-        b->setText(*state ? "🔕 Уведомления выкл." : "🔔 Уведомления вкл.");
+        b->setText(*state ? "Уведомления выкл." : "Уведомления вкл.");
+        b->setIcon(Icons::icon(*state ? "bellOff" : "bell", 18, Theme::text()));
     });
     connect(b, &QObject::destroyed, [state] { delete state; });
     const int n = actions_->count();
@@ -382,13 +395,18 @@ void ProfileDialog::loadUser(qint64 uid) {
     s_->ask({{"@type", "getUser"}, {"user_id", double(uid)}}, [this, g, uid](const QJsonObject &u) {
         if (!g || isErr(u)) return;
         const QString nm = fullName(u);
-        QString badges;
         const QJsonObject vs = u.value("verification_status").toObject();
-        if (u.value("is_premium").toBool()) badges += "  ⭐";
-        if (u.value("is_verified").toBool() || vs.value("is_verified").toBool()) badges += "  ✔";
-        if (u.value("is_scam").toBool() || vs.value("is_scam").toBool()) badges += "  ⚠ мошенник";
-        if (u.value("is_fake").toBool() || vs.value("is_fake").toBool()) badges += "  ⚠ фейк";
-        name_->setText((self_ ? nm + " (вы)" : nm) + badges);
+        auto badge = [this](const QString &icon, const QColor &c, const QString &tip) {
+            auto *l = new QLabel;
+            l->setPixmap(Icons::pixmap(icon, 20, c));
+            l->setToolTip(tip);
+            badges_->addWidget(l);
+        };
+        if (u.value("is_premium").toBool()) badge("star", Theme::accent(), "Telegram Premium");
+        if (u.value("is_verified").toBool() || vs.value("is_verified").toBool()) badge("check", Theme::green(), "Подтверждённый аккаунт");
+        if (u.value("is_scam").toBool() || vs.value("is_scam").toBool()) badge("warn", Theme::red(), "Помечен как мошенник");
+        if (u.value("is_fake").toBool() || vs.value("is_fake").toBool()) badge("warn", Theme::red(), "Помечен как фейк");
+        name_->setText(self_ ? nm + " (вы)" : nm);
         const bool isBot = u.value("type").toObject().value("@type").toString() == "userTypeBot";
         status_->setText(isBot ? "бот" : statusText(u.value("status").toObject()));
         QPixmap ph;
@@ -401,24 +419,24 @@ void ProfileDialog::loadUser(qint64 uid) {
         const QString un = names.isEmpty() ? QString() : S(names.at(0));
         const bool isContact = u.value("is_contact").toBool();
         if (self_) {
-            addAction("📷 Выбрать фото", [this] {
+            addAction("Выбрать фото", [this] {
                 const QString f = QFileDialog::getOpenFileName(this, "Фото профиля", QString(), "Картинки (*.jpg *.jpeg *.png *.webp)");
                 if (f.isEmpty()) return;
                 s_->ask({{"@type", "setProfilePhoto"}, {"photo", QJsonObject{{"@type", "inputChatPhotoStatic"}, {"photo", QJsonObject{{"@type", "inputFileLocal"}, {"path", f}}}}}, {"is_public", false}},
                         [this](const QJsonObject &r) { QMessageBox::information(this, "Фото профиля", isErr(r) ? "Не получилось: " + S(r.value("message")) : "Фото обновлено."); });
-            });
-            addAction("✏ Изменить", [this] { emit openSettings(); close(); });
-            addAction("⚙ Настройки", [this] { emit openSettings(); close(); });
+            }, "camera");
+            addAction("Изменить", [this] { emit openSettings(); close(); }, "edit");
+            addAction("Настройки", [this] { emit openSettings(); close(); }, "gear");
         } else {
-            addAction("💬 Написать", [this, uid] { emit writeTo(uid); close(); });
+            addAction("Написать", [this, uid] { emit writeTo(uid); close(); }, "chat");
             ChatInfo *pc = s_->chats.find(uid);
             muteAction(uid, pc && pc->muted);
-            addAction(isContact ? "➖ Из контактов" : "➕ В контакты", [this, u, isContact] {
+            addAction(isContact ? "Из контактов" : "В контакты", [this, u, isContact] {
                 if (isContact) s_->ask({{"@type", "removeContacts"}, {"user_ids", QJsonArray{u.value("id")}}}, nullptr);
                 else s_->ask({{"@type", "addContact"}, {"contact", QJsonObject{{"@type", "contact"}, {"phone_number", S(u.value("phone_number"))}, {"first_name", S(u.value("first_name"))},
                               {"last_name", S(u.value("last_name"))}, {"user_id", u.value("id")}}}, {"share_phone_number", false}}, nullptr);
                 close();
-            });
+            }, isContact ? "userRemove" : "userAdd");
         }
         addInfo("Телефон", phone.isEmpty() ? QString() : "+" + phone);
         addInfo(uns.size() > 1 ? "Имена пользователя" : "Имя пользователя", uns.join(", "));
@@ -452,7 +470,7 @@ void ProfileDialog::loadUser(qint64 uid) {
                     if (!g || isErr(c)) return;
                     const QJsonObject lm = c.value("last_message").toObject().value("content").toObject();
                     const QString prev = FT(lm.value("text")).simplified().left(70);
-                    addCard("📣 Канал: " + S(c.value("title")), prev.isEmpty() ? "Открыть" : prev, [this, pcid] { emit openChat(pcid); close(); });
+                    addCard("Канал: " + S(c.value("title")), prev.isEmpty() ? "Открыть" : prev, [this, pcid] { emit openChat(pcid); close(); }, "channel");
                 });
             }
             QList<QPair<QString, std::function<void()>>> m2 = menu;
@@ -492,11 +510,11 @@ void ProfileDialog::loadSupergroup(qint64 id) {
         status_->setText(ch ? "канал" : "группа");
         const QJsonObject us = sg.value("usernames").toObject();
         if (!us.value("active_usernames").toArray().isEmpty()) addInfo("Ссылка", "t.me/" + S(us.value("active_usernames").toArray().at(0)));
-        addAction(ch ? "🚪 Отписаться" : "🚪 Покинуть", [this] {
+        addAction(ch ? "Отписаться" : "Покинуть", [this] {
             if (QMessageBox::question(this, "Выйти", "Выйти из этого чата?") != QMessageBox::Yes) return;
             s_->leaveChat(chatId_);
             close();
-        });
+        }, "exit");
     });
     s_->ask({{"@type", "getSupergroupFullInfo"}, {"supergroup_id", double(id)}}, [this, g](const QJsonObject &f) {
         if (!g || isErr(f)) return;
@@ -522,11 +540,11 @@ void ProfileDialog::loadMembers() {
 void ProfileDialog::loadBasicGroup(qint64 id) {
     QPointer<ProfileDialog> g(this);
     status_->setText("группа");
-    addAction("🚪 Покинуть", [this] {
+    addAction("Покинуть", [this] {
         if (QMessageBox::question(this, "Выйти", "Выйти из этой группы?") != QMessageBox::Yes) return;
         s_->leaveChat(chatId_);
         close();
-    });
+    }, "exit");
     s_->ask({{"@type", "getBasicGroupFullInfo"}, {"basic_group_id", double(id)}}, [this, g](const QJsonObject &f) {
         if (!g || isErr(f)) return;
         addInfo("Описание", S(f.value("description")));
@@ -623,7 +641,7 @@ void ProfileDialog::loadMediaList(int tab) {
                 QList<qint64> chats;
                 if (!isErr(r)) for (const QJsonValue &v : r.value("messages").toArray()) { rows.append(mediaRow(v.toObject())); chats.append(I(v.toObject().value("chat_id"))); }
                 mediaRows_[tab].clear();
-                for (int i = 0; i < rows.size(); ++i) mediaRows_[tab].append({rows[i].title, rows[i].sub, rows[i].url, chats[i]});
+                for (int i = 0; i < rows.size(); ++i) mediaRows_[tab].append({rows[i].title, rows[i].sub, rows[i].url, chats[i], rows[i].icon});
                 showMedia(tab);
             });
 }
@@ -637,6 +655,7 @@ void ProfileDialog::showMedia(int tab) {
         auto *it = new QListWidgetItem(r.title + "\n" + r.sub);
         it->setData(Qt::UserRole, r.url);
         it->setData(Qt::UserRole + 1, double(r.chat));
+        if (!r.icon.isEmpty()) it->setIcon(Icons::icon(r.icon, 22, Theme::muted()));
         mediaList_->addItem(it);
     }
 }
