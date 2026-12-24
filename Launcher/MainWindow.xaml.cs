@@ -1404,6 +1404,7 @@ public partial class MainWindow : Window
         if (l.Contains("chat-accounts")) return "logo:ca";
         if (l.Contains("mask")) return "logo:mp";
         if (l.Contains("tab-unloader")) return "logo:tu";
+        if (l == "gram") return "logo:gsg";
         if (l.Contains("world-domination")) return "logo:wd";
         if (l.Contains("phonecast")) return "logo:pc";
         if (l.Contains("solitaire")) return "logo:sol";
@@ -1417,7 +1418,8 @@ public partial class MainWindow : Window
     {
         var l = id.ToLowerInvariant();
         if (l.Contains("video")) return "video";
-        if (l.Contains("troll") || l.Contains("battle") && !l.Contains("admin") || l.Contains("game")) return "game";
+        if (l.Contains("troll")) return "logo:tub";
+        if (l.Contains("battle") && !l.Contains("admin") || l.Contains("game")) return "game";
         return LogoOf(id);
     }
 

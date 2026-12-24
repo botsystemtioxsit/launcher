@@ -2281,7 +2281,7 @@ def run_gui(on_ready=None):
             elif key == "ca":
                 name = "chat-accounts.png"
             elif key.startswith("x:"):
-                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], "placeholder.png")
+                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], key[2:] + ".png" if key[2:] in ("solitaire-linux", "phonecast", "gram") else "placeholder.png")
             else:
                 name = "placeholder.png"
             for d in _icon_sources():

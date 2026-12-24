@@ -108,10 +108,11 @@ def main():
     save_png(gsl, "Linux/icons/ghost-shell-launcher.png", 256)
     save_png(gst, "Linux/icons/ghost-shell-terminal.png", 256)
     tu, ph = circle(load("tu")), circle(load("placeholder"))
-    for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder")):
+    for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder"),
+                    (sol, "solitaire-linux"), (pc, "phonecast"), (circle(load("gsg")), "gram"), (wd, "world-domination"), (tub, "troll-battle")):
         save_png(img, "Linux/icons/%s.png" % nm, 256)
     # плитки Windows-лаунчера: круглые логотипы (вшиваются в exe) и заглушка для приложений без значка
-    for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc", "wd", "pc", "tub", "sol"):
+    for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc", "wd", "pc", "tub", "sol", "gsg"):
         save_png(circle(load(n)), "Launcher/logos/%s.png" % n, 256)
     save_png(ph, "Launcher/placeholder.png", 256)
     # Мировое господство (Windows): значок exe
