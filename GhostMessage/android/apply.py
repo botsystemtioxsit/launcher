@@ -136,6 +136,10 @@ def main(root, suffix):
     import theme
     theme.apply(R, log)
 
+    # 9. режим «Призрак»: без «печатает…» и без отметки «прочитано»
+    import ghost
+    ghost.apply(R, log)
+
 
 if __name__ == '__main__':
     if len(sys.argv) < 2:
