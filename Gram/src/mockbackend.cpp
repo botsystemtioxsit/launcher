@@ -1,3 +1,6 @@
+#include <cmath>
+#include <QPainter>
+#include <QPolygonF>
 #include "mockbackend.h"
 #include "session.h"
 #include <QDateTime>
@@ -23,6 +26,19 @@ MockBackend::MockBackend(QObject *parent) : Backend(parent) {
     p.end();
     photoPath_ = Session::dataDir() + "/mock-photo.png";
     img.save(photoPath_);
+    {   // картинка для кастомных эмодзи (два вида: сердце и звезда)
+        for (int k = 0; k < 2; ++k) {
+            QImage e(96, 96, QImage::Format_ARGB32);
+            e.fill(Qt::transparent);
+            QPainter pp(&e);
+            pp.setRenderHint(QPainter::Antialiasing);
+            pp.setPen(Qt::NoPen);
+            pp.setBrush(k ? QColor("#F5C542") : QColor("#FF3B6B"));
+            if (k) { QPolygonF st; for (int i = 0; i < 10; ++i) { const double a = -M_PI / 2 + i * M_PI / 5, r = i % 2 ? 20 : 44; st << QPointF(48 + std::cos(a) * r, 50 + std::sin(a) * r); } pp.drawPolygon(st); }
+            else { pp.drawEllipse(QRectF(10, 14, 40, 40)); pp.drawEllipse(QRectF(46, 14, 40, 40)); QPolygonF tr; tr << QPointF(12, 44) << QPointF(84, 44) << QPointF(48, 86); pp.drawPolygon(tr); }
+            e.save(Session::dataDir() + (k ? "/mock-emoji2.png" : "/mock-emoji1.png"));
+        }
+    }
     QTimer::singleShot(30, this, [this] {
         emit received({{"@type", "updateAuthorizationState"}, {"authorization_state", QJsonObject{{"@type", "authorizationStateWaitTdlibParameters"}}}});
     });
@@ -92,6 +108,18 @@ QJsonObject MockBackend::history(qint64 chatId) {
                 {"photo", QJsonObject{{"sizes", QJsonArray{QJsonObject{{"type", "m"}, {"width", 640}, {"height", 400},
                     {"photo", QJsonObject{{"id", 77}, {"size", 1}, {"local", QJsonObject{{"path", ""}, {"is_downloading_completed", false}}}}}}}}}}};
         }
+        arr.append(m);
+    }
+    if (chatId == 1 || chatId == 2) {   // сообщение с кастомными эмодзи
+        QJsonObject m = message(chatId, 5000LL * 1048576 + 90 * 1048576, false, now - 5 * 60, "", chatId);
+        const QString tx = QString::fromUtf8("Смотри ⭐ какие эмодзи ❤ бывают у Premium ⭐ и обычные 😀");
+        QJsonArray en;
+        auto add = [&](const QString &needle, int nth, qint64 id) {
+            int pos = -1; for (int i = 0; i <= nth; ++i) pos = tx.indexOf(needle, pos + 1);
+            en.append(QJsonObject{{"@type", "textEntity"}, {"offset", pos}, {"length", needle.size()}, {"type", QJsonObject{{"@type", "textEntityTypeCustomEmoji"}, {"custom_emoji_id", QString::number(id)}}}});
+        };
+        add(QString::fromUtf8("⭐"), 0, 5001); add(QString::fromUtf8("❤"), 0, 5002); add(QString::fromUtf8("⭐"), 1, 5001);
+        m["content"] = QJsonObject{{"@type", "messageText"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", tx}, {"entities", en}}}};
         arr.append(m);
     }
     // вчерашнее сообщение для разделителя дней
@@ -195,6 +223,15 @@ void MockBackend::send(const QJsonObject &req) {
             QJsonObject{{"id", "1"}, {"is_current", true}, {"application_name", "Ghost Shell Gram"}, {"device_model", "ПК"}, {"platform", "Windows"}, {"last_active_date", double(now2)}, {"country", "Германия"}, {"ip", "203.0.113.7"}},
             QJsonObject{{"id", "2"}, {"is_current", false}, {"application_name", "Telegram Android"}, {"device_model", "Pixel 8"}, {"platform", "Android"}, {"last_active_date", double(now2 - 7200)}, {"country", "Германия"}, {"ip", "198.51.100.4"}},
             QJsonObject{{"id", "3"}, {"is_current", false}, {"application_name", "Telegram Desktop"}, {"device_model", "Старый ноутбук"}, {"platform", "Linux"}, {"last_active_date", double(now2 - 86400 * 9)}, {"country", "Россия"}, {"ip", "192.0.2.55"}}}}});
+    } else if (t == "getCustomEmojiStickers") {
+        QJsonArray st;
+        for (const QJsonValue &v : req.value("custom_emoji_ids").toArray()) {
+            const qint64 id = v.toString().toLongLong();
+            st.append(QJsonObject{{"@type", "sticker"}, {"full_type", QJsonObject{{"@type", "stickerFullTypeCustomEmoji"}, {"custom_emoji_id", v.toString()}}},
+                {"format", QJsonObject{{"@type", "stickerFormatWebp"}}},
+                {"sticker", QJsonObject{{"id", int(9000 + id % 10)}, {"size", 1}, {"local", QJsonObject{{"path", ""}, {"is_downloading_completed", false}}}}}});
+        }
+        reply(req, {{"@type", "stickers"}, {"stickers", st}});
     } else if (t == "getUser") {
         reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""},
                     {"status", QJsonObject{{"@type", qint64(req.value("user_id").toDouble()) == 2 ? "userStatusOnline" : "userStatusOffline"}}}});
@@ -226,7 +263,7 @@ void MockBackend::send(const QJsonObject &req) {
         const int fid = req.value("file_id").toInt();
         reply(req, {{"@type", "file"}, {"id", fid}});
         later(150, {{"@type", "updateFile"}, {"file", QJsonObject{{"@type", "file"}, {"id", fid},
-            {"local", QJsonObject{{"path", photoPath_}, {"is_downloading_completed", true}}}}}});
+            {"local", QJsonObject{{"path", fid >= 9000 ? Session::dataDir() + (fid % 2 ? "/mock-emoji2.png" : "/mock-emoji1.png") : photoPath_}, {"is_downloading_completed", true}}}}}});
     } else if (t == "getGroupCall") {
         reply(req, {{"@type", "groupCall"}, {"id", req.value("group_call_id")}, {"is_active", true}, {"participant_count", 3}, {"record_duration", 4980}});
     } else if (t == "getChatPinnedMessage") {

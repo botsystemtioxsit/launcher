@@ -90,6 +90,7 @@ signals:
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
     void foldersChanged();
+    void emojiReady();                                           // картинка кастомного эмодзи скачалась
     void openRequested(qint64 chat);                             // чат нашли или создали — показать
     void typingChanged(qint64 chat, const QString &text);        // «печатает…» (пусто — перестал)
     void incoming(qint64 chatId, const QString &title, const QString &text, bool muted);   // новое чужое сообщение
@@ -114,6 +115,9 @@ private:
     qint64 lastTypingSent_ = 0;
     QString reactionText(const QJsonObject &info) const;
     void openFromChatObject(const QJsonObject &chat);
+    void wantCustomEmoji(const QVector<qint64> &ids);       // скачать картинки кастомных эмодзи, которых ещё нет
+    QSet<qint64> emojiAsked_;
+    QHash<int, qint64> emojiFile_;                           // номер файла → номер эмодзи
     void pollCall();
     void applyOnline();
     void sendWithOptions(const QJsonObject &content, const QJsonObject &opts, qint64 replyTo, std::function<void(const QJsonObject &)> cb);

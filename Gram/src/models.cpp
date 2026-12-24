@@ -1,4 +1,5 @@
 #include "models.h"
+#include <QTimer>
 #include "prefs.h"
 #include <algorithm>
 
@@ -151,10 +152,11 @@ void MessageModel::prepend(const QVector<MsgInfo> &older) {
     }
 }
 
-void MessageModel::setContent(qint64 id, const QString &text, bool edited) {
+void MessageModel::setContent(qint64 id, const QString &text, bool edited, const QVector<CustomEm> &ems) {
     const int r = rowOfId(id);
     if (r < 0) return;
     list_[r].text = text;
+    list_[r].ems = ems;
     list_[r].edited = edited;
     emit dataChanged(index(r), index(r));
 }
@@ -192,6 +194,15 @@ void MessageModel::photoReady(int fileId, const QString &path) {
 void MessageModel::photoLoading(int fileId) {
     for (int i = 0; i < list_.size(); ++i)
         if (list_[i].photoId == fileId && list_[i].photoManual) { list_[i].photoManual = false; emit dataChanged(index(i), index(i)); }
+}
+
+void MessageModel::refreshAll() {
+    if (refreshQueued_ || list_.isEmpty()) return;
+    refreshQueued_ = true;
+    QTimer::singleShot(80, this, [this] {
+        refreshQueued_ = false;
+        if (!list_.isEmpty()) emit dataChanged(index(0), index(list_.size() - 1));
+    });
 }
 
 void MessageModel::namesChanged() { if (!list_.isEmpty()) emit dataChanged(index(0), index(list_.size() - 1)); }
