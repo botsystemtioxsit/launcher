@@ -130,7 +130,7 @@ jobs:
           New-Item -ItemType Directory -Force tdjson-win | Out-Null
           Copy-Item "$env:RUNNER_TEMP\td\build\Release\tdjson.dll" tdjson-win\
           $bin = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
-          Get-ChildItem $bin -Filter *.dll | Where-Object { $_.Name -match '^(libssl|libcrypto|zlib)' } | ForEach-Object { Copy-Item $_.FullName tdjson-win\ }
+          Get-ChildItem $bin -Filter *.dll | Where-Object { $_.Name -match '^(libssl|libcrypto|libz|zlib)' } | ForEach-Object { Copy-Item $_.FullName tdjson-win\ }
           Get-ChildItem tdjson-win | Format-Table Name, Length
 
       - name: Save TDLib to cache (сразу, чтобы не собирать заново, даже если дальше что-то упадёт)
@@ -156,13 +156,17 @@ jobs:
           Copy-Item build\Release\GhostShellGram.exe dist\GhostShellGram\
           & "$env:QT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-compiler-runtime dist\GhostShellGram\GhostShellGram.exe
           Copy-Item tdjson-win\*.dll dist\GhostShellGram\
+          # tdjson.dll тянет zlib (libz.dll) — в кэше TDLib его не было, из-за этого Windows писала «модуль не найден»
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install zlib:x64-windows
+          $zb = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
+          Get-ChildItem $zb -Filter *.dll | Where-Object { $_.Name -match '^(libz|zlib)' } | ForEach-Object { Copy-Item $_.FullName dist\GhostShellGram\ }
           # среда выполнения Visual C++ — вместе с программой, чтобы на компьютере без неё всё запускалось
           foreach ($n in "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","concrt140.dll") {
             $f = Join-Path $env:SystemRoot "System32\$n"
             if (Test-Path $f) { Copy-Item $f dist\GhostShellGram\ }
           }
           "--- файлы TDLib и среды выполнения:"
-          Get-ChildItem dist\GhostShellGram -Filter *.dll | Where-Object { $_.Name -match '^(tdjson|libssl|libcrypto|zlib|vcruntime|msvcp|concrt)' } | Format-Table Name, Length
+          Get-ChildItem dist\GhostShellGram -Filter *.dll | Where-Object { $_.Name -match '^(tdjson|libssl|libcrypto|libz|zlib|vcruntime|msvcp|concrt)' } | Format-Table Name, Length
           Get-ChildItem dist\GhostShellGram -Recurse | Measure-Object -Property Length -Sum | ForEach-Object { "{0:N1} MB" -f ($_.Sum/1MB) }
 
       - name: Диагностика tdjson (чего не хватает)
