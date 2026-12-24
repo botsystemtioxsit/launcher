@@ -460,6 +460,7 @@ public partial class MainWindow : Window
         if (name == "apps") _ = LoadApps(false);
         if (isPlug) SetPluginsView(name);
         if (name is "style" or "net" or "game") _ = LoadPlugins(false);
+        if (name == "game") _ = LoadApps(false);   // «Тролль-Баттл» лежит среди игр
         if (name == "ext") _ = LoadBrowserPlugins(false);
         if (name == "feedback") OpenFeedback();
         if (name == "env") OpenEnv();
@@ -496,8 +497,10 @@ public partial class MainWindow : Window
             return;
         }
         var mine = pluginInfos.Where(p => Catalog.CategoryOf(p.Def) == pluginsCategory).ToList();
-        if (mine.Count == 0) { PluginList.Children.Add(new TextBlock { Text = "В этом разделе пока пусто.", Foreground = Res("Muted") }); return; }
+        var gameApps = pluginsCategory == "game" ? apps.Where(x => x.Allowed && x.Def.Id == "troll-battle").ToList() : new List<AppInfo>();
+        if (mine.Count == 0 && gameApps.Count == 0) { PluginList.Children.Add(new TextBlock { Text = "В этом разделе пока пусто.", Foreground = Res("Muted") }); return; }
         var tilesP = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var a in gameApps) tilesP.Children.Add(AppCard(a));
         foreach (var p in mine) tilesP.Children.Add(PluginCard(p));
         PluginList.Children.Add(tilesP);
     }
@@ -843,6 +846,7 @@ public partial class MainWindow : Window
         apps = list.ToList();
         RefreshBtn.IsEnabled = true;
         RenderApps();
+        if (currentView == "game") RenderPlugins();
     }
 
     static async Task<AppInfo> Describe(AppDef def, string role, bool force)
@@ -867,15 +871,23 @@ public partial class MainWindow : Window
         AppList.Children.Clear();
         // приложения, на которые у роли нет доступа (админ-панель без входа администратора), не показываем совсем
         var tilesA = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var a in apps.Where(x => x.Allowed)) tilesA.Children.Add(AppCard(a));
+        foreach (var a in apps.Where(x => x.Allowed && x.Def.Id != "troll-battle")) tilesA.Children.Add(AppCard(a));   // «Тролль-Баттл» — игра: он на вкладке «Игры»
         AppList.Children.Add(tilesA);
-        var downloads = Catalog.Downloads.Where(d => !Catalog.IsExtension(d)).OrderBy(d => d.Os.Contains("windows") ? 0 : 1).ToArray();   // всё, что есть в каталоге: и для Windows, и для телефона, и для Linux
-        if (downloads.Length > 0)
+        var downloads = Catalog.Downloads.Where(d => !Catalog.IsExtension(d)).ToArray();
+        // Файлы для других систем лежат отдельными разделами, а не вперемешку с Windows-программами
+        var groups = new (string Title, string Note, DownloadDef[] Items)[]
         {
-            AppList.Children.Add(new TextBlock { Text = "ДОПОЛНИТЕЛЬНО", FontFamily = (FontFamily)FindResource("Mono"), FontWeight = FontWeights.Bold, Foreground = Res("Accent2"), Margin = new Thickness(0, 14, 0, 4) });
-            AppList.Children.Add(new TextBlock { Text = "Эти программы лаунчер сам не ставит — он даёт файл для скачивания. Часть из них для других систем (Android, Linux): на этом компьютере они не заработают, файл нужен, чтобы перенести его на нужное устройство.", Foreground = Res("Muted"), Margin = new Thickness(0, 0, 0, 10) });
+            ("ДОПОЛНИТЕЛЬНО · WINDOWS", "Эти программы лаунчер сам не ставит — он даёт файл для скачивания.", downloads.Where(d => d.Os.Contains("windows")).ToArray()),
+            ("ДЛЯ LINUX", "Файлы для Linux. На этом компьютере они не заработают: скачайте и перенесите на Linux.", downloads.Where(d => !d.Os.Contains("windows") && d.Os.Contains("linux")).ToArray()),
+            ("ДЛЯ ANDROID", "Файлы для телефона. Ставить на телефон удобнее вкладкой «Телефон» (по кабелю), а здесь — просто скачать файл.", downloads.Where(d => !d.Os.Contains("windows") && !d.Os.Contains("linux")).ToArray()),
+        };
+        foreach (var g in groups)
+        {
+            if (g.Items.Length == 0) continue;
+            AppList.Children.Add(new TextBlock { Text = g.Title, FontFamily = (FontFamily)FindResource("Mono"), FontWeight = FontWeights.Bold, Foreground = Res("Accent2"), Margin = new Thickness(0, 14, 0, 4) });
+            AppList.Children.Add(new TextBlock { Text = g.Note, Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             var tilesD = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (var d in downloads) tilesD.Children.Add(DownloadCard(d));
+            foreach (var d in g.Items) tilesD.Children.Add(DownloadCard(d));
             AppList.Children.Add(tilesD);
         }
     }

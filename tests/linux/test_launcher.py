@@ -73,6 +73,18 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"name": "req1"}).encode())
         self.send(404, b"no")
 
+    def do_PUT(self):
+        raw = self._body()
+        if self.path.startswith("/__db/"):
+            key = self._db_key()
+            body = json.loads(raw or b"{}")
+            Fake.db[key] = body
+            if isinstance(body, dict):
+                for k, v in body.items():
+                    Fake.db[key + "/" + k] = v
+            return self.send(200, raw)
+        self.send(404, b"no")
+
     def do_DELETE(self):
         if self.path.startswith("/__db/"):
             key = self._db_key()
@@ -493,6 +505,38 @@ class T(unittest.TestCase):
         self.assertEqual(self.m.refresh_account()["role"], "admin")
         Fake.db["users/777/status"] = "banned"
         self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account())
+
+    def test_login_by_code_and_trust_check(self):
+        self._login_env()
+
+        def ev(kind, code):
+            self.assertEqual(kind, "code"); self.assertRegex(code, r"^[A-HJ-NP-Z2-9]{6}$")
+            self.assertEqual(Fake.db["devicePairings/%s/status" % code], "pending")
+            self.assertRegex(Fake.db["devicePairings/%s/deviceKey" % code], r"^[0-9a-f]{64}$")    # в базу уходит только хеш
+            Fake.db["devicePairings/%s/telegramId" % code] = "777"; Fake.db["devicePairings/%s/status" % code] = "approved"
+            ev.code = code
+        acc = self.m.login_by_code(ev, poll=0.05)
+        self.assertEqual((acc["id"], acc["role"], acc["paired"]), ("777", "superadmin", True))
+        self.assertNotIn("devicePairings/%s/status" % ev.code, Fake.db)               # запись за собой убрана
+        self.assertEqual(self.m.read_account()["paired"], True)
+        self.assertNotIn(self.m.device_id(), json.dumps(Fake.db))                      # сам секрет компьютера в базу не попадает
+        # устройство не доверенное (запись о нём в базе пропала) — выходим
+        self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account())
+        self.m.write_account({"kind": "email", "id": "777", "name": "Хозяин", "role": "superadmin", "paired": True})
+        Fake.db["users/777/trustedDevices/%s/sig" % self.m.device_key()] = "x"
+        self.assertEqual(self.m.refresh_account()["role"], "superadmin")
+        # отказ и отмена
+        def deny(kind, code):
+            Fake.db["devicePairings/%s/status" % code] = "denied"
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_code(deny, poll=0.05)
+        self.assertFalse([k for k in Fake.db if k.startswith("devicePairings/")])
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_code(None, cancelled=lambda: True, poll=0.05)
+        self.assertFalse([k for k in Fake.db if k.startswith("devicePairings/")])
+
+    def test_games_split_and_icons(self):
+        self.assertEqual(self.m.GAME_IDS, ("troll-battle", "world-domination", "world-domination-phone", "solitaire-linux"))
 
     def _item(self, id_):
         return next(i for i in self.m.extras_catalog() if i["id"] == id_)
