@@ -21,7 +21,9 @@ int main(int argc, char **argv) {
         if (QByteArray(argv[i]) == "--version") { printf("%s\n", GSG_VERSION); return 0; }      // без окна и без QApplication
     for (int i = 1; i < argc; ++i) {
         const QByteArray a(argv[i]);
+#ifndef Q_OS_WIN   // на Windows плагина offscreen в поставке нет — без экрана проверки идут на обычной платформе (иначе окно ошибки висит вечно)
         if ((a == "--selftest-td" || a == "--selftest-logic") && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
     }
     QApplication app(argc, argv);
     app.setOrganizationName("GhostShell");
