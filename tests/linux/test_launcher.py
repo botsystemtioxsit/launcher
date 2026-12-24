@@ -439,6 +439,30 @@ class T(unittest.TestCase):
         Fake.files["/botsystemtioxsit/launcher/releases/download/world-domination-latest/world-domination.html.sha256"] = (hashlib.sha256(page).hexdigest() + "  w\n").encode()
         r = self.m.install_extra(ph["world-domination-phone"])
         self.assertTrue(r["verified"]); self.assertIn("браузер", r["hint"])
+    def test_missing_system_libs_found_before_launch(self):
+        import shutil, subprocess
+        if not (shutil.which("gcc") and shutil.which("ldd")):
+            self.skipTest("нет gcc/ldd")
+        d = os.path.join(self.tmp, "ldd"); os.makedirs(os.path.join(d, "lib"))
+        open(os.path.join(d, "stub.c"), "w").write("int stub(void){return 1;}\n")
+        open(os.path.join(d, "main.c"), "w").write("int stub(void); int main(void){return stub();}\n")
+        # настоящий исполняемый файл, которому нужна библиотека Qt, которой в системе нет (берём такую, которой на этом компьютере правда нет)
+        have = subprocess.run(["ldconfig", "-p"], capture_output=True).stdout.decode("utf-8", "replace")
+        pick = next(((so, pkg) for so, pkg in (("libxcb-cursor.so.0", "libxcb-cursor0"), ("libxcb-xinerama.so.0", "libxcb-xinerama0")) if so not in have), None)
+        if not pick:
+            self.skipTest("нужные библиотеки есть в системе")
+        so, pkg = pick
+        subprocess.check_call(["gcc", "-shared", "-fPIC", "-Wl,-soname," + so, "-o", os.path.join(d, so), os.path.join(d, "stub.c")])
+        subprocess.check_call(["gcc", "-o", os.path.join(d, "Prog.bin"), os.path.join(d, "main.c"), "-L" + d, "-l:" + so, "-Wl,-rpath-link," + d])
+        os.remove(os.path.join(d, so))
+        open(os.path.join(d, "Prog"), "w").write("#!/bin/sh\n")
+        self.assertEqual(self.m.missing_system_libs(os.path.join(d, "Prog")), [pkg])
+        # а если библиотека лежит в папке lib рядом с программой — всё в порядке
+        subprocess.check_call(["gcc", "-shared", "-fPIC", "-Wl,-soname," + so, "-o", os.path.join(d, "lib", so), os.path.join(d, "stub.c")])
+        self.assertEqual(self.m.missing_system_libs(os.path.join(d, "Prog")), [])
+        # по строке из журнала подсказка называет нужный пакет
+        why, fix = self.m.diagnose_exit(127, "GhostShellGram.bin: error while loading shared libraries: libOpenGL.so.0: cannot open shared object file")
+        self.assertIn("libopengl0", fix)
 
     def test_troll_battle_found_by_release_yml(self):
         Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"apps": [
