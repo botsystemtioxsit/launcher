@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.81.0"
+VERSION = "1.81.1"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -86,6 +86,13 @@ class LauncherError(Exception):
 
 # Какой пакет Debian/Ubuntu даёт библиотеку (по началу имени файла .so): чтобы по строке из журнала назвать точную команду
 _LIB_PKGS = [
+    # Qt и видео (Ghost Shell Gram и другие программы на Qt): конкретные библиотеки xcb раньше общего «libxcb»
+    ("libOpenGL", "libopengl0"), ("libGLX", "libglx0"), ("libGL.", "libgl1"), ("libEGL", "libegl1"), ("libxkbcommon-x11", "libxkbcommon-x11-0"),
+    ("libxcb-cursor", "libxcb-cursor0"), ("libxcb-icccm", "libxcb-icccm4"), ("libxcb-image", "libxcb-image0"), ("libxcb-keysyms", "libxcb-keysyms1"),
+    ("libxcb-render-util", "libxcb-render-util0"), ("libxcb-render", "libxcb-render0"), ("libxcb-xinerama", "libxcb-xinerama0"), ("libxcb-xkb", "libxcb-xkb1"),
+    ("libxcb-shape", "libxcb-shape0"), ("libxcb-randr", "libxcb-randr0"), ("libxcb-sync", "libxcb-sync1"), ("libxcb-xfixes", "libxcb-xfixes0"),
+    ("libxcb-shm", "libxcb-shm0"), ("libxcb-util", "libxcb-util1"), ("libfreetype", "libfreetype6"), ("libpng16", "libpng16-16"),
+    ("libharfbuzz", "libharfbuzz0b"), ("libxcb-glx", "libxcb-glx0"), ("libSM.", "libsm6"), ("libICE", "libice6"), ("libXrender", "libxrender1"),
     ("libnss3", "libnss3"), ("libnspr4", "libnspr4"), ("libatk-bridge-2.0", "libatk-bridge2.0-0"), ("libatk-1.0", "libatk1.0-0"),
     ("libatspi", "libatspi2.0-0"), ("libcups", "libcups2"), ("libdrm", "libdrm2"), ("libgtk-3", "libgtk-3-0"), ("libgdk-3", "libgtk-3-0"),
     ("libgbm", "libgbm1"), ("libasound", "libasound2"), ("libXss", "libxss1"), ("libXtst", "libxtst6"), ("libxkbcommon", "libxkbcommon0"),
@@ -98,6 +105,33 @@ _LIB_PKGS = [
 _ALL_LIBS = ("libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libgtk-3-0 libgbm1 libasound2 libxss1 libxtst6 "
              "libxkbcommon0 libxdamage1 libxrandr2 libxcomposite1 libxfixes3 libxext6 libxi6 libx11-xcb1 libpango-1.0-0 libcairo2 "
              "libglib2.0-0 libdbus-1-3 libexpat1 libfontconfig1 libxshmfence1")
+
+
+def missing_system_libs(run_path):
+    """Каких системных библиотек не хватает программе — смотрим заранее (по ldd), не запуская её. Возвращает список пакетов Debian/Ubuntu."""
+    if not shutil.which("ldd"):
+        return []
+    base = os.path.dirname(run_path)
+    env = dict(os.environ)
+    libdir = os.path.join(base, "lib")
+    if os.path.isdir(libdir):
+        env["LD_LIBRARY_PATH"] = libdir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
+    cands = [run_path + ".bin", run_path, os.path.join(base, "plugins", "platforms", "libqxcb.so")]
+    pk = []
+    for c in cands:
+        try:
+            with open(c, "rb") as f:
+                if f.read(4) != b"\x7fELF":
+                    continue
+            out = subprocess.run(["ldd", c], env=env, capture_output=True, timeout=10).stdout.decode("utf-8", "replace")
+        except Exception:
+            continue
+        for m in re.finditer(r"^\s*(\S+) => not found", out, re.M):
+            name = m.group(1)
+            pkg = next((pk_ for pre, pk_ in _LIB_PKGS if name.startswith(pre)), None)
+            if pkg and pkg not in pk:
+                pk.append(pkg)
+    return pk
 
 
 def diagnose_exit(code, log_text):
@@ -1309,6 +1343,13 @@ def extra_run(item, progress=None):
         raise LauncherError("Не нашла запускаемый файл программы. Нажмите «Обновить».")
     if extra_needs_setup(item):
         raise LauncherError("Программу нужно один раз подготовить: нажмите «Подготовить».")
+    if item.get("kind") == "tar":
+        miss = missing_system_libs(p)          # не хватает библиотек — скажем сразу и дадим готовую команду, не запуская
+        if miss:
+            cmd = "sudo apt install -y " + " ".join(miss)
+            err = LauncherError("Не хватает системных библиотек: %s.\nНажмите «Скопировать команду», вставьте её в терминал Linux, нажмите Enter, а потом снова «Запустить»:\n%s" % (", ".join(miss), cmd))
+            err.fix = cmd
+            raise err
     log_path = os.path.join(data_dir(), item["id"] + ".log")
     say(20, "Запускаю")
     out = open(log_path, "wb")
@@ -1331,7 +1372,12 @@ def extra_run(item, progress=None):
     if code not in (None, 0):
         tail = _log_tail(log_path) if os.path.exists(log_path) else ""
         lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
-        raise LauncherError("Программа закрылась сразу (код %s).%s" % (code, ("\nПоследние строки журнала (%s):\n%s" % (log_path, "\n".join(lines))) if lines else ""))
+        why, fix = diagnose_exit(code, tail)
+        err = LauncherError("Программа закрылась сразу (код %s). %s%s%s" % (code, (why + " ") if why else "",
+                            ("\nНажмите «Скопировать команду», вставьте её в терминал Linux и нажмите Enter:\n" + fix) if fix else "",
+                            ("\nПоследние строки журнала (%s):\n%s" % (log_path, "\n".join(lines))) if lines else ""))
+        err.fix = fix
+        raise err
     say(100, "Готово")
     return proc
 
@@ -2955,6 +3001,7 @@ def run_gui(on_ready=None):
             self.fcat = []              # то, что есть только для других систем
             self.pcat = []              # Android-приложения проекта (вкладка «Телефон»)
             self.phone_tab = "apps"     # apps — приложения, help — как это работает
+            self.xfix = {}              # программа → готовая команда, если ей не хватает системных библиотек
             self.account = read_account()   # кто вошёл (или None)
             self.login = {"busy": False, "msg": "", "cls": "muted", "cancel": False}
             self.hints = {}             # ключ → (текст, класс)
@@ -3603,6 +3650,8 @@ def run_gui(on_ready=None):
             if not busy:
                 if have:
                     if extra_run_path(it):
+                        if self.xfix.get(it["id"]):
+                            btns.append(btn("Скопировать команду", "primary", lambda it=it: self.on_extra_fix(it)))
                         if extra_needs_setup(it):
                             btns.append(btn("Подготовить", "primary", lambda it=it: self.on_extra_setup(it)))
                         else:
@@ -3898,8 +3947,9 @@ def run_gui(on_ready=None):
         def on_extra_run(self, it):
             key = "x:" + it["id"]
             self.set_hint(key, None)
+            self.xfix.pop(it["id"], None)
             self.run_with_ring(it["name"], key, lambda progress: extra_run(it, progress),
-                               lambda err: self.set_hint(key, explain(err), "bad") if err else self.toast("%s запущен." % it["name"]))
+                               lambda err: (self.xfix.__setitem__(it["id"], getattr(err, "fix", "") or ""), self.set_hint(key, explain(err), "bad")) if err else self.toast("%s запущен." % it["name"]))
 
         def on_extra_setup(self, it):
             key = "x:" + it["id"]
@@ -3915,6 +3965,12 @@ def run_gui(on_ready=None):
                 op.note = "подготовлено"
                 return True
             self.ops.enqueue(key, it["name"], "Подготовка", fn)
+
+        def on_extra_fix(self, it):
+            cmd = self.xfix.get(it["id"])
+            if cmd:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(cmd, -1)
+                self.toast("Команда скопирована. Вставьте её в терминал Linux, нажмите Enter, потом снова «Запустить».")
 
         def on_extra_copy(self, it):
             """Скопировать команду установки или путь: папку лаунчер не «открывает» — в Chromebook она открывалась как веб-страница."""
