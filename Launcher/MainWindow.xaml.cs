@@ -1404,6 +1404,10 @@ public partial class MainWindow : Window
         if (l.Contains("chat-accounts")) return "logo:ca";
         if (l.Contains("mask")) return "logo:mp";
         if (l.Contains("tab-unloader")) return "logo:tu";
+        if (l.Contains("world-domination")) return "logo:wd";
+        if (l.Contains("phonecast")) return "logo:pc";
+        if (l.Contains("solitaire")) return "logo:sol";
+        if (l.Contains("troll")) return "logo:tub";
         if (l.Contains("lockscreen-pcstats")) return "logo:lspc";
         if (l.Contains("lockscreen")) return "logo:lsp";
         return "placeholder";
