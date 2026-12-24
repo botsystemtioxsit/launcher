@@ -93,8 +93,28 @@ static class Rtdb
             string.IsNullOrEmpty(status.Result) ? "active" : Cut(status.Result, 20), Cut(pid.Result, 24));
     }
 
+    // Поиск аккаунта по почте. Почты в базе лежат зашифрованными («сейф»), поэтому сначала спрашиваем Worker (/email/lookup);
+    // если он не ответил (сеть, сбой) — по-старому, напрямую через базу, чтобы вход не ломался.
     public static async Task<string?> FindAccountByEmail(string email, CancellationToken ct = default)
     {
+        try
+        {
+            var body = JsonSerializer.Serialize(new { email });
+            using var res = await Net.Http.PostAsync($"{Gateway}/email/lookup", new StringContent(body, Encoding.UTF8, "application/json"), ct);
+            if ((int)res.StatusCode == 429) throw new InvalidOperationException("Слишком много попыток. Подождите минуту.");
+            if (res.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("telegramId", out var t))
+                {
+                    var found = t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                    return found != null && Net.SafeId.IsMatch(found) ? found : null;
+                }
+            }
+        }
+        catch (InvalidOperationException) { throw; }
+        catch (OperationCanceledException) { throw; }
+        catch { /* Worker недоступен — запасной путь ниже */ }
         var id = await GetScalar($"emailLogins/{Uri.EscapeDataString(EmailToKey(email))}", ct);
         return id != null && Net.SafeId.IsMatch(id) ? id : null;
     }
