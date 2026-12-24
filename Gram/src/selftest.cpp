@@ -148,10 +148,13 @@ int runLogicSelfTest() {
     P.setAccent("gold");
     check(Prefs::validProfile("second") && !Prefs::validProfile("../x") && !Prefs::validProfile(""), "имя дополнительного аккаунта проверяется");
 
+<<<<<<< HEAD
     // --- папки с чатами и профиль
     check(s.folders.size() == 2 && s.folders[0].name == "Работа" && s.folders[1].id == 12, "папки с чатами приходят из Telegram (имя из chatFolderName)");
     const ChatInfo *f1 = s.chats.find(1), *f2 = s.chats.find(2), *f3 = s.chats.find(3);
     check(f1 && f1->folderIds.contains(11) && f2 && f2->folderIds.contains(12) && f3 && f3->folderIds.isEmpty(), "чаты знают, в каких они папках");
+=======
+>>>>>>> origin/main
     // --- обычные действия Telegram: что именно уходит в TDLib
     s.openChat(1);
     wait(500);

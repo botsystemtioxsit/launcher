@@ -873,7 +873,9 @@ public partial class MainWindow : Window
         var tilesA = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var a in apps.Where(x => x.Allowed && x.Def.Id != "troll-battle")) tilesA.Children.Add(AppCard(a));   // «Тролль-Баттл» — игра: он на вкладке «Игры»
         AppList.Children.Add(tilesA);
-        var downloads = Catalog.Downloads.Where(d => !Catalog.IsExtension(d)).ToArray();
+        // Android-приложения (в том числе Lock Screen Plus, у которого в каталоге есть и «windows» из-за компьютерной части) живут на вкладке «Телефон»
+        var phoneIds = new HashSet<string>(PhoneApps.All.Select(x => x.Id), StringComparer.OrdinalIgnoreCase);
+        var downloads = Catalog.Downloads.Where(d => !Catalog.IsExtension(d) && !phoneIds.Contains(d.Id)).ToArray();
         // Файлы для других систем лежат отдельными разделами, а не вперемешку с Windows-программами
         var groups = new (string Title, string Note, DownloadDef[] Items)[]
         {
@@ -1428,6 +1430,7 @@ public partial class MainWindow : Window
         if (l.Contains("troll")) return "logo:tub";
         if (l.Contains("lockscreen-pcstats")) return "logo:lspc";
         if (l.Contains("lockscreen")) return "logo:lsp";
+        if (l == "launcher-android") return "logo:gsl";
         return "placeholder";
     }
 
