@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.81.1"
+VERSION = "1.81.2"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -132,6 +132,22 @@ def missing_system_libs(run_path):
             if pkg and pkg not in pk:
                 pk.append(pkg)
     return pk
+
+
+FONT_PKGS = "fonts-noto-color-emoji fonts-noto-core fonts-noto-ui-core"
+
+
+def missing_fonts_cmd():
+    """Программам с чатами (Gram) нужны шрифты для эмодзи и редких букв: нет — вместо них квадратики. Возвращает готовую команду или пустую строку."""
+    if not shutil.which("fc-list"):
+        return ""
+    try:
+        out = subprocess.run(["fc-list", ":", "family"], capture_output=True, timeout=10).stdout.decode("utf-8", "replace").lower()
+    except Exception:
+        return ""
+    if "emoji" in out and "noto sans" in out:
+        return ""
+    return "sudo apt install -y " + FONT_PKGS
 
 
 def diagnose_exit(code, log_text):
@@ -3002,6 +3018,7 @@ def run_gui(on_ready=None):
             self.pcat = []              # Android-приложения проекта (вкладка «Телефон»)
             self.phone_tab = "apps"     # apps — приложения, help — как это работает
             self.xfix = {}              # программа → готовая команда, если ей не хватает системных библиотек
+            self.fontcmd = ""           # команда для установки шрифтов (эмодзи), если их в системе нет
             self.account = read_account()   # кто вошёл (или None)
             self.login = {"busy": False, "msg": "", "cls": "muted", "cancel": False}
             self.hints = {}             # ключ → (текст, класс)
@@ -3454,6 +3471,7 @@ def run_gui(on_ready=None):
                 cat = extras_catalog()
                 fcat = foreign_catalog()
                 pcat = phone_catalog()
+                self.fontcmd = missing_fonts_cmd()
                 GLib.idle_add(lambda: (self.set_cat(cat, fcat, pcat), False)[1])
                 self.check_worker(cat, quiet=True)
             threading.Thread(target=work, daemon=True).start()
@@ -3673,7 +3691,13 @@ def run_gui(on_ready=None):
                     btns.append(btn("Скачать файл" if it["kind"] == "file" else "Скачать", "primary", lambda it=it: self.on_extra_get(it)))
             ver = "—" if it["tag"] == "latest" or it.get("yml") else it["tag"]
             meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get(it["id"])), ver)
-            return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, self.hints.get(key), busy, pct, key)
+            hint = self.hints.get(key)
+            if have and it["id"] == "gram" and self.fontcmd and not busy:
+                # квадратики вместо эмодзи и букв — нет шрифтов: одна кнопка копирует команду
+                btns.append(btn("Скопировать команду шрифтов", None, self.on_copy_fonts))
+                if not hint:
+                    hint = ("Нет шрифтов для эмодзи: вместо них будут квадратики. Нажмите «Скопировать команду шрифтов», вставьте её в терминал Linux и нажмите Enter, потом перезапустите Gram.", "warn")
+            return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, hint, busy, pct, key)
 
         def on_page_size(self, sw, alloc):
             cols = max(1, min(4, (alloc.width + 16) // (304 + 16)))
@@ -3965,6 +3989,11 @@ def run_gui(on_ready=None):
                 op.note = "подготовлено"
                 return True
             self.ops.enqueue(key, it["name"], "Подготовка", fn)
+
+        def on_copy_fonts(self):
+            if self.fontcmd:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.fontcmd, -1)
+                self.toast("Команда скопирована. Вставьте её в терминал Linux, нажмите Enter и перезапустите Gram.")
 
         def on_extra_fix(self, it):
             cmd = self.xfix.get(it["id"])

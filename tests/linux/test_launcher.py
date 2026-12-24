@@ -439,6 +439,13 @@ class T(unittest.TestCase):
         Fake.files["/botsystemtioxsit/launcher/releases/download/world-domination-latest/world-domination.html.sha256"] = (hashlib.sha256(page).hexdigest() + "  w\n").encode()
         r = self.m.install_extra(ph["world-domination-phone"])
         self.assertTrue(r["verified"]); self.assertIn("браузер", r["hint"])
+    def test_fonts_hint_only_when_fonts_missing(self):
+        import shutil as _sh
+        if not _sh.which("fc-list"):
+            self.skipTest("нет fc-list")
+        cmd = self.m.missing_fonts_cmd()
+        self.assertTrue(cmd == "" or cmd.startswith("sudo apt install -y fonts-noto-color-emoji"))
+
     def test_missing_system_libs_found_before_launch(self):
         import shutil, subprocess
         if not (shutil.which("gcc") and shutil.which("ldd")):
