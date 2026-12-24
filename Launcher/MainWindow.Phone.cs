@@ -245,7 +245,9 @@ public partial class MainWindow
             var list = apps.Where(a => (PhoneCats.Any(c => c.Id == a.Category) ? a.Category : "other") == cat).OrderBy(a => a.Name).ToList();
             if (list.Count == 0) continue;
             PhoneBody.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 8) });
-            foreach (var a in list) PhoneBody.Children.Add(FbCard(PhoneAppCard(a)));
+            var tiles = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (var a in list) tiles.Children.Add(PhoneAppCard(a));
+            PhoneBody.Children.Add(tiles);
         }
         PhoneBody.Children.Add(new TextBlock
         {
@@ -258,16 +260,8 @@ public partial class MainWindow
     {
         var s = phoneStates.FirstOrDefault(x => x.App.Id == app.Id);
         var col = new StackPanel();
-        var head = new StackPanel { Orientation = Orientation.Horizontal };
-        head.Children.Add(new TextBlock { Text = app.Name, FontWeight = FontWeights.SemiBold, FontSize = 15 });
-        head.Children.Add(new TextBlock
-        {
-            Text = app.Kind == "web" ? "Страница (открывается в браузере телефона)" : "Приложение Android",
-            Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 1, 0, 0),
-        });
-        col.Children.Add(head);
-        if (app.Desc.Length > 0)
-            col.Children.Add(new TextBlock { Text = app.Desc, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
+        col.Children.Add(Badge(app.Kind == "web" ? "Страница для браузера телефона" : "Приложение Android", Res("Muted"), null));
+        if (app.Desc.Length > 0) col.Children.Add(DescText(app.Desc));
 
         string? info = null;
         if (app.Kind == "apk" && phoneSerial != null && s != null)
@@ -277,7 +271,7 @@ public partial class MainWindow
                  : $"{s.Installed} — самая свежая";
         if (info != null) col.Children.Add(new TextBlock { Text = info, Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
         if (phoneSerial != null && app.Kind == "apk" && s != null)
         {
             var st2 = s;
@@ -305,8 +299,7 @@ public partial class MainWindow
         };
         f.Click += (_, _) => _ = DownloadPhoneFile(app);
         row.Children.Add(f);
-        col.Children.Add(row);
-        return col;
+        return Tile(LogoOf(app.Id), app.Name, col, row);
     }
 
     void BuildPhoneCable()
