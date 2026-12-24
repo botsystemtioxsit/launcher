@@ -16,6 +16,8 @@ JAVA = '''package org.telegram.messenger;
 /** Режим «Призрак» Ghost Shell Message: не слать «печатает…» и отметку «прочитано». */
 public class GhostMode {
     public static final String KEY = "gm_ghost";
+    /** Истина только пока человек сам жмёт «Отметить прочитанным» в списке чатов («Прочитаю сам»). */
+    public static boolean manual = false;
 
     public static boolean enabled() {
         try {
@@ -52,7 +54,17 @@ def apply(R, log):
     _rw(mc,
         'private void completeReadTask(ReadTask task) {\n',
         'private void completeReadTask(ReadTask task) {\n'
-        '        if (GhostMode.enabled()) {\n            return;\n        }\n', log)
+        '        if (GhostMode.enabled() && !GhostMode.manual) {\n            return;\n        }\n', log)
+    dl = R / 'TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java'
+    _rw(dl, 'package org.telegram.ui;\n', 'package org.telegram.ui;\n\nimport org.telegram.messenger.GhostMode;\n', log)
+    _rw(dl, '\n\n        getMessagesController().markMentionsAsRead(did, 0);\n        getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);\n',
+        '\n\n        getMessagesController().markMentionsAsRead(did, 0);\n'
+        '        GhostMode.manual = true;\n'
+        '        try {\n'
+        '            getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);\n'
+        '        } finally {\n'
+        '            GhostMode.manual = false;\n'
+        '        }\n', log)
     ui = R / 'TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java'
     _rw(ui, 'package org.telegram.ui;\n', 'package org.telegram.ui;\n\nimport org.telegram.messenger.GhostMode;\n', log)
     _rw(ui, '    private int secretWebpageRow;\n', '    private int secretWebpageRow;\n    private int ghostModeRow;\n', log)
