@@ -73,9 +73,9 @@ class VoiceTime(unittest.TestCase):
     def test_keys_default_and_clean(self):
         s = rules.validate({'name': 's', 'account': 'a', 'chats': ['-100111'], 'post': {'enabled': False},
                             'record': {'enabled': True, 'target': '-100222', 'waitMin': 30}})
-        r = s['record']; self.assertTrue(r['board']); self.assertEqual(r['boardMode'], 'screen'); self.assertTrue(r['voiceTime'])
+        r = s['record']; self.assertFalse(r['board']); self.assertEqual(r['boardMode'], 'screen'); self.assertTrue(r['voiceTime'])   # 2.8.0: табло по умолчанию выключено
         s = rules.validate({'name': 's', 'account': 'a', 'chats': ['-100111'], 'post': {'enabled': False},
-                            'record': {'enabled': True, 'target': '-100222', 'waitMin': 30, 'board': 0, 'boardMode': 'зачем', 'voiceTime': 0}})
+                            'record': {'enabled': True, 'target': '-100222', 'waitMin': 30, 'v28': True, 'board': 0, 'boardMode': 'зачем', 'voiceTime': 0}})
         r = s['record']; self.assertFalse(r['board']); self.assertEqual(r['boardMode'], 'screen'); self.assertFalse(r['voiceTime'])
 
     def test_vt_gap_and_top(self):

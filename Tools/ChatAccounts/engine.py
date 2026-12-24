@@ -1300,7 +1300,7 @@ class Engine:
                 # 2а) сторож: запись Telegram иногда останавливается сама (владелец видел файлы по 7 секунд вместо 3 часов) — замечаем и включаем снова
                 cur_ = st['cur']
                 if (call is not None and action != 'start' and not quiet and cur_.get('started') and not cur_.get('foreign') and not cur_.get('ended')
-                        and cur_.get('call') == call.id and not st.get('rgiveup')):
+                        and cur_.get('call') == call.id and not st.get('rgiveup') and cfg.get('watch')):
                     try:
                         info_ = await c(functions.phone.GetGroupCallRequest(call, limit=1))
                         active_ = bool(getattr(info_.call, 'record_start_date', None))

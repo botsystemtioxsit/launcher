@@ -146,7 +146,7 @@ def msg(i, ts, media='REC'):
 
 def rscript(**kw):
     return rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
-                           'record': {'enabled': True, 'target': '-100888', 'waitMin': 30, **kw}})
+                           'record': {'enabled': True, 'target': '-100888', 'waitMin': 30, 'v28': True, 'timer': True, 'board': True, 'audioRec': True, 'watch': True, **kw}})
 
 class FakeTgc:
     def __init__(self): self.played = []; self.left = []; self.fail = None
@@ -950,4 +950,14 @@ class TitleText(unittest.TestCase):
     def test_default_restart_is_three_hours(self):
         s = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
                             'record': {'enabled': True, 'target': '-100888', 'manage': True}})
-        self.assertEqual(s['record']['restartMin'], 180); self.assertTrue(s['record']['timer'])
+        self.assertEqual(s['record']['restartMin'], 180)
+        r = s['record']                                          # 2.8.0: всё, что может мешать записи, по умолчанию выключено
+        self.assertFalse(r['timer']); self.assertFalse(r['board']); self.assertFalse(r['audioRec']); self.assertFalse(r['watch'])
+        # старый сохранённый скрипт (без метки v28) со включёнными помощниками начинает с выключенных
+        old = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
+                              'record': {'enabled': True, 'target': '-100888', 'manage': True, 'timer': True, 'board': True, 'audioRec': True}})['record']
+        self.assertFalse(old['timer'] or old['board'] or old['audioRec'])
+        # человек включил осознанно уже после обновления (метка v28 есть) — выбор сохраняется
+        new = rules.validate({'name': 'r', 'account': 'a', 'chats': ['-100777'], 'post': {'enabled': False},
+                              'record': {'enabled': True, 'target': '-100888', 'manage': True, 'v28': True, 'timer': True, 'board': True}})['record']
+        self.assertTrue(new['timer'] and new['board'])
