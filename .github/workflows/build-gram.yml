@@ -6,15 +6,9 @@ name: Build Ghost Shell Gram
 # 3) проверяем: версия, окна на «подставном Telegram» (снимки), TDLib загружается и отвечает;
 # 4) в main — публикуем в релиз с фиксированным тегом gram-latest (prerelease).
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Gram/**'
-      - '.github/workflows/build-gram.yml'
-  pull_request:
-    paths:
-      - 'Gram/**'
-      - '.github/workflows/build-gram.yml'
+  # Только вручную («Run workflow»). Сборка Gram тяжёлая (TDLib и Qt, десятки минут) и раньше шла на каждый
+  # пуш в PR — это занимало машины GitHub и тормозило сборки лаунчера. Включить обратно на пуши в main
+  # можно, когда Gram будет готов и сольётся.
   workflow_dispatch:
 
 permissions:
