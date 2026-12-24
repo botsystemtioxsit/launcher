@@ -32,7 +32,7 @@ jobs:
 
       - name: Cache TDLib
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: libtdjson.so
           key: tdjson-linux-${{ steps.td.outputs.sha }}
@@ -47,6 +47,13 @@ jobs:
           cmake --build /tmp/td/build --target tdjson -j4
           cp /tmp/td/build/libtdjson.so libtdjson.so
           ls -la libtdjson.so
+
+      - name: Save TDLib to cache (сразу, чтобы не собирать заново, даже если дальше что-то упадёт)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: libtdjson.so
+          key: tdjson-linux-${{ steps.td.outputs.sha }}
 
       - name: Build app
         run: |
@@ -104,7 +111,7 @@ jobs:
 
       - name: Cache TDLib
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: tdjson-win
           key: tdjson-win-${{ steps.td.outputs.sha }}
@@ -122,6 +129,13 @@ jobs:
           $bin = "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin"
           Get-ChildItem $bin -Filter *.dll | Where-Object { $_.Name -match '^(libssl|libcrypto|zlib)' } | ForEach-Object { Copy-Item $_.FullName tdjson-win\ }
           Get-ChildItem tdjson-win | Format-Table Name, Length
+
+      - name: Save TDLib to cache (сразу, чтобы не собирать заново, даже если дальше что-то упадёт)
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tdjson-win
+          key: tdjson-win-${{ steps.td.outputs.sha }}
 
       - name: Install Qt
         shell: pwsh
