@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.80.0"
+VERSION = "1.80.3"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -785,6 +785,9 @@ EXTRAS_DEFAULT = [
     {"id": "tab-unloader", "name": "Tab Unloader", "desc": "Расширение для Chrome: выгружает неактивные вкладки, когда мало памяти.", "repo": "sstr", "tag": "latest", "asset": "tab-unloader.zip"},
     {"id": "mask-plus", "name": "Mask Plus", "desc": "Расширение для Chrome, Edge, Brave: подменяет часовой пояс, язык и местоположение под выбранную страну, закрывает утечку адреса через WebRTC. IP не меняет.", "repo": "launcher", "tag": "latest", "asset": "MaskPlus-extension.zip"},
 ]
+# Программы, которые целиком на Python (Косынка): пакет .deb лаунчер распаковывает сам, в свою папку, и запускает без прав администратора.
+PYAPPS = {"solitaire-linux": {"root": "usr/share/solitaire-linux", "module": "solitaire"}}
+GAME_IDS = ("troll-battle", "world-domination", "world-domination-phone", "solitaire-linux")   # что показываем во вкладке «Игры»
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 _ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 _RUN_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,119}$")
@@ -827,6 +830,8 @@ def _clean_build(d, blk, label=None):
         item["foreign"] = re.sub(r"[^A-Za-z0-9А-Яа-я /._-]", "", str(label))[:30] or "другая система"
         return item
     item["kind"] = extra_kind(item["asset"])
+    if item["kind"] == "deb" and item["id"] in PYAPPS:
+        item["kind"] = "pyapp"
     return item if item["kind"] else None
 
 
@@ -841,6 +846,8 @@ def _clean_extra(d, extra_zip=None):
     if not (_ID_RE.match(item["id"]) and item["name"] and all(_NAME_RE.match(item[k]) for k in ("repo", "tag", "asset"))):
         return None
     item["kind"] = extra_kind(item["asset"])
+    if item["kind"] == "deb" and item["id"] in PYAPPS:
+        item["kind"] = "pyapp"
     run = str(d.get("run", "") or "")
     if run and item["kind"] == "tar" and _RUN_RE.match(run) and ".." not in run.split("/"):
         item["run"] = run          # путь к запускаемому файлу внутри архива (только для программ-архивов)
@@ -1015,6 +1022,88 @@ def safe_extract_zip(zpath, dest):
             os.chmod(target, 0o644)
 
 
+def extract_deb_app(deb_path, dest, root, max_files=300, max_file=5 * 1024 * 1024):
+    """Достаёт из .deb только папку программы (usr/share/<имя>/…) в dest. Без прав администратора. Только обычные файлы, пути строго внутри dest."""
+    import io
+    with open(deb_path, "rb") as f:
+        raw = f.read(60 * 1024 * 1024)
+    if raw[:8] != b"!<arch>\n":
+        raise LauncherError("Это не пакет .deb.")
+    pos, data, name = 8, None, ""
+    while pos + 60 <= len(raw):
+        hdr = raw[pos:pos + 60]
+        name = hdr[:16].decode("ascii", "replace").strip().rstrip("/")
+        try:
+            size = int(hdr[48:58].decode("ascii").strip())
+        except ValueError:
+            raise LauncherError("Пакет .deb повреждён.")
+        body = raw[pos + 60:pos + 60 + size]
+        if name.startswith("data.tar"):
+            data = (name, body)
+            break
+        pos += 60 + size + (size & 1)
+    if not data:
+        raise LauncherError("В пакете нет данных программы.")
+    name, body = data
+    if name.endswith(".zst"):
+        z = shutil.which("zstd")
+        if not z:
+            raise LauncherError("Пакет сжат zstd, а у вас нет программы zstd. Подождите обновлённый пакет или поставьте: sudo apt install zstd")
+        body = subprocess.run([z, "-dc"], input=body, capture_output=True, timeout=120).stdout
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(body), mode="r:*")
+    except tarfile.TarError:
+        raise LauncherError("Не получилось открыть данные пакета.")
+    n = 0
+    base = os.path.realpath(dest)
+    pref = root.strip("/") + "/"
+    with tf:
+        for m in tf.getmembers():
+            rel = m.name[2:] if m.name.startswith("./") else m.name
+            if not rel.startswith(pref):
+                continue
+            rel = rel[len(pref):]
+            if not rel or m.isdir():
+                continue
+            if not m.isfile():
+                raise LauncherError("В пакете лишнее (ссылки или особые файлы) — не распаковываю.")
+            if m.size > max_file:
+                raise LauncherError("В пакете слишком большой файл.")
+            n += 1
+            if n > max_files:
+                raise LauncherError("В пакете слишком много файлов.")
+            target = os.path.realpath(os.path.join(base, rel))
+            if not target.startswith(base + os.sep):
+                raise LauncherError("Пакет пытается выйти за свою папку — не распаковываю.")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with tf.extractfile(m) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            os.chmod(target, 0o644)
+    if not n:
+        raise LauncherError("В пакете не нашлось программы.")
+
+
+def _py_has_tkinter(py):
+    try:
+        return subprocess.run([py, "-c", "import tkinter"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def tk_python(note=None, progress=None):
+    """Python с Tk для программ на tkinter. Системный, если в нём есть Tk, иначе наш готовый (качается один раз, без прав администратора)."""
+    forced = os.environ.get("GSL_CA_PYTHON")           # только для проверок
+    if forced:
+        return forced
+    seen = []
+    for c in (sys.executable, shutil.which("python3"), "/usr/bin/python3"):
+        if c and c not in seen and os.path.isfile(c):
+            seen.append(c)
+            if _py_has_tkinter(c):
+                return c
+    return ca_base_python(note, progress)
+
+
 def _install_yml(item, tmp, progress, say):
     """Программа, у которой имя файла меняется с версией (Тролль-Баттл): файл и сумма sha512 берутся из описания выпуска."""
     _YML_CACHE.pop(item["id"], None)
@@ -1057,6 +1146,25 @@ def install_extra(item, progress=None, note=None):
         pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
     try:
         kind = item["kind"]
+        if kind == "pyapp":
+            target = extra_dir(item)
+            stage = target + ".new"
+            shutil.rmtree(stage, ignore_errors=True)
+            os.makedirs(stage)
+            say("Распаковываю…")
+            try:
+                extract_deb_app(tmp, stage, PYAPPS[item["id"]]["root"])
+                if not os.path.isdir(os.path.join(stage, PYAPPS[item["id"]]["module"])):
+                    raise LauncherError("В пакете нет нужной программы.")
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+            shutil.rmtree(target, ignore_errors=True)
+            os.replace(stage, target)
+            say("Готовлю Python с Tk (один раз)…")
+            tk_python(say, None)
+            _remember_extra(item, digest)
+            return {"path": target, "verified": verified, "hint": "Готово. Нажмите «Запустить»."}
         if kind == "file":
             dest = os.path.join(downloads_dir(), item["asset"])
             shutil.move(tmp, dest)
@@ -1123,6 +1231,9 @@ def extra_run_path(item):
     if item.get("kind") == "appimage":
         p = os.path.join(extra_dir(item), item["asset"])
         return p if os.path.isfile(p) and os.access(p, os.X_OK) else None
+    if item.get("kind") == "pyapp":
+        d = extra_dir(item)
+        return d if os.path.isdir(os.path.join(d, PYAPPS[item["id"]]["module"])) else None
     run = item.get("run")
     if not run or item.get("kind") != "tar":
         return None
@@ -1151,10 +1262,14 @@ def extra_run(item, progress=None):
     say(20, "Запускаю")
     out = open(log_path, "wb")
     try:
-        cmd, env = ([p], None)
+        cmd, env, cwd = ([p], None, os.path.dirname(p))
         if item.get("kind") == "appimage":
             cmd, env = launch_command(p)
-        proc = subprocess.Popen(cmd, cwd=os.path.dirname(p), env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+        elif item.get("kind") == "pyapp":
+            cmd = [tk_python(), "-m", PYAPPS[item["id"]]["module"]]
+            env = dict(os.environ, PYTHONPATH=p)
+            cwd = p
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
     finally:
         out.close()
     t0 = time.time()
@@ -1534,7 +1649,7 @@ def check_everything(cat):
 DB_URL = (_TEST_BASE + "/__db") if _TEST_BASE else "https://zolotaya-kletka-default-rtdb.firebaseio.com"
 GATEWAY = (_TEST_BASE + "/__gw") if _TEST_BASE else "https://battle-role-gateway.tioxsit.workers.dev"
 _OUR_HOSTS = ("zolotaya-kletka-default-rtdb.firebaseio.com", "battle-role-gateway.tioxsit.workers.dev")
-STAFF_ROLES = ("superadmin",)      # Terminal — только с Супердоступом (так же в Windows-лаунчере)
+STAFF_ROLES = ("superadmin",)      # «Супердоступ»; Terminal от роли не зависит — доступен всем (решение владельца)
 LOGIN_TTL = 300
 LOGIN_POLL = 2.0
 _SAFE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -1674,7 +1789,10 @@ def read_account():
         if not (isinstance(d.get("id"), str) and _SAFE_RE.match(d["id"])):
             return None
         role = d.get("role") if isinstance(d.get("role"), str) and re.fullmatch(r"[a-z]{2,20}", d.get("role")) else "user"
-        return {"kind": "email", "id": d["id"], "name": name[:40], "role": role}
+        out = {"kind": "email", "id": d["id"], "name": name[:40], "role": role}
+        if d.get("paired") is True:
+            out["paired"] = True
+        return out
     if not (isinstance(d.get("token"), str) and _SAFE_RE.match(d["token"])):
         return None
     return {"kind": "token", "token": d["token"], "name": name[:40], "role": "token"}
@@ -1745,6 +1863,105 @@ def login_by_email(email, on_event=None, cancelled=None, ttl=LOGIN_TTL, poll=Non
             remove_login_request(tid, rid)        # заявка, которую никто не подтвердил, не должна висеть в базе
 
 
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # без 0/O/1/I — при диктовке не путаются
+
+
+def _device_file():
+    return os.path.join(paths()["root"], "device.json")
+
+
+def device_id():
+    """Случайный секрет этого компьютера (в базу уходит только sha256). Файл — только для владельца."""
+    try:
+        with open(_device_file(), "r", encoding="utf-8") as f:
+            d = json.load(f).get("id")
+        if isinstance(d, str) and re.fullmatch(r"[0-9a-f]{32,64}", d):
+            return d
+    except (OSError, ValueError, AttributeError):
+        pass
+    d = os.urandom(24).hex()
+    os.makedirs(paths()["root"], exist_ok=True)
+    fd = os.open(_device_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"id": d}, f)
+    return d
+
+
+def device_key():
+    return hashlib.sha256(device_id().encode()).hexdigest()
+
+
+def random_pair_code():
+    return "".join(PAIR_ALPHABET[b % len(PAIR_ALPHABET)] for b in os.urandom(6))
+
+
+def create_pairing(code):
+    _safe_id(code)
+    if _scalar("devicePairings/%s/status" % code) is not None:
+        raise LauncherError("Код занят, попробуйте ещё раз.")
+    body = {"deviceKey": device_key(), "device": "Лаунчер / Linux", "requestedAt": int(time.time() * 1000), "status": "pending"}
+    code_, _ = _web("PUT", "%s/devicePairings/%s.json" % (DB_URL, code), body)
+    if code_ != 200:
+        raise LauncherError("База не приняла код.")
+
+
+def remove_pairing(code):
+    try:
+        _web("DELETE", "%s/devicePairings/%s.json" % (DB_URL, _safe_id(code)), timeout=10)
+    except Exception:
+        pass
+
+
+def login_by_code(on_event=None, cancelled=None, ttl=LOGIN_TTL, poll=None):
+    """Вход кодом устройства: человек отправляет этот код боту в Telegram — вход происходит сам. Возвращает аккаунт и сохраняет его."""
+    say = on_event or (lambda *_: None)
+    poll = poll or LOGIN_POLL
+    code = None
+    for _ in range(4):
+        c = random_pair_code()
+        try:
+            create_pairing(c)
+            code = c
+            break
+        except LauncherError as e:
+            if "занят" not in str(e):
+                raise
+    if not code:
+        raise LauncherError("Не получилось выбрать код, попробуйте ещё раз.")
+    say("code", code)
+    deadline = time.time() + ttl
+    try:
+        while time.time() < deadline:
+            if cancelled and cancelled():
+                raise LauncherError("Отменено.")
+            time.sleep(poll)
+            try:
+                st = _scalar("devicePairings/%s/status" % code)
+                tid = _scalar("devicePairings/%s/telegramId" % code)
+            except Exception:
+                continue
+            if st == "approved" and tid and _SAFE_RE.match(tid):
+                remove_pairing(code)
+                code = None
+                prof = get_profile(tid)
+                if prof["status"] == "banned":
+                    raise LauncherError("Аккаунт заблокирован.")
+                acc = {"kind": "email", "id": tid, "name": prof["name"], "role": prof["role"], "paired": True}
+                write_account(acc)
+                return acc
+            if st == "denied":
+                remove_pairing(code)
+                code = None
+                raise LauncherError("Отклонено.")
+            if st is None:
+                code = None
+                raise LauncherError("Код пропал — попробуйте ещё раз.")
+        raise LauncherError("Время ожидания истекло, попробуйте ещё раз.")
+    finally:
+        if code:
+            remove_pairing(code)
+
+
 def login_by_token(token):
     token = (token or "").strip()
     if not _SAFE_RE.match(token):
@@ -1772,11 +1989,17 @@ def refresh_account():
                 forget_account()
                 return None
             return a
+        if a.get("paired") and _scalar("users/%s/trustedDevices/%s/sig" % (a["id"], device_key())) is None:
+            forget_account()                      # устройство отозвали в админ-панели — выходим (как в Windows-лаунчере)
+            return None
         prof = get_profile(a["id"])
         if prof["status"] == "banned":
             forget_account()
             return None
-        a = {"kind": "email", "id": a["id"], "name": prof["name"] or a["name"], "role": prof["role"]}
+        a2 = {"kind": "email", "id": a["id"], "name": prof["name"] or a["name"], "role": prof["role"]}
+        if a.get("paired"):
+            a2["paired"] = True
+        a = a2
         write_account(a)
         return a
     except Exception:
@@ -2276,7 +2499,7 @@ def cli(argv):
         elif cmd == "list":
             for it in extras_catalog():
                 st = extra_state(it)
-                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера", "appimage": "программа", "file": "файл для другой системы"}[it["kind"]], " — скачано" if st else ""))
+                say("%-16s %-14s %s%s" % (it["id"], it["name"], {"deb": "пакет .deb", "tar": "программа", "ext": "расширение для браузера", "appimage": "программа", "pyapp": "программа", "file": "файл для другой системы"}[it["kind"]], " — скачано" if st else ""))
         elif cmd == "get":
             it = find_extra(extras_catalog(), argv[1] if len(argv) > 1 else "")
             if not it:
@@ -2725,10 +2948,12 @@ def run_gui(on_ready=None):
             side.pack_start(brand, False, False, 0)
             self.nav = {}
             self.nav["apps"] = self.nav_button("▦", "Приложения", lambda: self.show_view("apps"))
+            self.nav["games"] = self.nav_button("◆", "Игры", lambda: self.show_view("games"))
             self.nav["ext"] = self.nav_button("✚", "Расширения", lambda: self.show_view("ext"))
             self.nav["other"] = self.nav_button("⇄", "Другие системы", lambda: self.show_view("other"))
             side.pack_start(self.nav["apps"], False, False, 0)
-            side.pack_start(self.nav["ext"], False, False, 8)
+            side.pack_start(self.nav["games"], False, False, 8)
+            side.pack_start(self.nav["ext"], False, False, 0)
             side.pack_start(self.nav["other"], False, False, 0)
             self.nav["account"] = self.nav_button("☺", "Аккаунт", lambda: self.show_view("account"))
             side.pack_start(self.nav["account"], False, False, 8)
@@ -2827,7 +3052,9 @@ def run_gui(on_ready=None):
             elif key == "ca":
                 name = "chat-accounts.png"
             elif key.startswith("x:"):
-                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], key[2:] + ".png" if key[2:] in ("solitaire-linux", "phonecast", "gram") else "placeholder.png")
+                name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], key[2:] + ".png")
+                if not any(os.path.isfile(os.path.join(d, name)) for d in _icon_sources()):
+                    name = "placeholder.png"       # логотипа нет — общая заглушка
             else:
                 name = "placeholder.png"
             for d in _icon_sources():
@@ -2871,9 +3098,12 @@ def run_gui(on_ready=None):
             if v == "apps":
                 self.title.set_text("Приложения")
                 self.sub.set_text("Ghost Shell Terminal и программы для Linux. Установка и обновление идут по очереди, по одной.")
+            elif v == "games":
+                self.title.set_text("Игры")
+                self.sub.set_text("Игры из нашего каталога. Установка идёт по очереди, как у остальных программ.")
             elif v == "account":
                 self.title.set_text("Аккаунт")
-                self.sub.set_text("Вход нужен для Ghost Shell Terminal: он открывается только с Супердоступом. Так же, как в лаунчере для Windows: заявка по почте с подтверждением в Telegram или токен доступа.")
+                self.sub.set_text("Три способа входа, как в лаунчере для Windows: почта с подтверждением в Telegram, код устройства или токен доступа. Ghost Shell Terminal от входа не зависит: он доступен всем.")
             elif v == "other":
                 self.title.set_text("Для других систем")
                 self.sub.set_text("Программы Windows и Android из нашего каталога. На Linux они не работают: лаунчер скачивает файл, чтобы вы перенесли его на нужное устройство.")
@@ -2966,12 +3196,6 @@ def run_gui(on_ready=None):
             self.account = a
             self.render()
 
-        def terminal_locked_tile(self):
-            chips = [("Только Супердоступ", "")]
-            btns = [btn("Войти", "primary", lambda: self.show_view("account"))]
-            return self.tile("▦", "Ghost Shell Terminal", "Админ-панель проекта. Открывается только с Супердоступом: нажмите «Войти» и подтвердите вход в Telegram.",
-                             "Нужен вход", chips, btns, None, None, None, "terminal")
-
         def account_card(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             box.get_style_context().add_class("acc-card")
@@ -2983,9 +3207,7 @@ def run_gui(on_ready=None):
                 box.pack_start(lbl(a["name"] or "Вы вошли", "page-title"), False, False, 0)
                 how = "по токену доступа" if a["kind"] == "token" else "по почте (номер %s)" % a["id"]
                 box.pack_start(lbl("%s · вход %s" % (self.ROLE_NAMES.get(a["role"], a["role"]), how), "muted", wrap=True), False, False, 0)
-                ok = self.staff()
-                box.pack_start(lbl("Ghost Shell Terminal открыт: его можно установить и запустить в «Приложениях»." if ok else
-                                   "У этой роли нет доступа к Ghost Shell Terminal: он только для Супердоступа.", "acc-ok" if ok else "muted", wrap=True), False, False, 4)
+                box.pack_start(lbl("Ghost Shell Terminal доступен всем: его можно установить и запустить в «Приложениях». Вход нужен внутри самой панели.", "muted", wrap=True), False, False, 4)
                 box.pack_start(btn("Выйти", "danger", self.on_logout), False, False, 6)
                 return box
             box.pack_start(lbl("Вход по почте", "name"), False, False, 0)
@@ -3002,6 +3224,15 @@ def run_gui(on_ready=None):
             if L["busy"]:
                 row.pack_start(btn("Отменить", None, self.on_login_cancel), False, False, 0)
             box.pack_start(row, False, False, 0)
+            box.pack_start(lbl("Вход по коду устройства", "name"), False, False, 8)
+            box.pack_start(lbl("Лаунчер покажет код — отправьте его в Telegram боту, и вход произойдёт сам.", "muted", wrap=True), False, False, 0)
+            if L.get("code"):
+                big = lbl(L["code"], "launch-pct")
+                big.set_selectable(True)
+                box.pack_start(big, False, False, 4)
+            cb = btn("Получить код", None, self.on_login_code)
+            cb.set_sensitive(not L["busy"])
+            box.pack_start(cb, False, False, 0)
             box.pack_start(lbl("Вход по токену доступа", "name"), False, False, 8)
             box.pack_start(lbl("Токен выдаёт Супердоступ. Он даёт вход помощнику без аккаунта в игре.", "muted", wrap=True), False, False, 0)
             self.token_entry = Gtk.Entry()
@@ -3045,6 +3276,28 @@ def run_gui(on_ready=None):
                     return
                 self.login["msg"] = ""
                 self.login["busy"] = False
+                GLib.idle_add(lambda: (self.set_account(acc), self.toast("Вы вошли: %s." % (acc["name"] or "аккаунт")), False)[2])
+            threading.Thread(target=work, daemon=True).start()
+
+        def on_login_code(self):
+            if self.login["busy"]:
+                return
+            self.login["cancel"] = False
+            self.login["code"] = ""
+            self.login_say("Готовлю код…", "muted", True)
+
+            def work():
+                try:
+                    def ev(kind, val):
+                        if kind == "code":
+                            self.login["code"] = val
+                            self.login_say("Откройте в Telegram бота и отправьте ему этот код сообщением. Код живёт 5 минут.", "muted", True)
+                    acc = login_by_code(ev, cancelled=lambda: self.login["cancel"])
+                except Exception as e:
+                    self.login["code"] = ""
+                    self.login_say(explain(e), "acc-err", False)
+                    return
+                self.login.update({"msg": "", "busy": False, "code": ""})
                 GLib.idle_add(lambda: (self.set_account(acc), self.toast("Вы вошли: %s." % (acc["name"] or "аккаунт")), False)[2])
             threading.Thread(target=work, daemon=True).start()
 
@@ -3262,7 +3515,7 @@ def run_gui(on_ready=None):
                     chips.append(("▲ Вышла новая версия", "chip-new"))
             else:
                 chips.append(("Не скачано", ""))
-            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "file": "файл"}[it["kind"]]
+            kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "pyapp": "программа", "file": "файл"}[it["kind"]]
             chips.append((kind, ""))
             if it.get("foreign"):
                 chips.append(("Для " + it["foreign"], "chip-new"))
@@ -3300,11 +3553,21 @@ def run_gui(on_ready=None):
 
         def layout_tiles(self):
             clear(self.tiles)
-            if len(self.tile_list) == 1 and getattr(self.tile_list[0], "_wide", False):
-                self.tiles.attach(self.tile_list[0], 0, 0, max(1, self.cols), 1)
-            else:
-                for i, t in enumerate(self.tile_list):
-                    self.tiles.attach(t, i % max(1, self.cols), i // max(1, self.cols), 1, 1)
+            cols = max(1, self.cols)
+            row = col = 0
+            for t in self.tile_list:
+                if getattr(t, "_wide", False):          # заголовок раздела или широкая карточка — на всю строку
+                    if col:
+                        row += 1
+                        col = 0
+                    self.tiles.attach(t, 0, row, cols, 1)
+                    row += 1
+                else:
+                    self.tiles.attach(t, col, row, 1, 1)
+                    col += 1
+                    if col >= cols:
+                        col = 0
+                        row += 1
             self.tiles.show_all()
 
         def render(self):
@@ -3313,9 +3576,18 @@ def run_gui(on_ready=None):
             if self.view == "account":
                 lst = [self.account_card()]
             elif self.view == "apps":
-                lst = [self.terminal_tile() if self.staff() else self.terminal_locked_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext"]
+                lst = [self.terminal_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext" and it["id"] not in GAME_IDS]
+            elif self.view == "games":
+                lst = [self.extra_tile(it) for it in self.cat if it["id"] in GAME_IDS] or [lbl("Загружаю список…" if not self.cat else "Игр для Linux пока нет.", "small")]
             elif self.view == "other":
-                lst = [self.extra_tile(it) for it in self.fcat] or [lbl("Загружаю список…" if not self.cat else "Для других систем пока ничего нет.", "small")]
+                lst = []
+                for label in sorted({it["foreign"] for it in self.fcat}, key=lambda x: (x != "Windows", x != "Android", x)):
+                    head = lbl(("ДЛЯ " + label).upper(), "name")
+                    head.set_margin_top(10)
+                    head._wide = True
+                    lst.append(head)
+                    lst += [self.extra_tile(it) for it in self.fcat if it["foreign"] == label]
+                lst = lst or [lbl("Загружаю список…" if not self.cat else "Для других систем пока ничего нет.", "small")]
             else:
                 lst = [self.extra_tile(it) for it in self.cat if it["kind"] == "ext"] or [lbl("Загружаю список…" if not self.cat else "Расширений пока нет.", "muted")]
             self.tile_list = lst
@@ -3578,7 +3850,7 @@ def run_gui(on_ready=None):
 
         def on_update_all(self):
             todo = []
-            if self.tchk and self.tchk[0] and self.tchk[1] and self.staff():
+            if self.tchk and self.tchk[0] and self.tchk[1]:
                 todo.append("terminal")
             for it in self.cat:
                 if self.xstate.get(it["id"]) == "newer":
@@ -3600,9 +3872,6 @@ def run_gui(on_ready=None):
             self.toast("Поставил в очередь обновлений: %d. Смотрите «Очередь»." % len(todo))
 
         def on_launch_all(self):
-            if not self.staff():
-                self.toast("Ghost Shell Terminal открывается только с Супердоступом: войдите в «Аккаунте» слева.")
-                return
             if not status()["installed"]:
                 self.toast("Запускать нечего: Ghost Shell Terminal не установлен.")
                 return

@@ -362,3 +362,8 @@ Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
 В архиве файл недопустимого вида: {} ⇒ The archive contains a file of a disallowed type: {0} ⇒ Das Archiv enthält eine Datei unzulässigen Typs: {0}
 В архиве лишняя программа: {} ⇒ The archive contains an extra program: {0} ⇒ Das Archiv enthält ein zusätzliches Programm: {0}
 В архиве нет {} ⇒ The archive has no {0} ⇒ Im Archiv fehlt {0}
+ДОПОЛНИТЕЛЬНО · WINDOWS ⇒ EXTRAS · WINDOWS ⇒ ZUSÄTZLICH · WINDOWS
+ДЛЯ LINUX ⇒ FOR LINUX ⇒ FÜR LINUX
+ДЛЯ ANDROID ⇒ FOR ANDROID ⇒ FÜR ANDROID
+Файлы для Linux. На этом компьютере они не заработают: скачайте и перенесите на Linux. ⇒ Files for Linux. They will not run on this computer: download and move them to Linux. ⇒ Dateien für Linux. Auf diesem Computer laufen sie nicht: herunterladen und auf Linux übertragen.
+Файлы для телефона. Ставить на телефон удобнее вкладкой «Телефон» (по кабелю), а здесь — просто скачать файл. ⇒ Files for the phone. The «Phone» tab (by cable) is the easier way to install; here you just download the file. ⇒ Dateien für das Telefon. Per Kabel installiert man bequemer über den Tab «Telefon»; hier lädt man nur die Datei herunter.

@@ -44,17 +44,19 @@ def ready(w, Gtk, GLib, Gdk):
     seq = [(3500, lambda: shot("a1-apps-guest.png")),
            (3600, lambda: (w.show_view("other"), False)[1]),
            (4600, lambda: shot("a2-other-systems.png")),
-           (4700, lambda: (w.show_view("account"), False)[1]),
-           (5200, lambda: shot("a3-account-login.png")),
-           (5300, lambda: typ("email_entry", "owner@example.com")),
-           (5400, lambda: (w.on_login_email(), False)[1]),
-           (7300, lambda: shot("a4-account-waiting.png")),
-           (7400, approve),
-           (11500, lambda: shot("a5-account-signed.png")),
-           (11600, lambda: (w.show_view("apps"), False)[1]),
-           (12300, lambda: shot("a6-apps-staff.png")),
-           (12400, lambda: (print("АККАУНТ:", w.account, flush=True), False)[1]),
-           (12500, lambda: (Gtk.main_quit(), False)[1])]
+           (4700, lambda: (w.show_view("games"), False)[1]),
+           (5000, lambda: shot("a2b-games.png")),
+           (5100, lambda: (w.show_view("account"), False)[1]),
+           (5600, lambda: shot("a3-account-login.png")),
+           (5700, lambda: typ("email_entry", "owner@example.com")),
+           (5800, lambda: (w.on_login_email(), False)[1]),
+           (7600, lambda: shot("a4-account-waiting.png")),
+           (7700, approve),
+           (11800, lambda: shot("a5-account-signed.png")),
+           (11900, lambda: (w.show_view("apps"), False)[1]),
+           (12600, lambda: shot("a6-apps-staff.png")),
+           (12700, lambda: (print("АККАУНТ:", w.account, flush=True), False)[1]),
+           (12800, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 

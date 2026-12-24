@@ -73,6 +73,18 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"name": "req1"}).encode())
         self.send(404, b"no")
 
+    def do_PUT(self):
+        raw = self._body()
+        if self.path.startswith("/__db/"):
+            key = self._db_key()
+            body = json.loads(raw or b"{}")
+            Fake.db[key] = body
+            if isinstance(body, dict):
+                for k, v in body.items():
+                    Fake.db[key + "/" + k] = v
+            return self.send(200, raw)
+        self.send(404, b"no")
+
     def do_DELETE(self):
         if self.path.startswith("/__db/"):
             key = self._db_key()
@@ -493,6 +505,77 @@ class T(unittest.TestCase):
         self.assertEqual(self.m.refresh_account()["role"], "admin")
         Fake.db["users/777/status"] = "banned"
         self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account())
+
+    def test_login_by_code_and_trust_check(self):
+        self._login_env()
+
+        def ev(kind, code):
+            self.assertEqual(kind, "code"); self.assertRegex(code, r"^[A-HJ-NP-Z2-9]{6}$")
+            self.assertEqual(Fake.db["devicePairings/%s/status" % code], "pending")
+            self.assertRegex(Fake.db["devicePairings/%s/deviceKey" % code], r"^[0-9a-f]{64}$")    # в базу уходит только хеш
+            Fake.db["devicePairings/%s/telegramId" % code] = "777"; Fake.db["devicePairings/%s/status" % code] = "approved"
+            ev.code = code
+        acc = self.m.login_by_code(ev, poll=0.05)
+        self.assertEqual((acc["id"], acc["role"], acc["paired"]), ("777", "superadmin", True))
+        self.assertNotIn("devicePairings/%s/status" % ev.code, Fake.db)               # запись за собой убрана
+        self.assertEqual(self.m.read_account()["paired"], True)
+        self.assertNotIn(self.m.device_id(), json.dumps(Fake.db))                      # сам секрет компьютера в базу не попадает
+        # устройство не доверенное (запись о нём в базе пропала) — выходим
+        self.assertIsNone(self.m.refresh_account()); self.assertIsNone(self.m.read_account())
+        self.m.write_account({"kind": "email", "id": "777", "name": "Хозяин", "role": "superadmin", "paired": True})
+        Fake.db["users/777/trustedDevices/%s/sig" % self.m.device_key()] = "x"
+        self.assertEqual(self.m.refresh_account()["role"], "superadmin")
+        # отказ и отмена
+        def deny(kind, code):
+            Fake.db["devicePairings/%s/status" % code] = "denied"
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_code(deny, poll=0.05)
+        self.assertFalse([k for k in Fake.db if k.startswith("devicePairings/")])
+        with self.assertRaises(self.m.LauncherError):
+            self.m.login_by_code(None, cancelled=lambda: True, poll=0.05)
+        self.assertFalse([k for k in Fake.db if k.startswith("devicePairings/")])
+
+    @staticmethod
+    def _deb(members, comp="xz"):
+        import io, tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:" + comp) as tf:
+            for name, data in members:
+                ti = tarfile.TarInfo(name); ti.size = len(data); ti.mtime = 0
+                tf.addfile(ti, io.BytesIO(data))
+        body = buf.getvalue()
+        def hdr(n, size):
+            return ("%-16s%-12s%-6s%-6s%-8s%-10d`\n" % (n, "0", "0", "0", "100644", size)).encode()
+        out = b"!<arch>\n" + hdr("debian-binary", 4) + b"2.0\n" + hdr("data.tar." + comp, len(body)) + body
+        if len(body) & 1: out += b"\n"
+        return out
+
+    def test_extract_deb_app(self):
+        import tempfile
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        deb = os.path.join(d, "a.deb")
+        open(deb, "wb").write(self._deb([("./usr/share/solitaire-linux/solitaire/__main__.py", b"print(1)"),
+                                         ("./usr/share/solitaire-linux/solitaire/game.py", b"x=1"),
+                                         ("./usr/bin/solitaire-linux", b"#!/bin/sh")]))
+        out = os.path.join(d, "out"); os.makedirs(out)
+        self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        self.assertEqual(sorted(os.listdir(os.path.join(out, "solitaire"))), ["__main__.py", "game.py"])
+        self.assertFalse(os.path.exists(os.path.join(out, "usr")))                       # лишнее мимо папки программы не берём
+        # выход за папку
+        open(deb, "wb").write(self._deb([("./usr/share/solitaire-linux/../../../evil.py", b"x")]))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        self.assertFalse(os.path.exists(os.path.join(d, "evil.py")))
+        # не пакет и пакет без программы
+        open(deb, "wb").write(b"junk")
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+        open(deb, "wb").write(self._deb([("./usr/bin/other", b"x")]))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.extract_deb_app(deb, out, "usr/share/solitaire-linux")
+
+    def test_games_split_and_icons(self):
+        self.assertEqual(self.m.GAME_IDS, ("troll-battle", "world-domination", "world-domination-phone", "solitaire-linux"))
 
     def _item(self, id_):
         return next(i for i in self.m.extras_catalog() if i["id"] == id_)
