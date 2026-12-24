@@ -84,6 +84,17 @@ QMenu::item:selected { background: #3B2A5C; }
 QComboBox { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 6px 10px; }
 QComboBox QAbstractItemView { background: #1B0F2E; border: 1px solid #3B2A5C; selection-background-color: #3B2A5C; }
 QToolTip { background: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; }
+/* Окна выбора файла Qt (отправить файл и т. п.): без этого списки белые, а текст светлый — не видно ничего */
+QFileDialog, QFileDialog QWidget { background: #12071F; color: #F7F2FF; }
+QFileDialog QTreeView, QFileDialog QListView, QFileDialog QTableView { background: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 8px; alternate-background-color: #1B0F2E; selection-background-color: #3B2A5C; selection-color: #F7F2FF; outline: none; }
+QFileDialog QTreeView::item:hover, QFileDialog QListView::item:hover { background: #261640; }
+QFileDialog QHeaderView::section { background: #261640; color: #B8A8D8; border: none; border-right: 1px solid #3B2A5C; padding: 5px 8px; }
+QFileDialog QToolButton { background: #261640; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 6px; padding: 4px; }
+QFileDialog QToolButton:hover { border-color: #8B5CF6; }
+QFileDialog QComboBox QAbstractItemView, QCompleter QAbstractItemView, QAbstractItemView { background: #1B0F2E; color: #F7F2FF; selection-background-color: #3B2A5C; selection-color: #F7F2FF; }
+QFileDialog QSplitter::handle { background: #3B2A5C; }
+QFileDialog QLabel { background: transparent; }
+QDialog QTreeView, QDialog QTableView { background: #1B0F2E; color: #F7F2FF; alternate-background-color: #1B0F2E; border: 1px solid #3B2A5C; }
 )");
     css.replace("%ACC%", accent().name());
     css.replace("%ACCH%", accentHover().name());

@@ -658,7 +658,19 @@ void MainWindow::runShots(const QString &dir) {
                 QApplication::processEvents();
                 d.grab().save(dir + "/9-switcher.png");
                 printf("снимок 9-switcher.png\n");
-                d.close();
+                d.close();            }
+            {   // окно выбора файла (раньше было белым с белым текстом)
+                QFileDialog fd(this, "Отправить файл или фото");
+                fd.setOption(QFileDialog::DontUseNativeDialog);
+                fd.setDirectory("/usr/share");
+                fd.resize(760, 480);
+                fd.show();
+                QEventLoop wait;
+                QTimer::singleShot(600, &wait, &QEventLoop::quit);
+                wait.exec();
+                fd.grab().save(dir + "/9b-file-dialog.png");
+                printf("снимок 9b-file-dialog.png\n");
+                fd.close();
             }
             Prefs::i().setGhost(true); Prefs::i().setDeferRead(true); Prefs::i().setAccent("violet"); Prefs::i().setBubbles(1); Prefs::i().setBg(2);
             break;
