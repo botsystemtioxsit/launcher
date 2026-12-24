@@ -553,7 +553,7 @@ class App(tk.Tk):
         self.s_replies.insert('1.0', '\n'.join(', '.join(r['keywords']) + ' => ' + r['text'] for r in s['replies']))
         rc = s.get('record') or rules.default_script()['record']
         self.rec_picture = rc.get('picture', ''); self.v_pic_mode.set(rc.get('picMode', 'camera')); self._pic_info()
-        self.v_board.set(rc.get('board', True)); self.v_board_mode.set(rc.get('boardMode', 'screen')); self.v_vtime.set(rc.get('voiceTime', True))
+        self.v_board.set(rc.get('board', False)); self.v_board_mode.set(rc.get('boardMode', 'screen')); self.v_vtime.set(rc.get('voiceTime', True))
         self.v_rec_join.set(rc.get('join', False)); self.v_rec_manage.set(rc.get('manage', False)); self.s_rec_restart.set(rc.get('restartMin', 60))
         self.v_rec.set(rc['enabled']); self.v_rec_video.set(rc['video']); self.s_rec_title.set(rc['title']); self.s_rec_wait.set(rc['waitMin'])
         self.s_rec_target.set(f"{self.chat_map.get(rc['target'], rc['target'])}  [{rc['target']}]" if rc['target'] else '')
@@ -615,7 +615,7 @@ class App(tk.Tk):
                            'video': self.v_rec_video.get(), 'title': self.s_rec_title.get(), 'waitMin': self.s_rec_wait.get(),
                            'manage': self.v_rec_manage.get(), 'join': self.v_rec_join.get(), 'restartMin': self.s_rec_restart.get(),
                            'picture': self.rec_picture, 'picMode': self.v_pic_mode.get(),
-                           'board': self.v_board.get(), 'boardMode': self.v_board_mode.get(), 'voiceTime': self.v_vtime.get()}}
+                           'board': self.v_board.get(), 'boardMode': self.v_board_mode.get(), 'voiceTime': self.v_vtime.get(), 'v28': True}}
 
     def _pic_info(self):
         self.v_pic_info.set('картинка выбрана ✓ (нужна галочка «Сидеть в видеочате»)' if self.rec_picture else 'картинка не выбрана')

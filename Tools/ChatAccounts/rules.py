@@ -72,8 +72,8 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': True, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
-                       'board': True, 'boardMode': 'screen', 'voiceTime': True}}
+                       'manage': False, 'restartMin': 180, 'timer': False, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': False, 'watch': False, 'v28': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
+                       'board': False, 'boardMode': 'screen', 'voiceTime': True}}
 
 
 def validate(raw):
@@ -145,15 +145,17 @@ def validate(raw):
                        'join': bool(rec.get('join', False)),
                        'picture': _picture(rec.get('picture')),
                        'picMode': 'screen' if rec.get('picMode') == 'screen' else 'camera',
-                       'timer': bool(rec.get('timer', True)),
+                       'timer': bool(rec.get('timer', False)) and bool(rec.get('v28')),   # 2.8.0: старые скрипты начинают с выключенных помощников — см. ниже
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
-                       'audioRec': bool(rec.get('audioRec', True)),
+                       'audioRec': bool(rec.get('audioRec', False)) and bool(rec.get('v28')),
+                       'watch': bool(rec.get('watch', False)),
+                       'v28': True,
                        'tz': _int(rec.get('tz', 3), -12, 14, 'часовой пояс (часов от UTC)'),
                        'quietFrom': _hhmm(rec.get('quietFrom')), 'quietTo': _hhmm(rec.get('quietTo')),
                        'reloadCmd': bool(rec.get('reloadCmd', True)),
-                       'board': bool(rec.get('board', True)),
+                       'board': bool(rec.get('board', False)) and bool(rec.get('v28')),
                        'boardMode': 'camera' if rec.get('boardMode') == 'camera' else 'screen',
                        'voiceTime': bool(rec.get('voiceTime', True)),
                        'restartMin': 0}
