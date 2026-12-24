@@ -18,7 +18,7 @@ bool TdBackend::load(QString *error) {
     const QString dir = QCoreApplication::applicationDirPath();
     QStringList candidates;
     for (const QString &n : names) {
-        candidates << dir + "/" + n << dir + "/../lib/" + n << n;
+        candidates << dir + "/" + n << dir + "/lib/" + n << dir + "/../lib/" + n << n;
     }
     for (const QString &c : candidates) {
         lib_.setFileName(c);
