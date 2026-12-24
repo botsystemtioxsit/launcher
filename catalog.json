@@ -270,5 +270,100 @@
         "asset": "MaskPlus-extension.zip"
       }
     }
+  ],
+  "phoneApps": [
+    {
+      "id": "troll-battle",
+      "name": "Тролль-Баттл",
+      "package": "com.tioxsit.trollbattle.icontest",
+      "repo": "index.html",
+      "tag": "android-latest",
+      "asset": "troll-battle.apk",
+      "gradle": "android/app/build.gradle",
+      "category": "game",
+      "kind": "apk",
+      "desc": "Голосовые баттлы — та же игра, что в Telegram, отдельным приложением."
+    },
+    {
+      "id": "world-domination-phone",
+      "name": "Мировое господство",
+      "repo": "launcher",
+      "tag": "world-domination-latest",
+      "asset": "world-domination.html",
+      "category": "game",
+      "kind": "web",
+      "desc": "Стратегия в реальном времени: страны, регионы, политика. Один файл — откройте его в браузере телефона."
+    },
+    {
+      "id": "gateway-plus-android",
+      "name": "Gateway Plus (Android)",
+      "package": "com.tioxsit.gatewayplus",
+      "repo": "launcher",
+      "tag": "android-gateway-latest",
+      "asset": "GatewayPlus.apk",
+      "gradle": "AndroidGateway/app/build.gradle",
+      "category": "net",
+      "kind": "apk",
+      "desc": "Личный VPN на вашем сервере для телефона. Вход по нику и паролю, профили из QR с компьютера. Нужен свой сервер WireGuard."
+    },
+    {
+      "id": "ghost-message",
+      "name": "Ghost Shell Message",
+      "package": "org.ghostshell.message",
+      "repo": "launcher",
+      "tag": "ghost-message-android-latest",
+      "asset": "GhostShellMessage.apk",
+      "category": "net",
+      "kind": "apk",
+      "desc": "Лёгкий неофициальный клиент Telegram для телефона в цветах Ghost Shell. Не связан с Telegram."
+    },
+    {
+      "id": "lockscreen-plus",
+      "name": "Lock Screen Plus",
+      "package": "com.tioxsit.lockscreenplus",
+      "repo": "launcher",
+      "tag": "lockscreen-plus-latest",
+      "asset": "LockScreenPlus.apk",
+      "gradle": "LockScreenPlus/app/build.gradle",
+      "category": "screen",
+      "kind": "apk",
+      "desc": "Живые обои для экрана блокировки, режим «на боку», «Режим часов» поверх экрана Samsung и данные компьютера (вместе с плагином Lock Screen PC Stats)."
+    },
+    {
+      "id": "ai-plus",
+      "name": "AI Plus (чат с нейросетью)",
+      "package": "com.tioxsit.aiplus",
+      "repo": "launcher",
+      "tag": "ai-plus-latest",
+      "asset": "AiPlus.apk",
+      "gradle": "AiPlus/app/build.gradle",
+      "category": "ai",
+      "kind": "apk",
+      "desc": "Чат с нейросетью, которую вы ставите на свой сервер (имя, характер и свой промпт). Работает при включённом Gateway Plus."
+    },
+    {
+      "id": "launcher-android",
+      "name": "Ghost Shell Launcher (Android)",
+      "package": "com.tioxsit.launcher",
+      "repo": "launcher",
+      "tag": "android-latest",
+      "asset": "TIOXSITLauncher.apk",
+      "gradle": "Android/app/build.gradle",
+      "category": "launcher",
+      "kind": "apk",
+      "desc": "Лаунчер на телефоне: ставит и обновляет приложения проекта."
+    },
+    {
+      "id": "battle-admin",
+      "name": "Ghost Shell Terminal (Android)",
+      "package": "com.tioxsit.battleadmin.icontest",
+      "repo": "battle-admin-bot",
+      "tag": "android-latest",
+      "asset": "battle-admin.apk",
+      "gradle": "android/app/build.gradle",
+      "category": "launcher",
+      "kind": "apk",
+      "desc": "Админ-панель на телефоне. Нужны права администратора."
+    }
   ]
 }

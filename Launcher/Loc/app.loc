@@ -367,3 +367,61 @@ Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
 ДЛЯ ANDROID ⇒ FOR ANDROID ⇒ FÜR ANDROID
 Файлы для Linux. На этом компьютере они не заработают: скачайте и перенесите на Linux. ⇒ Files for Linux. They will not run on this computer: download and move them to Linux. ⇒ Dateien für Linux. Auf diesem Computer laufen sie nicht: herunterladen und auf Linux übertragen.
 Файлы для телефона. Ставить на телефон удобнее вкладкой «Телефон» (по кабелю), а здесь — просто скачать файл. ⇒ Files for the phone. The «Phone» tab (by cable) is the easier way to install; here you just download the file. ⇒ Dateien für das Telefon. Per Kabel installiert man bequemer über den Tab «Telefon»; hier lädt man nur die Datei herunter.
+
+# Вкладка «Телефон»: все Android-приложения в одном месте
+Игры ⇒ Games ⇒ Spiele
+Сеть и связь ⇒ Network and messaging ⇒ Netzwerk und Kommunikation
+Экран телефона ⇒ Phone screen ⇒ Handy-Bildschirm
+Нейросеть ⇒ Neural network ⇒ Neuronales Netz
+Лаунчер и панели ⇒ Launcher and panels ⇒ Launcher und Panels
+Все Android-приложения проекта в одном месте: ставятся и обновляются на телефоне по кабелю или скачиваются файлом. ⇒ All the project's Android apps in one place: install and update them on the phone by cable, or download them as a file. ⇒ Alle Android-Apps des Projekts an einem Ort: per Kabel auf dem Handy installieren und aktualisieren oder als Datei herunterladen.
+Подключение по кабелю ⇒ Cable connection ⇒ Kabelverbindung
+Как это работает ⇒ How it works ⇒ So funktioniert es
+Телефон подключён по кабелю — приложения можно ставить кнопкой. ⇒ The phone is connected by cable — apps can be installed with a button. ⇒ Das Handy ist per Kabel verbunden – Apps lassen sich per Knopfdruck installieren.
+Телефон по кабелю не подключён. Приложение можно скачать файлом («Скачать файл») и перенести на телефон самому. Кабель настраивается во вкладке «Подключение по кабелю». ⇒ The phone is not connected by cable. You can download the app as a file ("Download file") and move it to the phone yourself. The cable is set up in the "Cable connection" tab. ⇒ Das Handy ist nicht per Kabel verbunden. Die App lässt sich als Datei herunterladen („Datei herunterladen“) und selbst aufs Handy übertragen. Das Kabel wird im Tab „Kabelverbindung“ eingerichtet.
+Проверить телефон ⇒ Check the phone ⇒ Handy prüfen
+Обновить всё ({}) ⇒ Update all ({0}) ⇒ Alles aktualisieren ({0})
+Файлы берутся только из наших релизов на GitHub, перед установкой проверяется контрольная сумма. Приложения не из Google Play — телефон может предупредить об этом, это нормально. ⇒ Files come only from our GitHub releases, and the checksum is verified before installing. The apps are not from Google Play — the phone may warn about that, this is normal. ⇒ Dateien stammen nur aus unseren GitHub-Releases, die Prüfsumme wird vor der Installation geprüft. Die Apps sind nicht aus Google Play – das Handy kann davor warnen, das ist normal.
+Страница (открывается в браузере телефона) ⇒ Web page (opens in the phone's browser) ⇒ Webseite (öffnet sich im Browser des Handys)
+Приложение Android ⇒ Android app ⇒ Android-App
+На телефоне не установлено ⇒ Not installed on the phone ⇒ Auf dem Handy nicht installiert
+На телефоне {}, вышла {} ⇒ On the phone: {0}, released: {1} ⇒ Auf dem Handy {0}, veröffentlicht {1}
+На телефоне {} (какая версия новее — узнать нельзя) ⇒ On the phone: {0} (the newest version cannot be determined) ⇒ Auf dem Handy {0} (die neueste Version lässt sich nicht ermitteln)
+{} — самая свежая ⇒ {0} — the latest ⇒ {0} – die neueste
+Идёт… ⇒ In progress… ⇒ Läuft…
+Установить по кабелю ⇒ Install by cable ⇒ Per Kabel installieren
+Поставить заново ⇒ Reinstall ⇒ Neu installieren
+Отправить на телефон ⇒ Send to the phone ⇒ Aufs Handy senden
+Скачать файл ⇒ Download file ⇒ Datei herunterladen
+Для работы с телефоном по кабелю нужна маленькая программа adb от Google (около 7 МБ). Лаунчер скачает её сам, только с сайта Google, и положит в свою папку — ничего не устанавливается в систему. ⇒ Working with the phone by cable needs a small program, adb, from Google (about 7 MB). The launcher downloads it itself, only from Google's site, and puts it in its own folder — nothing is installed into the system. ⇒ Für die Arbeit mit dem Handy per Kabel wird das kleine Programm adb von Google benötigt (ca. 7 MB). Der Launcher lädt es selbst, nur von Googles Seite, und legt es in seinen eigenen Ordner – im System wird nichts installiert.
+Скачать adb ⇒ Download adb ⇒ adb herunterladen
+Нажмите «Проверить телефон». ⇒ Press "Check the phone". ⇒ Tippe auf „Handy prüfen“.
+Подключили телефон, а он не находится? Откройте «Как это работает» — там по шагам, как включить отладку по USB. ⇒ Connected the phone but it is not found? Open "How it works" — it explains step by step how to turn on USB debugging. ⇒ Handy angeschlossen, aber es wird nicht gefunden? Öffne „So funktioniert es“ – dort steht Schritt für Schritt, wie man das USB-Debugging einschaltet.
+Способ 1 — по кабелю (быстрее всего) ⇒ Method 1 — by cable (the fastest) ⇒ Methode 1 – per Kabel (am schnellsten)
+1. На телефоне: Параметры → О телефоне → семь раз нажмите «Номер сборки» (появится «Режим разработчика»). ⇒ 1. On the phone: Settings → About phone → tap "Build number" seven times ("Developer mode" appears). ⇒ 1. Auf dem Handy: Einstellungen → Über das Telefon → siebenmal auf „Build-Nummer“ tippen (der „Entwicklermodus“ erscheint).
+2. Параметры → Для разработчиков → включите «Отладка по USB». ⇒ 2. Settings → For developers → turn on "USB debugging". ⇒ 2. Einstellungen → Entwickleroptionen → „USB-Debugging“ einschalten.
+3. Подключите телефон кабелем к компьютеру и на экране телефона нажмите «Разрешить отладку по USB». ⇒ 3. Connect the phone to the computer with a cable and tap "Allow USB debugging" on the phone screen. ⇒ 3. Schließe das Handy per Kabel an den Computer an und tippe auf dem Handy auf „USB-Debugging zulassen“.
+4. Во вкладке «Подключение по кабелю» нажмите «Проверить телефон». Дальше в «Приложениях» — «Установить по кабелю» или «Обновить». ⇒ 4. In the "Cable connection" tab press "Check the phone". Then in "Apps" use "Install by cable" or "Update". ⇒ 4. Im Tab „Kabelverbindung“ auf „Handy prüfen“ tippen. Danach in „Apps“ „Per Kabel installieren“ oder „Aktualisieren“ wählen.
+Когда телефон подключён, лаунчер сам спросит про обновления установленных приложений. ⇒ When the phone is connected, the launcher itself asks about updates for the installed apps. ⇒ Ist das Handy verbunden, fragt der Launcher selbst nach Updates für die installierten Apps.
+Способ 2 — файлом, без кабеля ⇒ Method 2 — as a file, without a cable ⇒ Methode 2 – als Datei, ohne Kabel
+1. В «Приложениях» нажмите «Скачать файл»: он сохранится в папку «Загрузки» на компьютере, лаунчер проверит контрольную сумму. ⇒ 1. In "Apps" press "Download file": it is saved to the Downloads folder on the computer and the launcher checks the checksum. ⇒ 1. In „Apps“ auf „Datei herunterladen“ tippen: Sie wird im Ordner „Downloads“ auf dem Computer gespeichert, der Launcher prüft die Prüfsumme.
+2. Перенесите файл на телефон: по кабелю как обычный файл, через Telegram себе в «Избранное» или через облако. ⇒ 2. Move the file to the phone: by cable like any file, through Telegram to your "Saved messages", or through the cloud. ⇒ 2. Übertrage die Datei aufs Handy: per Kabel wie jede Datei, über Telegram in deine „Gespeicherten Nachrichten“ oder über die Cloud.
+3. На телефоне откройте файл. Если Android спросит — разрешите установку из этого источника. ⇒ 3. Open the file on the phone. If Android asks, allow installing from this source. ⇒ 3. Öffne die Datei auf dem Handy. Fragt Android nach, erlaube die Installation aus dieser Quelle.
+4. Чтобы обновить, скачайте файл ещё раз и откройте его: новая версия встанет поверх старой. ⇒ 4. To update, download the file again and open it: the new version is installed over the old one. ⇒ 4. Zum Aktualisieren die Datei erneut herunterladen und öffnen: Die neue Version wird über die alte installiert.
+Игры-страницы (например, «Мировое господство») ⇒ Web-page games (for example, "World Domination") ⇒ Spiele als Webseite (z. B. „Weltherrschaft“)
+Это один файл .html, ставить его не нужно. Нажмите «Отправить на телефон» (по кабелю) или скачайте файл и перенесите сами, потом откройте его в «Файлах» → «Открыть в Chrome». ⇒ This is a single .html file, it does not need installing. Press "Send to the phone" (by cable) or download the file and move it yourself, then open it in "Files" → "Open in Chrome". ⇒ Das ist eine einzelne .html-Datei, sie muss nicht installiert werden. Tippe auf „Aufs Handy senden“ (per Kabel) oder lade die Datei herunter und übertrage sie selbst, dann in „Dateien“ → „In Chrome öffnen“ öffnen.
+Если что-то не получилось ⇒ If something went wrong ⇒ Wenn etwas nicht geklappt hat
+«Подписано другим ключом» — приложение на телефоне собрано по-другому (старая сборка). Поверх оно не ставится: лаунчер спросит, можно ли удалить старое. Данные приложения на телефоне при этом пропадут. ⇒ "Signed with a different key" — the app on the phone was built differently (an old build). It cannot be installed over it: the launcher will ask whether the old one may be removed. The app's data on the phone will be lost. ⇒ „Mit anderem Schlüssel signiert“ – die App auf dem Handy wurde anders gebaut (alte Version). Sie lässt sich nicht darüber installieren: Der Launcher fragt, ob die alte entfernt werden darf. Die App-Daten auf dem Handy gehen dabei verloren.
+«Телефон запретил установку по кабелю» — в «Параметрах разработчика» включите «Установка по USB» (на некоторых телефонах нужно войти в аккаунт производителя). ⇒ "The phone forbade installing by cable" — in "Developer options" turn on "Install via USB" (some phones require signing in to the manufacturer account). ⇒ „Das Handy hat die Installation per Kabel verboten“ – in den Entwickleroptionen „Installation über USB“ einschalten (bei manchen Handys ist die Anmeldung beim Herstellerkonto nötig).
+Телефон не находится — попробуйте другой кабель (бывают кабели только для зарядки) и режим USB «Передача файлов». ⇒ The phone is not found — try another cable (some cables are charge-only) and the USB mode "File transfer". ⇒ Das Handy wird nicht gefunden – versuche ein anderes Kabel (manche laden nur) und den USB-Modus „Dateiübertragung“.
+Все Android-приложения проекта теперь собраны во вкладке «Телефон»: там и установка по кабелю, и скачивание файлом. ⇒ All the project's Android apps are now collected in the "Phone" tab: both installing by cable and downloading as a file. ⇒ Alle Android-Apps des Projekts sind jetzt im Tab „Handy“ gesammelt: sowohl die Installation per Kabel als auch der Download als Datei.
+Открыть вкладку «Телефон» ⇒ Open the "Phone" tab ⇒ Tab „Handy“ öffnen
+Файл сохранён:  ⇒ File saved:  ⇒ Datei gespeichert: 
+Файл на телефоне: «Загрузки» →  ⇒ File on the phone: Downloads →  ⇒ Datei auf dem Handy: „Downloads“ → 
+. Откройте его в «Файлах». ⇒ . Open it in "Files". ⇒ . Öffne sie in „Dateien“.
+Скачиваю и проверяю… ⇒ Downloading and checking… ⇒ Lade herunter und prüfe…
+Кладу в «Загрузки» на телефоне… ⇒ Putting it into Downloads on the phone… ⇒ Lege sie in „Downloads“ auf dem Handy ab…
+сохранено в «Загрузки» ⇒ saved to Downloads ⇒ in „Downloads“ gespeichert
+файл на телефоне ⇒ file on the phone ⇒ Datei auf dem Handy
+ (файл) ⇒  (file) ⇒  (Datei)
+ (на телефон) ⇒  (to the phone) ⇒  (aufs Handy)

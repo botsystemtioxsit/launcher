@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.80.5"
+VERSION = "1.81.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -52,6 +52,7 @@ LAUNCHER_TAG = "linux-latest"
 _TEST_BASE = os.environ.get("GSL_TEST_BASE", "").rstrip("/")
 GITHUB = _TEST_BASE or "https://github.com"
 RAW = _TEST_BASE or "https://raw.githubusercontent.com"
+API = _TEST_BASE or "https://api.github.com"
 OWNER = "botsystemtioxsit"
 _TEST_HOST = urllib.parse.urlparse(_TEST_BASE).netloc if _TEST_BASE else ""
 
@@ -806,7 +807,7 @@ def extra_kind(asset):
     return None
 
 
-_FILE_RE = re.compile(r"\.(apk|exe|msi|zip|deb|appimage|tar\.gz|tgz|dmg)$", re.I)
+_FILE_RE = re.compile(r"\.(apk|exe|msi|zip|deb|appimage|tar\.gz|tgz|dmg|html)$", re.I)
 # Выпуски, где имя файла меняется с версией: файл находим по описанию выпуска (latest-linux.yml), а не по имени.
 YML_ASSETS = {"troll-battle": re.compile(r"^troll-battle-desktop-(\d+\.\d+\.\d+)-x86_64\.AppImage$")}
 
@@ -892,6 +893,45 @@ def extras_catalog():
     return items or [dict(i, kind=extra_kind(i["asset"])) for i in EXTRAS_DEFAULT]
 
 
+PHONE_HELP = [
+    ("h", "Способ 1 — файлом (работает всегда)"),
+    ("p", "1. На вкладке «Приложения» нажмите «Скачать файл»: он сохранится в папку «Загрузки», лаунчер проверит контрольную сумму."),
+    ("p", "2. Перенесите файл на телефон: по кабелю как обычный файл, через Telegram себе в «Избранное» или через облако."),
+    ("p", "3. На телефоне откройте файл. Если Android спросит — разрешите установку из этого источника."),
+    ("p", "4. Чтобы обновить, скачайте файл ещё раз и откройте его: новая версия встанет поверх старой."),
+    ("h", "Способ 2 — по кабелю командой"),
+    ("p", "1. На компьютере: sudo apt install -y adb. На телефоне: Параметры → О телефоне → семь раз «Номер сборки», потом Для разработчиков → «Отладка по USB»."),
+    ("p", "2. Подключите телефон кабелем, на его экране нажмите «Разрешить отладку по USB»."),
+    ("p", "3. Скачайте приложение, нажмите «Команда для кабеля» и вставьте её в терминал Linux: приложение встанет на телефон само."),
+    ("h", "Игры-страницы (например, «Мировое господство»)"),
+    ("p", "Это один файл .html, ставить его не нужно: перенесите на телефон и откройте в «Файлах» → «Открыть в Chrome»."),
+    ("h", "Если что-то не получилось"),
+    ("p", "«Приложение не установлено» поверх старой версии — на телефоне стоит сборка с другой подписью. Удалите старое приложение на телефоне (его данные пропадут) и поставьте новое."),
+    ("p", "Приложения не из Google Play, поэтому телефон может предупредить об установке из неизвестного источника — это нормально для файла из нашего релиза."),
+]
+
+PHONE_CATS = [("game", "Игры"), ("net", "Сеть и связь"), ("screen", "Экран телефона"), ("ai", "Нейросеть"), ("launcher", "Лаунчер и панели"), ("other", "Другое")]
+
+
+def phone_catalog():
+    """Android-приложения проекта (раздел phoneApps каталога): на Linux их можно только скачать файлом, ставит на телефон человек сам."""
+    out = []
+    try:
+        data = catalog_data()
+    except Exception:
+        return out
+    for d in data.get("phoneApps", []):
+        if not isinstance(d, dict):
+            continue
+        it = _clean_build(d, d, "Android")
+        if it:
+            cat = str(d.get("category", "other"))
+            it["pcat"] = cat if cat in dict(PHONE_CATS) else "other"
+            it["web"] = str(d.get("kind", "")) == "web"
+            out.append(it)
+    return out
+
+
 def foreign_catalog():
     """Всё остальное, что есть в каталоге, но для других систем (Windows, Android…): лаунчер на Linux даёт файл, чтобы перенести его на нужное устройство."""
     out = []
@@ -899,8 +939,9 @@ def foreign_catalog():
         data = catalog_data()
     except Exception:
         return out
+    phone_ids = {x.get("id") for x in data.get("phoneApps", []) if isinstance(x, dict)}   # Android-приложения живут во вкладке «Телефон»
     for d in data.get("downloads", []):
-        if isinstance(d, dict) and "linux" not in (d.get("os") or []):
+        if isinstance(d, dict) and "linux" not in (d.get("os") or []) and d.get("id") not in phone_ids:
             it = _clean_build(d, d, d.get("platform") or "другая система")
             if it:
                 out.append(it)
@@ -1144,6 +1185,13 @@ def install_extra(item, progress=None, note=None):
         raise
     except Exception:
         pass  # суммы в релизе нет или не прочиталась — это сообщим человеку, но не мешаем
+    if not verified:
+        d = _api_digest(item)           # файла .sha256 в выпуске нет — берём сумму, которую посчитал GitHub
+        if d:
+            if d != digest:
+                os.remove(tmp)
+                raise LauncherError("Контрольная сумма скачанного файла не совпала — файл не принят.")
+            verified = True
     try:
         kind = item["kind"]
         if kind == "pyapp":
@@ -1169,8 +1217,11 @@ def install_extra(item, progress=None, note=None):
             dest = os.path.join(downloads_dir(), item["asset"])
             shutil.move(tmp, dest)
             _remember_extra(item, digest)
-            where = {"Android": "Отправьте файл на телефон и установите его там (Android может спросить разрешение на установку из этого источника).",
-                     "Windows": "Это файл для Windows: перенесите его на компьютер с Windows."}.get(item.get("foreign"), "Это файл для другой системы: перенесите его на нужное устройство.")
+            if item["asset"].lower().endswith(".html"):
+                where = "Это страница-игра: перенесите файл на телефон и откройте его в браузере («Файлы» → «Открыть в Chrome»)."
+            else:
+                where = {"Android": "Отправьте файл на телефон и установите его там (Android может спросить разрешение на установку из этого источника).",
+                         "Windows": "Это файл для Windows: перенесите его на компьютер с Windows."}.get(item.get("foreign"), "Это файл для другой системы: перенесите его на нужное устройство.")
             return {"path": dest, "verified": verified, "hint": "Файл сохранён:\n  %s\n%s" % (dest, where)}
         if kind == "appimage":
             target = extra_dir(item)
@@ -1388,6 +1439,22 @@ def _forget_extra(item):
         pass
 
 
+def _api_digest(item):
+    """Сумма файла, которую сам GitHub посчитал при загрузке в выпуск (поле digest) — для выпусков, где нет файла .sha256."""
+    try:
+        tag = item["tag"]
+        url = "%s/repos/%s/%s/releases/%s" % (API, OWNER, item["repo"], "latest" if tag == "latest" else "tags/" + tag)
+        data = json.loads(http_get(url, max_bytes=512 * 1024).decode("utf-8"))
+        for a in data.get("assets", []):
+            if isinstance(a, dict) and a.get("name") == item["asset"]:
+                d = str(a.get("digest") or "")
+                if d.startswith("sha256:") and re.fullmatch(r"[0-9a-fA-F]{64}", d[7:]):
+                    return d[7:].lower()
+    except Exception:
+        pass
+    return None
+
+
 def extra_remote_sha(item):
     """Контрольная сумма файла в выпуске (файл .sha256 рядом) или None, если её нет."""
     if item.get("yml"):
@@ -1401,7 +1468,7 @@ def extra_remote_sha(item):
             return t[0].lower()
     except Exception:
         pass
-    return None
+    return _api_digest(item)
 
 
 def extra_update_state(item):
@@ -2886,6 +2953,8 @@ def run_gui(on_ready=None):
             self.xstate = {}            # id → none/ok/newer/unknown
             self.sizes = {}             # id программы → размер
             self.fcat = []              # то, что есть только для других систем
+            self.pcat = []              # Android-приложения проекта (вкладка «Телефон»)
+            self.phone_tab = "apps"     # apps — приложения, help — как это работает
             self.account = read_account()   # кто вошёл (или None)
             self.login = {"busy": False, "msg": "", "cls": "muted", "cancel": False}
             self.hints = {}             # ключ → (текст, класс)
@@ -2950,10 +3019,12 @@ def run_gui(on_ready=None):
             self.nav["apps"] = self.nav_button("▦", "Приложения", lambda: self.show_view("apps"))
             self.nav["games"] = self.nav_button("◆", "Игры", lambda: self.show_view("games"))
             self.nav["ext"] = self.nav_button("✚", "Расширения", lambda: self.show_view("ext"))
+            self.nav["phone"] = self.nav_button("☎", "Телефон", lambda: self.show_view("phone"))
             self.nav["other"] = self.nav_button("⇄", "Другие системы", lambda: self.show_view("other"))
             side.pack_start(self.nav["apps"], False, False, 0)
             side.pack_start(self.nav["games"], False, False, 8)
             side.pack_start(self.nav["ext"], False, False, 0)
+            side.pack_start(self.nav["phone"], False, False, 0)
             side.pack_start(self.nav["other"], False, False, 0)
             self.nav["account"] = self.nav_button("☺", "Аккаунт", lambda: self.show_view("account"))
             side.pack_start(self.nav["account"], False, False, 8)
@@ -3104,6 +3175,9 @@ def run_gui(on_ready=None):
             elif v == "account":
                 self.title.set_text("Аккаунт")
                 self.sub.set_text("Три способа входа, как в лаунчере для Windows: почта с подтверждением в Telegram, код устройства или токен доступа. Ghost Shell Terminal от входа не зависит: он доступен всем.")
+            elif v == "phone":
+                self.title.set_text("Телефон")
+                self.sub.set_text("Все Android-приложения проекта в одном месте. Лаунчер скачивает файл и проверяет его контрольную сумму, а на телефон его переносите вы (или ставьте по кабелю командой adb).")
             elif v == "other":
                 self.title.set_text("Для других систем")
                 self.sub.set_text("Программы Windows и Android из нашего каталога. На Linux они не работают: лаунчер скачивает файл, чтобы вы перенесли его на нужное устройство.")
@@ -3332,14 +3406,17 @@ def run_gui(on_ready=None):
             def work():
                 cat = extras_catalog()
                 fcat = foreign_catalog()
-                GLib.idle_add(lambda: (self.set_cat(cat, fcat), False)[1])
+                pcat = phone_catalog()
+                GLib.idle_add(lambda: (self.set_cat(cat, fcat, pcat), False)[1])
                 self.check_worker(cat, quiet=True)
             threading.Thread(target=work, daemon=True).start()
 
-        def set_cat(self, cat, fcat=None):
+        def set_cat(self, cat, fcat=None, pcat=None):
             self.cat = cat
             if fcat is not None:
                 self.fcat = fcat
+            if pcat is not None:
+                self.pcat = pcat
             self.render()
 
         def check_now(self, quiet=False):
@@ -3364,7 +3441,7 @@ def run_gui(on_ready=None):
             finally:
                 self.chk_busy = False
             GLib.idle_add(lambda: (self.apply_check(res, quiet), False)[1])
-            for it in list(cat) + list(self.fcat):           # размеры — после, чтобы не задерживать список
+            for it in list(cat) + list(self.fcat) + list(self.pcat):           # размеры — после, чтобы не задерживать список
                 if it["id"] not in self.sizes:
                     try:
                         n = _yml_release(it)["size"] if it.get("yml") else head_size(extra_url(it))
@@ -3516,6 +3593,8 @@ def run_gui(on_ready=None):
             else:
                 chips.append(("Не скачано", ""))
             kind = {"deb": "пакет .deb", "tar": "программа", "ext": "расширение", "appimage": "программа", "pyapp": "программа", "file": "файл"}[it["kind"]]
+            if it.get("pcat"):
+                kind = "страница (открывается в браузере)" if it.get("web") else "приложение Android"
             chips.append((kind, ""))
             if it.get("foreign"):
                 chips.append(("Для " + it["foreign"], "chip-new"))
@@ -3537,6 +3616,8 @@ def run_gui(on_ready=None):
                         btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     else:
                         btns.append(btn("Скопировать путь", "primary", lambda it=it: self.on_extra_copy(it)))
+                        if it.get("pcat") and it["asset"].lower().endswith(".apk"):
+                            btns.append(btn("Команда для кабеля", None, lambda it=it: self.on_extra_adb(it)))
                         btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     btns.append(btn("Убрать", "danger", lambda it=it: self.on_extra_drop(it)))
                 else:
@@ -3579,6 +3660,8 @@ def run_gui(on_ready=None):
                 lst = [self.terminal_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext" and it["id"] not in GAME_IDS]
             elif self.view == "games":
                 lst = [self.extra_tile(it) for it in self.cat if it["id"] in GAME_IDS] or [lbl("Загружаю список…" if not self.cat else "Игр для Linux пока нет.", "small")]
+            elif self.view == "phone":
+                lst = self.phone_list()
             elif self.view == "other":
                 lst = []
                 for label in sorted({it["foreign"] for it in self.fcat}, key=lambda x: (x != "Windows", x != "Android", x)):
@@ -3841,6 +3924,61 @@ def run_gui(on_ready=None):
             text = ("sudo apt install '%s'" % p) if it["kind"] == "deb" else p
             Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
             self.toast("Команда скопирована. Вставьте её в терминал Linux." if it["kind"] == "deb" else "Путь скопирован.")
+
+        def on_extra_adb(self, it):
+            """Скопировать команду, которой файл ставится на подключённый по кабелю телефон (нужна программа adb)."""
+            p = extra_state(it)
+            if not p:
+                return
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text("adb install -r '%s'" % p, -1)
+            self.toast("Команда скопирована. Вставьте её в терминал Linux (нужна программа adb: sudo apt install -y adb).")
+
+        def set_phone_tab(self, tab):
+            self.phone_tab = tab
+            self.render()
+
+        def phone_list(self):
+            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for k, t in (("apps", "Приложения"), ("help", "Как это работает")):
+                bar.pack_start(btn(t, "primary" if self.phone_tab == k else None, lambda k=k: self.set_phone_tab(k)), False, False, 0)
+            bar._wide = True
+            lst = [bar]
+            if self.phone_tab == "help":
+                lst.append(self.phone_help())
+                return lst
+            if not self.pcat:
+                note = lbl("Загружаю список…" if not self.cat else "Список Android-приложений пока не загрузился — проверьте связь и нажмите «Проверить обновления».", "small", wrap=True)
+                note._wide = True
+                return lst + [note]
+            for key, title in PHONE_CATS:
+                items = sorted([it for it in self.pcat if it.get("pcat") == key], key=lambda x: x["name"].lower())
+                if not items:
+                    continue
+                head = lbl(title.upper(), "name")
+                head.set_margin_top(10)
+                head._wide = True
+                lst.append(head)
+                lst += [self.extra_tile(it) for it in items]
+            return lst
+
+        def phone_help(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            box.get_style_context().add_class("tile")
+            box.set_margin_bottom(8)
+            for m in ("margin_start", "margin_end"):
+                getattr(box, "set_" + m)(2)
+            inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            for m in ("start", "end", "top", "bottom"):
+                getattr(inner, "set_margin_" + m)(18)
+            box.pack_start(inner, True, True, 0)
+            for kind, text in PHONE_HELP:
+                l = lbl(text, "name" if kind == "h" else "muted", wrap=True, sel=True)
+                l.set_max_width_chars(110)
+                if kind == "h":
+                    l.set_margin_top(10)
+                inner.pack_start(l, False, False, 2)
+            box._wide = True
+            return box
 
         def on_extra_drop(self, it):
             remove_extra(it)
