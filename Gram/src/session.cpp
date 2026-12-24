@@ -209,7 +209,6 @@ void Session::handle(const QJsonObject &o) {
             for (const QJsonValue &v : o.value("message_ids").toArray()) ids.push_back(i64(v));
             msgs.remove(ids);
         }
-<<<<<<< HEAD
     } else if (t == "updateChatFolders") {
         folders.clear();
         for (const QJsonValue &v : o.value("chat_folders").toArray()) {
@@ -222,8 +221,6 @@ void Session::handle(const QJsonObject &o) {
             folders.push_back(fi);
         }
         emit foldersChanged();
-=======
->>>>>>> origin/main
     } else if (t == "updateMessageInteractionInfo") {
         if (i64(o.value("chat_id")) == current_)
             msgs.setReactions(i64(o.value("message_id")), reactionText(o.value("interaction_info").toObject()));

@@ -1,9 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-<<<<<<< HEAD
 project(GhostShellGram VERSION 0.5.0 LANGUAGES CXX)
-=======
-project(GhostShellGram VERSION 0.4.0 LANGUAGES CXX)
->>>>>>> origin/main
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

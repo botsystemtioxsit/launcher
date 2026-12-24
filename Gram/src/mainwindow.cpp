@@ -14,10 +14,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
-<<<<<<< HEAD
 #include <QTabBar>
-=======
->>>>>>> origin/main
 #include <QDialog>
 #include <QListWidget>
 #include <QDialogButtonBox>
@@ -126,7 +123,6 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     }
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
-<<<<<<< HEAD
     connect(s_, &Session::foldersChanged, this, &MainWindow::rebuildFolderTabs);
     connect(folderBar_, &QTabBar::currentChanged, this, [this](int i) { proxy_->setFolder(i > 0 ? folderBar_->tabData(i).toInt() : 0); });
     hdrAvatar_->setCursor(Qt::PointingHandCursor);
@@ -134,8 +130,6 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     hdrAvatar_->installEventFilter(this);
     hdrTitle_->installEventFilter(this);
     hdrSub_->installEventFilter(this);
-=======
->>>>>>> origin/main
     connect(s_, &Session::typingChanged, this, [this](qint64 chat, const QString &text) {
         if (chat != s_->currentChat()) return;
         typingText_ = text;
@@ -420,7 +414,6 @@ void MainWindow::buildChats() {
     connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] { refreshExtras(); });
 }
 
-<<<<<<< HEAD
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     if (e->type() == QEvent::MouseButtonRelease && (o == hdrAvatar_ || o == hdrTitle_ || o == hdrSub_) && s_->currentChat()) {
         openProfile(s_->currentChat(), 0);
@@ -453,8 +446,6 @@ void MainWindow::rebuildFolderTabs() {
     proxy_->setFolder(sel > 0 ? keep : 0);
 }
 
-=======
->>>>>>> origin/main
 void MainWindow::openChatId(qint64 id) {
     const ChatInfo *c = s_->chats.find(id);
     if (!c) return;
@@ -912,7 +903,6 @@ void MainWindow::runShots(const QString &dir) {
                 printf("снимок 9c-reply-typing.png\n");
                 typingText_.clear(); updateHeader(s_->currentChat()); clearCompose();
             }
-<<<<<<< HEAD
             {   // профили: группа, человек, свой
                 const struct { qint64 chat, user; const char *file; } pr[] = {{1, 0, "9d-profile-group.png"}, {2, 0, "9e-profile-user.png"}, {0, s_->myId(), "9f-profile-self.png"}};
                 for (const auto &q : pr) {
@@ -924,8 +914,6 @@ void MainWindow::runShots(const QString &dir) {
                     dlg->close();
                 }
             }
-=======
->>>>>>> origin/main
             {   // окно выбора файла (раньше было белым с белым текстом)
                 QFileDialog fd(this, "Отправить файл или фото");
                 fd.setOption(QFileDialog::DontUseNativeDialog);
