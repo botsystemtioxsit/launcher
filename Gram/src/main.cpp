@@ -9,6 +9,10 @@
 #include <QTemporaryDir>
 #include <QFont>
 #include <QTimer>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <QWinEventNotifier>
+#endif
 
 int runLogicSelfTest();
 
@@ -67,6 +71,16 @@ int main(int argc, char **argv) {
     Session *session = new Session(be ? be : static_cast<Backend *>(new MockBackend));
     MainWindow w(session, be ? QString() : err);
     w.show();
+#ifdef Q_OS_WIN
+    // Лаунчер просит программу выйти перед обновлением: событие «GhostShell.Plugin.Quit.<номер>» (так же делают остальные программы Ghost Shell)
+    if (Prefs::profile() == "main") {
+        HANDLE quitEvent = CreateEventW(nullptr, FALSE, FALSE, L"GhostShell.Plugin.Quit.gram");
+        if (quitEvent) {
+            auto *n = new QWinEventNotifier(quitEvent, &app);
+            QObject::connect(n, &QWinEventNotifier::activated, &app, [&w] { w.close(); });
+        }
+    }
+#endif
     if (!shots.isEmpty()) { QDir().mkpath(shots); w.runShots(shots); }
     const int rc = app.exec();
     return rc;
