@@ -18,6 +18,7 @@ public:
     using QPlainTextEdit::QPlainTextEdit;
 signals:
     void submit();
+    void cancel();
 protected:
     void keyPressEvent(QKeyEvent *e) override;
 };
@@ -50,6 +51,10 @@ private:
     QStackedWidget *right_;
     QLabel *hdrAvatar_, *hdrTitle_, *hdrSub_, *connLabel_;
     InputEdit *input_;
+    QWidget *replyBar_ = nullptr;
+    QLabel *replyLbl_ = nullptr;
+    qint64 replyTo_ = 0, editing_ = 0;
+    QString typingText_;
     QPushButton *sendBtn_;
     int prevMax_ = 0, prevVal_ = 0;
     bool wasAtBottom_ = true, insertedAtTop_ = false;
@@ -72,6 +77,11 @@ private:
     void openPinned();
     void sendLater();
     void newAccount();
+    void openChatId(qint64 id);
+    void showCompose(const QString &label);
+    void clearCompose();
+    void newChatMenu(QWidget *anchor);
+    void forwardTo(const MsgInfo &m);
     void chatMenu(const QPoint &pos);
     void messageMenu(const QPoint &pos);
     void updateCallLabel();

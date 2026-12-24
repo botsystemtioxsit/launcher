@@ -159,6 +159,13 @@ void MessageModel::setContent(qint64 id, const QString &text, bool edited) {
     emit dataChanged(index(r), index(r));
 }
 
+void MessageModel::setReactions(qint64 id, const QString &text) {
+    const int r = rowOfId(id);
+    if (r < 0) return;
+    list_[r].reactions = text;
+    emit dataChanged(index(r), index(r));
+}
+
 void MessageModel::remove(const QVector<qint64> &ids) {
     for (qint64 id : ids) {
         const int r = rowOfId(id);
