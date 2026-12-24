@@ -58,9 +58,16 @@ QJsonObject MockBackend::chat(qint64 id, const QString &title, const QString &ty
     QJsonObject c{{"@type", "chat"}, {"id", double(id)}, {"type", ty}, {"title", title}, {"unread_count", unread},
                   {"notification_settings", QJsonObject{{"mute_for", type == "channel" ? 100000 : 0}}},
                   {"last_message", message(id, nextId_ += 1048576, out, date, last, id)},
-                  {"positions", QJsonArray{QJsonObject{{"@type", "chatPosition"}, {"list", QJsonObject{{"@type", "chatListMain"}}}, {"order", QString::number(order)}, {"is_pinned", false}}}}};
+                  {"positions", folderPositions(id, order)}};
     if (id == 1) c["video_chat"] = QJsonObject{{"@type", "videoChat"}, {"group_call_id", 555}, {"has_participants", true}};
     return {{"@type", "updateNewChat"}, {"chat", c}};
+}
+
+QJsonArray MockBackend::folderPositions(qint64 id, qint64 order) {
+    QJsonArray a{QJsonObject{{"@type", "chatPosition"}, {"list", QJsonObject{{"@type", "chatListMain"}}}, {"order", QString::number(order)}, {"is_pinned", false}}};
+    const int fid = (id == 1 || id == 6) ? 11 : (id == 2 || id == 5) ? 12 : 0;
+    if (fid) a.append(QJsonObject{{"@type", "chatPosition"}, {"list", QJsonObject{{"@type", "chatListFolder"}, {"chat_folder_id", fid}}}, {"order", QString::number(order)}, {"is_pinned", false}});
+    return a;
 }
 
 QJsonObject MockBackend::history(qint64 chatId) {
@@ -164,6 +171,9 @@ void MockBackend::send(const QJsonObject &req) {
             {6, "Работа", "group", "Релиз перенесли на пятницу", 3000, 0},
             {7, "Сохранённое", "user", "ссылка на инструкцию", 9000, 0},
         };
+        later(5, {{"@type", "updateChatFolders"}, {"chat_folders", QJsonArray{
+            QJsonObject{{"@type", "chatFolderInfo"}, {"id", 11}, {"name", QJsonObject{{"@type", "chatFolderName"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", "Работа"}}}}}},
+            QJsonObject{{"@type", "chatFolderInfo"}, {"id", 12}, {"name", QJsonObject{{"@type", "chatFolderName"}, {"text", QJsonObject{{"@type", "formattedText"}, {"text", "Личное"}}}}}}}}});
         int k = 0;
         for (const C &c : cs) {
             const qint64 order = 9000000000000LL - c.mins * 1000 + (7 - k);

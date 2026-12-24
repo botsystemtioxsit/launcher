@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "profile.h"
 #include "prefs.h"
 #include "session.h"
 #include "theme.h"
@@ -8,6 +9,9 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QStackedWidget>
+#include <QUrl>
+#include <QDesktopServices>
+#include <QSlider>
 #include <QPointer>
 #include <QComboBox>
 #include <QButtonGroup>
@@ -458,6 +462,9 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
             {"userPrivacySettingShowLinkInForwardedMessages", "Ссылка на ваш аккаунт при пересылке", "Кто видит, что сообщение переслано от вас"},
             {"userPrivacySettingAllowChatInvites", "Кто может добавлять вас в группы", ""},
             {"userPrivacySettingAllowCalls", "Кто может вам звонить", ""},
+            {"userPrivacySettingShowBirthdate", "День рождения", "Кто видит вашу дату рождения"},
+            {"userPrivacySettingAllowPrivateVoiceAndVideoNoteMessages", "Голосовые и видеосообщения", "Кто может присылать их вам (в Premium-аккаунте)"},
+            {"userPrivacySettingAllowPeerToPeerCalls", "Звонки напрямую", "Скрывает ваш адрес от собеседника, если «Никто»"},
         };
         for (const auto &it : items) {
             auto *combo = new QComboBox;
@@ -521,7 +528,20 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         });
         auto *blocked = new QLabel("…");
         blocked->setObjectName("muted");
-        in->addWidget(settingRow("Заблокированные", "Список меняется в приложении Telegram", blocked));
+        auto *blockBtn = new QPushButton("Открыть список…");
+        connect(blockBtn, &QPushButton::clicked, this, [this, s] { showBlockedList(s, this); });
+        auto *blockBox = new QWidget;
+        auto *bbl = new QHBoxLayout(blockBox);
+        bbl->setContentsMargins(0, 0, 0, 0);
+        bbl->addWidget(blocked);
+        bbl->addWidget(blockBtn);
+        in->addWidget(settingRow("Заблокированные", "Можно разблокировать прямо здесь", blockBox));
+        auto *clrBtn = new QPushButton("Удалить");
+        connect(clrBtn, &QPushButton::clicked, this, [this, s] {
+            if (QMessageBox::question(this, "Контакты", "Удалить импортированные контакты из Telegram?") == QMessageBox::Yes)
+                s->ask({{"@type", "clearImportedContacts"}}, nullptr);
+        });
+        in->addWidget(settingRow("Импортированные контакты", "Телефонная книга, которую когда-то загрузили в Telegram", clrBtn));
         QPointer<QWidget> gb(blocked);
         s->ask({{"@type", "getBlockedMessageSenders"}, {"block_list", QJsonObject{{"@type", "blockListMain"}}}, {"offset", 0}, {"limit", 1}}, [=](const QJsonObject &o) {
             if (!gb || o.value("@type").toString() == "error") return;
@@ -652,6 +672,33 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     }
     in->addWidget(settingRow("Пузыри сообщений", QString(), segmented({"Стекло", "Сплошные", "Плоские"}, P.bubbles(), [](int i) { Prefs::i().setBubbles(i); })));
     in->addWidget(settingRow("Размер текста", QString(), segmented({"Мелкий", "Обычный", "Крупный"}, P.fontSize(), [](int i) { Prefs::i().setFontSize(i); })));
+    {
+        auto *sl = new QSlider(Qt::Horizontal);
+        sl->setRange(10, 22);
+        sl->setValue(P.textPx() ? P.textPx() : Theme::fontPx());
+        sl->setMinimumWidth(190);
+        connect(sl, &QSlider::valueChanged, this, [](int v) { Prefs::i().setTextPx(v); });
+        in->addWidget(settingRow("Размер текста сообщений", "Точнее, чем «Мелкий / Обычный / Крупный»", sl));
+        auto *rs = new QSlider(Qt::Horizontal);
+        rs->setRange(0, 20);
+        rs->setValue(P.radius());
+        rs->setMinimumWidth(190);
+        connect(rs, &QSlider::valueChanged, this, [](int v) { Prefs::i().setRadius(v); });
+        in->addWidget(settingRow("Углы блоков с сообщениями", "От острых до круглых", rs));
+        auto *sens = new Switch(false);
+        sens->setEnabled(false);
+        in->addWidget(settingRow("Показывать материалы 18+", "Не скрывать медиа, предназначенные только для взрослых (настройка аккаунта Telegram)", sens));
+        QPointer<QWidget> gs(sens);
+        s->ask({{"@type", "getOption"}, {"name", "ignore_sensitive_content_restrictions"}}, [=](const QJsonObject &o) {
+            if (!gs || o.value("@type").toString() == "error") return;
+            QSignalBlocker b(sens);
+            sens->setChecked(o.value("value").toBool());
+            sens->setEnabled(true);
+            connect(sens, &QAbstractButton::toggled, sens, [=](bool on) {
+                s->ask({{"@type", "setOption"}, {"name", "ignore_sensitive_content_restrictions"}, {"value", QJsonObject{{"@type", "optionValueBoolean"}, {"value", on}}}}, nullptr);
+            });
+        });
+    }
     in->addWidget(settingRow("Фон", QString(), segmented({"Призрак", "Ровный", "С призраком"}, P.bg(), [](int i) { Prefs::i().setBg(i); })));
     in->addWidget(settingRow("Список чатов", QString(), segmented({"Свободно", "Плотно"}, P.density(), [](int i) { Prefs::i().setDensity(i); })));
 
@@ -659,8 +706,13 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     }
 
     // ============ Призрак и скрытые чаты ============
-    addPage("Призрак и скрытые чаты", &v);
+    addPage("Ghost Shell · свои функции", &v);
     {
+        v->addWidget(card("Что есть только в Ghost Shell Gram", &in));
+        in->addWidget(note("«Призрак» — читайте и не отправляйте «в сети» и «печатает…». «Прочитаю сам» — открыть чат, а прочтение отметить, когда решите. "
+                           "«Скрытые чаты» — прячутся из списка, открываются кодом в поиске. «Отправить позже» (⏰), личные заметки к чату, черновики по чатам, "
+                           "быстрый переход Ctrl+K, лёгкий режим и экономия трафика, админ-инструменты бота «Терминал» в меню сообщений группы, "
+                           "несколько аккаунтов в отдельных окнах. Всё это работает у вас на компьютере и в Telegram не хранится (кроме того, что делает сам Telegram)."));
         v->addWidget(card("Приватность в программе", &in));
     addSwitch(in, "Режим «Призрак»", "Читайте, оставаясь невидимым: сообщения не отмечаются прочитанными, вас не видно «в сети». Кнопка «✓ Прочитано» в чате отметит нужное, когда захотите.",
               P.ghost(), [](bool b) { Prefs::i().setGhost(b); });
@@ -713,6 +765,15 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         v->addWidget(card("Ghost Shell Gram", &in));
         in->addWidget(note(QString("Версия %1. Лёгкий неофициальный клиент Telegram в цветах Ghost Shell. Не связан с Telegram и не поддерживается им.").arg(GSG_VERSION)));
         in->addWidget(note("Чего здесь нет по сравнению с обычным Telegram: звонков, секретных чатов, историй, Premium, стикерных паков, папок чатов и смены номера. Всё остальное, что есть в настройках Telegram, вынесено в соседние разделы."));
+        v->addWidget(card("Помощь", &in));
+        const struct { const char *t, *u; } links[] = {{"Вопросы о Telegram", "https://telegram.org/faq"}, {"Возможности Telegram", "https://telegram.org/tour"},
+                                                       {"Политика конфиденциальности", "https://telegram.org/privacy"}, {"Задать вопрос", "https://telegram.org/support"}};
+        for (const auto &l : links) {
+            auto *b = new QPushButton(QString::fromUtf8(l.t));
+            const QString url = QString::fromUtf8(l.u);
+            connect(b, &QPushButton::clicked, this, [url] { QDesktopServices::openUrl(QUrl(url)); });
+            in->addWidget(b, 0, Qt::AlignLeft);
+        }
         v->addWidget(card("Аккаунт", &in));
         auto *out = new QPushButton("Выйти из аккаунта на этом компьютере");
         connect(out, &QPushButton::clicked, this, [this, s] {

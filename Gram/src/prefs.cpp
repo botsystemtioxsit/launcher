@@ -34,6 +34,8 @@ Prefs::Prefs() {
     font_ = qBound(0, st.value("font", 1).toInt(), 2);
     bg_ = qBound(0, st.value("bg", 0).toInt(), 2);
     density_ = qBound(0, st.value("density", 0).toInt(), 1);
+    textPx_ = qBound(0, st.value("textPx", 0).toInt(), 22);
+    radius_ = qBound(0, st.value("radius", 14).toInt(), 20);
     enter_ = st.value("sendByEnter", true).toBool();
     notify_ = st.value("notify", true).toBool();
     sound_ = st.value("notifySound", true).toBool();
@@ -53,6 +55,8 @@ void Prefs::save() {
     st.setValue("font", font_);
     st.setValue("bg", bg_);
     st.setValue("density", density_);
+    st.setValue("textPx", textPx_);
+    st.setValue("radius", radius_);
     st.setValue("sendByEnter", enter_);
     st.setValue("notify", notify_);
     st.setValue("notifySound", sound_);
@@ -69,6 +73,8 @@ SETTER(setDeferRead, defer_, bool)
 SETTER(setLight, light_, bool)
 SETTER(setSaveTraffic, save_, bool)
 SETTER(setBubbles, bubbles_, int)
+SETTER(setTextPx, textPx_, int)
+SETTER(setRadius, radius_, int)
 SETTER(setFontSize, font_, int)
 SETTER(setBg, bg_, int)
 SETTER(setDensity, density_, int)

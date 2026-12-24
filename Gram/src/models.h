@@ -2,6 +2,7 @@
 #include <QAbstractListModel>
 #include <QMetaType>
 #include <QSortFilterProxyModel>
+#include <QSet>
 #include <QTimer>
 #include <QVector>
 #include <functional>
@@ -21,6 +22,7 @@ struct ChatInfo {
     int photoId = 0;
     QString photoPath;
     int callId = 0;             // у группы: номер идущего видеочата (0 — нет)
+    QSet<int> folderIds;        // в каких папках с чатами лежит
 };
 
 struct MsgInfo {

@@ -22,7 +22,8 @@ QPixmap loadPhoto(const QString &path) {
 
 QPainterPath bubblePath(const QRectF &r, bool) {
     QPainterPath p;
-    p.addRoundedRect(r, 14, 14);
+    const int rad = Prefs::i().radius();
+    p.addRoundedRect(r, rad, rad);
     return p;
 }
 
