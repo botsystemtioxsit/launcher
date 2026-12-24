@@ -109,7 +109,10 @@ def main():
     save_png(gst, "Linux/icons/ghost-shell-terminal.png", 256)
     tu, ph = circle(load("tu")), circle(load("placeholder"))
     for img, nm in ((ca, "chat-accounts"), (tu, "tab-unloader"), (mp, "mask-plus"), (gp, "gateway-plus"), (ph, "placeholder"),
-                    (sol, "solitaire-linux"), (pc, "phonecast"), (circle(load("gsg")), "gram"), (wd, "world-domination"), (tub, "troll-battle")):
+                    (sol, "solitaire-linux"), (pc, "phonecast"), (circle(load("gsg")), "gram"), (wd, "world-domination"), (tub, "troll-battle"),
+                    # значки для вкладки «Другие системы» — тоже круглые, как у остальных (раньше были квадратами с фоном)
+                    (ghst, "ghost-style"), (dns, "dns-plus"), (gp, "gateway-plus-android"),
+                    (lspc, "lockscreen-pcstats"), (lsp, "lockscreen-plus"), (wd, "world-domination-phone")):
         save_png(img, "Linux/icons/%s.png" % nm, 256)
     # плитки Windows-лаунчера: круглые логотипы (вшиваются в exe) и заглушка для приложений без значка
     for n in ("gsl", "gst", "ghst", "dnsplus", "gp", "ca", "mp", "tu", "lsp", "lspc", "wd", "pc", "tub", "sol", "gsg"):
