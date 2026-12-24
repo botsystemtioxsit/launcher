@@ -7,7 +7,7 @@ namespace BattleLauncher;
 // Lite — облегчённая версия (окно Electron вокруг страницы, ставится из релизов репозитория приложения);
 // Native — Desktop-версия (настоящая программа .exe, лежит в релизе указанного репозитория).
 record AppDef(string Id, string Name, string Desc, string Repo, string ProductName, string[]? Roles,
-    string? NativeExe = null, string? NativeName = null, string NativeRepo = "launcher", string NativeTag = "latest", string? Site = null, bool IsPlugin = false, string Category = "")
+    string? NativeExe = null, string? NativeName = null, string NativeRepo = "launcher", string NativeTag = "latest", string? Site = null, bool IsPlugin = false, string Category = "", string? NativeAsset = null)
 {
     // null в Roles — любой аккаунт игры, но не сессия по токену доступа (у неё нет игрока)
     public bool IsAllowed(string role) => Roles == null ? role != "token" : Roles.Contains(role);
@@ -176,13 +176,23 @@ static class Catalog
                 if (id == null || name == null || !Net.SafeId.IsMatch(id)) continue;
                 p.TryGetProperty("desktop", out var desk);
                 var asset = S(desk, "asset");
-                if (asset == null || !Safe.IsMatch(asset) || !asset.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (asset == null || !Safe.IsMatch(asset)) continue;
+                string? zipAsset = null;
+                if (asset.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    // программа из нескольких файлов: в релизе лежит архив, а запускается exe из него (поле "exe")
+                    var inner = S(desk, "exe");
+                    if (inner == null || !Safe.IsMatch(inner) || !inner.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    zipAsset = asset;
+                    asset = inner;
+                }
+                else if (!asset.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
                 var repo = S(desk, "repo") is { } r && Safe.IsMatch(r) ? r : "launcher";
                 var tag = S(desk, "tag") is { } t && Safe.IsMatch(t) ? t : "latest";
                 name = name[..Math.Min(name.Length, 60)];
                 var desc = S(p, "desc") ?? "";
                 var cat = S(p, "category") is { } c && Safe.IsMatch(c) ? c : "";
-                list.Add(new AppDef(id, name, desc[..Math.Min(desc.Length, 240)], repo, name, null, asset, name, repo, tag, null, cat != "game", cat));
+                list.Add(new AppDef(id, name, desc[..Math.Min(desc.Length, 240)], repo, name, null, asset, name, repo, tag, null, cat != "game", cat, zipAsset));
             }
         }
         catch { /* битый раздел — остаются прежние плагины */ }

@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.78.4"
+VERSION = "1.79.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -711,7 +711,7 @@ def self_update(note=None, force=False):
     return ver
 
 
-def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
+def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024, keep_exec=False):
     """Распаковка без выхода за папку: только обычные файлы и папки, без ссылок и абсолютных путей."""
     dest = os.path.realpath(dest)
     with tarfile.open(tgz, "r:gz") as t:
@@ -727,7 +727,7 @@ def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
             if m.isfile() and m.size > max_file:
                 raise LauncherError("В архиве слишком большой файл.")
         for m in members:
-            m.mode = 0o755 if (m.isdir() or m.name.endswith(".py")) else 0o644
+            m.mode = 0o755 if (m.isdir() or m.name.endswith(".py") or (keep_exec and m.isfile() and m.mode & 0o111)) else 0o644
         try:
             t.extractall(dest, members=members, filter="data")  # Python 3.12+
         except TypeError:
@@ -740,6 +740,7 @@ def safe_extract(tgz, dest, max_files=200, max_file=5 * 1024 * 1024):
 
 # Запасной список (если не удалось прочитать catalog.json): те же записи, что в catalog.json → downloads / browserPlugins.
 EXTRAS_DEFAULT = [
+    {"id": "gram", "name": "Ghost Shell Gram", "desc": "Лёгкий неофициальный клиент Telegram в цветах Ghost Shell: только переписка. «Призрак», «прочитаю сам», отправить позже, заметки, скрытые чаты по коду, Ctrl+K. Не связан с Telegram.", "repo": "launcher", "tag": "gram-latest", "asset": "GhostShellGram-linux-x86_64.tar.gz", "run": "GhostShellGram/GhostShellGram"},
     {"id": "solitaire-linux", "name": "Косынка", "desc": "Пасьянс «Косынка» (пакет .deb: Debian, Ubuntu, Linux Mint).", "repo": "game-linux", "tag": "latest", "asset": "solitaire-linux.deb"},
     {"id": "phonecast", "name": "Phonecast", "desc": "Экран Android-телефона на ноутбуке по USB, с управлением мышью и клавиатурой.", "repo": "Remote", "tag": "latest", "asset": "phonecast-linux.tar.gz"},
     {"id": "tab-unloader", "name": "Tab Unloader", "desc": "Расширение для Chrome: выгружает неактивные вкладки, когда мало памяти.", "repo": "sstr", "tag": "latest", "asset": "tab-unloader.zip"},
@@ -747,6 +748,7 @@ EXTRAS_DEFAULT = [
 ]
 _NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 _ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+_RUN_RE = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,119}$")
 
 
 def extra_kind(asset):
@@ -771,6 +773,9 @@ def _clean_extra(d, extra_zip=None):
     if not (_ID_RE.match(item["id"]) and item["name"] and all(_NAME_RE.match(item[k]) for k in ("repo", "tag", "asset"))):
         return None
     item["kind"] = extra_kind(item["asset"])
+    run = str(d.get("run", "") or "")
+    if run and item["kind"] == "tar" and _RUN_RE.match(run) and ".." not in run.split("/"):
+        item["run"] = run          # путь к запускаемому файлу внутри архива (только для программ-архивов)
     return item if item["kind"] else None
 
 
@@ -923,7 +928,7 @@ def install_extra(item, progress=None, note=None):
         say("Распаковываю…")
         try:
             if kind == "tar":
-                safe_extract(tmp, stage, max_files=2000, max_file=200 * 1024 * 1024)
+                safe_extract(tmp, stage, max_files=2000, max_file=200 * 1024 * 1024, keep_exec=bool(item.get("run")))
             else:
                 safe_extract_zip(tmp, stage)
                 if not os.path.isfile(os.path.join(stage, "manifest.json")):
@@ -943,6 +948,8 @@ def install_extra(item, progress=None, note=None):
         if kind == "tar":
             inst = next((os.path.join(r, "install.sh") for r, _, fs in os.walk(target) if "install.sh" in fs), None)
             hint = ("Установить:\n  cd %s && sh ./install.sh" % _sh_quote(os.path.dirname(inst))) if inst else "Папка с программой: " + target
+            if item.get("run") and not inst:
+                hint = "Готово. Нажмите «Запустить»."
         else:
             hint = ("Подключить в браузере: откройте chrome://extensions, включите «Режим разработчика», нажмите «Загрузить распакованное расширение» "
                     "и выберите папку:\n  %s\nПосле обновления нажмите круглую стрелку у расширения." % target)
@@ -953,6 +960,31 @@ def install_extra(item, progress=None, note=None):
             os.remove(tmp)
         except OSError:
             pass
+
+
+def extra_run_path(item):
+    """Запускаемый файл программы-архива, если он есть и внутри её папки."""
+    run = item.get("run")
+    if not run or item.get("kind") != "tar":
+        return None
+    base = os.path.realpath(extra_dir(item))
+    p = os.path.realpath(os.path.join(base, run))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p) or not os.access(p, os.X_OK):
+        return None
+    return p
+
+
+def extra_run(item):
+    """Запустить программу из архива отдельным процессом. Возвращает процесс или бросает LauncherError."""
+    p = extra_run_path(item)
+    if not p:
+        raise LauncherError("Не нашла запускаемый файл программы. Нажмите «Обновить».")
+    log = os.path.join(data_dir(), item["id"] + ".log")
+    out = open(log, "ab")
+    try:
+        return subprocess.Popen([p], cwd=os.path.dirname(p), stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+    finally:
+        out.close()
 
 
 def remove_extra(item):
@@ -2544,7 +2576,11 @@ def run_gui(on_ready=None):
             btns = []
             if not busy:
                 if have:
-                    btns.append(btn("Открыть папку", "primary", lambda it=it: self.on_extra_open(it)))
+                    if extra_run_path(it):
+                        btns.append(btn("Запустить", "primary", lambda it=it: self.on_extra_run(it)))
+                        btns.append(btn("Открыть папку", None, lambda it=it: self.on_extra_open(it)))
+                    else:
+                        btns.append(btn("Открыть папку", "primary", lambda it=it: self.on_extra_open(it)))
                     btns.append(btn("Обновить", None, lambda it=it: self.on_extra_get(it)))
                     btns.append(btn("Убрать", "danger", lambda it=it: self.on_extra_drop(it)))
                 else:
@@ -2767,6 +2803,14 @@ def run_gui(on_ready=None):
                 op.note = "скачано"
                 return True
             self.ops.enqueue(key, it["name"], "Обновление" if extra_state(it) else "Скачивание", fn)
+
+        def on_extra_run(self, it):
+            key = "x:" + it["id"]
+            try:
+                extra_run(it)
+                self.toast("Запускаю %s…" % it["name"])
+            except Exception as e:
+                self.set_hint(key, str(e), "warn")
 
         def on_extra_open(self, it):
             p = extra_state(it)

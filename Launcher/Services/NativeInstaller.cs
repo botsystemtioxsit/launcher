@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -103,7 +104,7 @@ static class NativeInstaller
         var baseUrl = d.NativeTag == "latest"
             ? $"https://github.com/{Catalog.Owner}/{d.NativeRepo}/releases/latest/download/"
             : $"https://github.com/{Catalog.Owner}/{d.NativeRepo}/releases/download/{d.NativeTag}/";
-        var exeUrl = baseUrl + d.NativeExe;
+        var exeUrl = baseUrl + (d.NativeAsset ?? d.NativeExe);   // у программы из архива качаем архив, а exe лежит внутри
         string text;
         try { text = await Net.GetText(exeUrl + ".sha256", ct); }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -184,7 +185,8 @@ static class NativeInstaller
         await Task.Run(() => AskPluginToQuit(d, exe));   // не в потоке окна: ожидание может занять секунды
         if (IsRunning(exe)) throw new InvalidOperationException($"Закрой «{d.NativeName}» и повтори.");
         phase?.Invoke("Скачиваю…");
-        var tmp = Path.Combine(Path.GetTempPath(), "battle-launcher-" + Guid.NewGuid().ToString("N") + ".exe");
+        var isZip = rel.Url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        var tmp = Path.Combine(Path.GetTempPath(), "battle-launcher-" + Guid.NewGuid().ToString("N") + (isZip ? ".zip" : ".exe"));
         try
         {
             // Обрыв связи посреди скачивания (бывает у больших файлов) — до 4 попыток с нуля, а не сразу ошибка
@@ -223,9 +225,17 @@ static class NativeInstaller
                 }
             }
             progress.Report(null);
-            phase?.Invoke("Заменяю файл…");
-            Directory.CreateDirectory(dir);
-            File.Move(tmp, exe, true);
+            if (isZip)
+            {
+                phase?.Invoke("Распаковываю…");
+                ReplaceFromZip(tmp, dir, d.NativeExe);
+            }
+            else
+            {
+                phase?.Invoke("Заменяю файл…");
+                Directory.CreateDirectory(dir);
+                File.Move(tmp, exe, true);
+            }
         }
         finally
         {
@@ -258,6 +268,61 @@ static class NativeInstaller
         phase?.Invoke("Запускаю снова…");
         try { Relaunch(d, exe); return true; }
         catch { return false; }   // не вышло запустить — обновление всё равно удалось; человек запустит из лаунчера
+    }
+
+    // Программа из нескольких файлов (Qt и т. п.): архив проверяется, раскладывается во временную папку рядом и подменяет старую целиком.
+    // Берутся только обычные файлы нужных видов, пути строго внутри папки; единственный .exe — сама программа.
+    static readonly HashSet<string> ZipExts = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".dll", ".qm", ".json", ".txt", ".png", ".ico", ".conf", ".qss", ".pak", ".dat", ".svg" };
+    internal static void ReplaceFromZip(string zipPath, string dir, string exeName)
+    {
+        var stage = dir + ".new-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            Directory.CreateDirectory(stage);
+            var root = Path.GetFullPath(stage) + Path.DirectorySeparatorChar;
+            int files = 0; long total = 0;
+            using (var z = ZipFile.OpenRead(zipPath))
+            {
+                foreach (var e in z.Entries)
+                {
+                    if (string.IsNullOrEmpty(e.Name)) continue;   // папка
+                    var rel = e.FullName.Replace('\\', '/');
+                    if (rel.StartsWith('/') || rel.Contains("../") || rel.Contains(':') || rel.Contains("//")) throw new InvalidDataException("В архиве недопустимый путь к файлу");
+                    var ext = Path.GetExtension(rel);
+                    if (!ZipExts.Contains(ext)) throw new InvalidDataException("В архиве файл недопустимого вида: " + Path.GetFileName(rel));
+                    if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(rel).Equals(exeName, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("В архиве лишняя программа: " + Path.GetFileName(rel));
+                    if (++files > 3000 || e.Length > 400L * 1024 * 1024 || (total += e.Length) > 800L * 1024 * 1024) throw new InvalidDataException("Архив слишком большой");
+                    var target = Path.GetFullPath(Path.Combine(stage, rel));
+                    if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("В архиве недопустимый путь к файлу");
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    e.ExtractToFile(target, true);
+                }
+            }
+            // архив сделан папкой верхнего уровня («GhostShellGram\...») — берём её содержимое
+            var src = stage;
+            if (!File.Exists(Path.Combine(src, exeName)))
+            {
+                var subs = Directory.GetDirectories(stage);
+                if (subs.Length == 1 && File.Exists(Path.Combine(subs[0], exeName))) src = subs[0];
+                else throw new InvalidDataException("В архиве нет " + exeName);
+            }
+            var old = dir + ".old";
+            try
+            {
+                if (Directory.Exists(old)) Directory.Delete(old, true);
+                if (Directory.Exists(dir)) Directory.Move(dir, old);
+                Directory.CreateDirectory(Path.GetDirectoryName(dir)!);
+                Directory.Move(src, dir);
+            }
+            catch
+            {
+                if (!Directory.Exists(dir) && Directory.Exists(old)) { try { Directory.Move(old, dir); } catch { } }   // вернуть как было
+                throw;
+            }
+            try { Directory.Delete(old, true); } catch { }
+        }
+        finally { try { Directory.Delete(stage, true); } catch { } }
     }
 
     // Ярлык через IShellLink (юникод): WScript.Shell на компьютерах с не-русской кодовой страницей превращал русское имя
@@ -409,5 +474,71 @@ static class NativeInstaller
         thread.Start();
         if (!thread.Join(TimeSpan.FromMinutes(4))) { Say("ПЛОХО  самопроверка не завершилась за 4 минуты"); bad++; }
         Say(bad == 0 ? "ВСЕ ПРОВЕРКИ ПРОШЛИ" : "НЕ ПРОШЛО ПРОВЕРОК: " + bad);
+    }
+}
+
+
+// Проверка установки из архива без сети: хороший архив, обновление поверх, архивы с подвохом (Windows-раннер GitHub, сценарий browser).
+static class ZipSelfTest
+{
+    public static void Run(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var report = new System.Text.StringBuilder();
+        var bad = 0;
+        void Check(string name, bool ok, string extra = "")
+        {
+            report.AppendLine((ok ? "OK    " : "ОШИБКА ") + name + (extra.Length > 0 ? " — " + extra : ""));
+            if (!ok) bad++;
+        }
+        try
+        {
+            var work = Path.Combine(dir, "w-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(work);
+            string MakeZip(string name, params (string path, string text)[] items)
+            {
+                var f = Path.Combine(work, name);
+                using var fs = File.Create(f);
+                using var z = new ZipArchive(fs, ZipArchiveMode.Create);
+                foreach (var (path, text) in items)
+                {
+                    var en = z.CreateEntry(path);
+                    using var w = new StreamWriter(en.Open());
+                    w.Write(text);
+                }
+                return f;
+            }
+            const string exe = "GhostShellGram.exe";
+            var target = Path.Combine(work, "Programs", "GhostShellGram");
+
+            NativeInstaller.ReplaceFromZip(MakeZip("good.zip", ("GhostShellGram/" + exe, "exe1"), ("GhostShellGram/Qt6Core.dll", "dll"), ("GhostShellGram/plugins/platforms/q.dll", "p")), target, exe);
+            Check("архив с папкой верхнего уровня раскладывается", File.Exists(Path.Combine(target, exe)) && File.Exists(Path.Combine(target, "plugins", "platforms", "q.dll")));
+            Check("содержимое файла верное", File.ReadAllText(Path.Combine(target, exe)) == "exe1");
+
+            NativeInstaller.ReplaceFromZip(MakeZip("flat.zip", (exe, "exe2"), ("new.dll", "n")), target, exe);
+            Check("обновление поверх: новое на месте, старого нет", File.ReadAllText(Path.Combine(target, exe)) == "exe2" && File.Exists(Path.Combine(target, "new.dll")) && !File.Exists(Path.Combine(target, "Qt6Core.dll")));
+
+            void Hostile(string title, string zip)
+            {
+                var threw = false;
+                try { NativeInstaller.ReplaceFromZip(zip, target, exe); }
+                catch (InvalidDataException) { threw = true; }
+                var intact = File.Exists(Path.Combine(target, exe)) && File.ReadAllText(Path.Combine(target, exe)) == "exe2";
+                var leftovers = Directory.GetDirectories(Path.GetDirectoryName(target)!).Count(d => d.Contains(".new-") || d.EndsWith(".old"));
+                Check("отказ: " + title, threw && intact && leftovers == 0, $"threw={threw} intact={intact} остатков={leftovers}");
+            }
+            Hostile("выход за папку (../)", MakeZip("h1.zip", (exe, "x"), ("../evil.dll", "e")));
+            Hostile("полный путь (C:)", MakeZip("h2.zip", (exe, "x"), ("C:/Windows/evil.dll", "e")));
+            Hostile("запускаемый скрипт .bat", MakeZip("h3.zip", (exe, "x"), ("run.bat", "calc")));
+            Hostile("лишняя программа .exe", MakeZip("h4.zip", (exe, "x"), ("other.exe", "e")));
+            Hostile("нет самой программы", MakeZip("h5.zip", ("readme.txt", "x")));
+            var items = Enumerable.Range(0, 3100).Select(i => ("f" + i + ".txt", "x")).Append((exe, "x")).ToArray();
+            Hostile("слишком много файлов", MakeZip("h6.zip", items));
+            try { Directory.Delete(work, true); } catch { }
+        }
+        catch (Exception ex) { Check("самопроверка не упала", false, ex.ToString()); }
+        report.AppendLine(bad == 0 ? "ВСЁ В ПОРЯДКЕ" : $"ОШИБОК: {bad}");
+        File.WriteAllText(Path.Combine(dir, "report.txt"), report.ToString());
+        Environment.ExitCode = bad == 0 ? 0 : 1;
     }
 }

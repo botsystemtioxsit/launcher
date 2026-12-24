@@ -308,7 +308,7 @@ class T(unittest.TestCase):
 
     def test_extras_catalog_fallback(self):
         ids = [i["id"] for i in self.m.extras_catalog()]   # каталога нет (404) — запасной список
-        self.assertEqual(ids, ["solitaire-linux", "phonecast", "tab-unloader", "mask-plus"])
+        self.assertEqual(ids, ["gram", "solitaire-linux", "phonecast", "tab-unloader", "mask-plus"])
 
     def _item(self, id_):
         return next(i for i in self.m.extras_catalog() if i["id"] == id_)
@@ -334,6 +334,43 @@ class T(unittest.TestCase):
         self._publish("Remote", "phonecast-linux.tar.gz", self._tar({"phonecast/install.sh": b"#!/bin/sh\n", "phonecast/app.py": b"x"}))
         r = self.m.install_extra(self._item("phonecast"))
         self.assertIn("install.sh", r["hint"]); self.assertTrue(os.path.isfile(os.path.join(r["path"], "phonecast", "install.sh")))
+
+    def _gram_tar(self):
+        b = io.BytesIO()
+        with tarfile.open(fileobj=b, mode="w:gz") as tf:
+            body = b"#!/bin/sh\necho started > \"$(dirname \"$0\")/ran.txt\"\n"
+            ti = tarfile.TarInfo("GhostShellGram/GhostShellGram"); ti.size = len(body); ti.mode = 0o755
+            tf.addfile(ti, io.BytesIO(body))
+            ti = tarfile.TarInfo("GhostShellGram/GhostShellGram.bin"); ti.size = 1; ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(b"x"))
+        return b.getvalue()
+
+    def test_tar_program_with_run(self):
+        data = self._gram_tar()
+        asset = "GhostShellGram-linux-x86_64.tar.gz"
+        Fake.files["/botsystemtioxsit/launcher/releases/download/gram-latest/" + asset] = data
+        Fake.files["/botsystemtioxsit/launcher/releases/download/gram-latest/" + asset + ".sha256"] = (hashlib.sha256(data).hexdigest() + "  " + asset + "\n").encode()
+        it = self._item("gram")
+        self.assertEqual(it["run"], "GhostShellGram/GhostShellGram")
+        self.assertIsNone(self.m.extra_run_path(it))                 # пока не скачано — запускать нечего
+        r = self.m.install_extra(it)
+        self.assertTrue(r["verified"]); self.assertIn("Запустить", r["hint"])
+        p = self.m.extra_run_path(it)
+        self.assertTrue(p and p.endswith("GhostShellGram/GhostShellGram"))
+        proc = self.m.extra_run(it)
+        proc.wait(timeout=10)
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(p), "ran.txt")))   # программа действительно запустилась
+        self.assertTrue(self.m.remove_extra(it)); self.assertIsNone(self.m.extra_run_path(it))
+
+    def test_run_field_validated(self):
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"downloads": [
+            {"id": "a", "name": "A", "desc": "x", "repo": "launcher", "tag": "t", "asset": "a.tar.gz", "os": ["linux"], "run": "../../bin/sh"},
+            {"id": "b", "name": "B", "desc": "x", "repo": "launcher", "tag": "t", "asset": "b.tar.gz", "os": ["linux"], "run": "/bin/sh"},
+            {"id": "c", "name": "C", "desc": "x", "repo": "launcher", "tag": "t", "asset": "c.deb", "os": ["linux"], "run": "x/y"},
+            {"id": "d", "name": "D", "desc": "x", "repo": "launcher", "tag": "t", "asset": "d.tar.gz", "os": ["linux"], "run": "D/d"}]}).encode()
+        items = {i["id"]: i for i in self.m.extras_catalog()}
+        self.assertNotIn("run", items["a"]); self.assertNotIn("run", items["b"]); self.assertNotIn("run", items["c"])
+        self.assertEqual(items["d"]["run"], "D/d")
 
     def test_tar_traversal_refused(self):
         self._publish("Remote", "phonecast-linux.tar.gz", self._tar({"../evil.sh": b"x"}))

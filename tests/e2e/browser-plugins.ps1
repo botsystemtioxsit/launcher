@@ -31,6 +31,15 @@ if (-not $p3.WaitForExit(120000)) { $p3.Kill(); Say 'selftest-ops: не заве
 $rep3 = Join-Path $ops 'report.txt'
 if (Test-Path $rep3) { Get-Content $rep3 | ForEach-Object { Say $_ } } else { Say 'report.txt очереди не появился' }
 
+# Установка программы из архива (Ghost Shell Gram): раскладка, обновление поверх, архивы с подвохом
+Say ''
+Say '=== установка из архива ==='
+$zp = Join-Path $outFull 'zip'
+$p5 = Start-Process -FilePath $exe -ArgumentList "--selftest-zip=$zp" -PassThru
+if (-not $p5.WaitForExit(120000)) { $p5.Kill(); Say 'selftest-zip: не завершился за 2 минуты' } else { Say "selftest-zip: код $($p5.ExitCode)" }
+$rep5 = Join-Path $zp 'report.txt'
+if (Test-Path $rep5) { Get-Content $rep5 | ForEach-Object { Say $_ } } else { Say 'report.txt архива не появился' }
+
 # Самообновление лаунчера: новый выпуск находится прямыми адресами github.com (без лимита API), «не новее» не предлагается
 Say ''
 Say '=== самообновление лаунчера ==='

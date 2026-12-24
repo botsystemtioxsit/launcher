@@ -357,3 +357,8 @@ Chrome не найден на этом компьютере ⇒ Chrome was not f
 Готово ⇒ Done ⇒ Fertig
 Запускается дольше обычного — подождите, окно появится само ⇒ Taking longer than usual to start — wait, the window will appear on its own ⇒ Der Start dauert länger als üblich – bitte warten, das Fenster erscheint von selbst
 Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
+Распаковываю… ⇒ Unpacking… ⇒ Entpacke…
+В архиве недопустимый путь к файлу ⇒ The archive contains an invalid file path ⇒ Das Archiv enthält einen ungültigen Dateipfad
+В архиве файл недопустимого вида: {} ⇒ The archive contains a file of a disallowed type: {0} ⇒ Das Archiv enthält eine Datei unzulässigen Typs: {0}
+В архиве лишняя программа: {} ⇒ The archive contains an extra program: {0} ⇒ Das Archiv enthält ein zusätzliches Programm: {0}
+В архиве нет {} ⇒ The archive has no {0} ⇒ Im Archiv fehlt {0}
