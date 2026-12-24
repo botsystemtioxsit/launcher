@@ -169,13 +169,13 @@ jobs:
           New-Item -ItemType Directory -Force gram-shots | Out-Null
           $p = Start-Process $exe -ArgumentList "--shots","gram-shots" -Wait -PassThru
           "снимки: " + (Get-ChildItem gram-shots).Count
-          $p = Start-Process $exe -ArgumentList "--selftest-logic" -RedirectStandardOutput logic.txt -RedirectStandardError logicerr.txt -PassThru
+          $p = Start-Process $exe -ArgumentList "--selftest-logic" -RedirectStandardOutput logic.txt -RedirectStandardError logicerr.txt -PassThru; $null = $p.Handle
           if (-not $p.WaitForExit(180000)) { $p.Kill(); "ЗАВИСЛО: --selftest-logic не закончилась за 3 минуты"; exit 1 }
           Get-Content logic.txt, logicerr.txt -ErrorAction SilentlyContinue
           "selftest-logic rc=" + $p.ExitCode
           if ($p.ExitCode -ne 0) { exit 1 }
           $env:GSG_API_ID = "1"; $env:GSG_API_HASH = "00000000000000000000000000000000"
-          $p = Start-Process $exe -ArgumentList "--selftest-td" -RedirectStandardOutput td.txt -RedirectStandardError tderr.txt -PassThru
+          $p = Start-Process $exe -ArgumentList "--selftest-td" -RedirectStandardOutput td.txt -RedirectStandardError tderr.txt -PassThru; $null = $p.Handle
           if (-not $p.WaitForExit(180000)) { $p.Kill(); "ЗАВИСЛО: --selftest-td не закончилась за 3 минуты"; exit 1 }
           Get-Content td.txt, tderr.txt -ErrorAction SilentlyContinue
           "selftest-td rc=" + $p.ExitCode
