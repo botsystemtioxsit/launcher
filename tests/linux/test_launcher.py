@@ -428,6 +428,8 @@ class T(unittest.TestCase):
         acc = self.m.login_by_email("Owner@Example.com", ev, poll=0.05)
         self.assertEqual(acc, {"kind": "email", "id": "777", "name": "Хозяин", "role": "superadmin"})
         self.assertEqual(self.m.read_account(), acc); self.assertTrue(self.m.is_staff()); self.assertEqual(self.m.account_role(), "superadmin")
+        for r in ("admin", "moderator", "token", "user", "guest"):
+            self.assertFalse(self.m.is_staff(r), r)
         self.assertNotIn("users/777/loginRequests/req1", Fake.db)                    # заявка за собой убрана
         sent = [b for pth, b in Fake.gw if pth == "/login-notify"]
         self.assertEqual(sent, [{"telegramId": "777", "requestId": "req1"}])         # владельцу ушло сообщение с кнопками
@@ -467,7 +469,7 @@ class T(unittest.TestCase):
     def test_login_by_token_and_refresh(self):
         Fake.db["accessTokens/tok123"] = {"label": "Помощник", "expiresAt": int(time.time() * 1000) + 100000}
         acc = self.m.login_by_token("tok123")
-        self.assertEqual((acc["kind"], acc["role"], acc["name"]), ("token", "token", "Помощник")); self.assertTrue(self.m.is_staff())
+        self.assertEqual((acc["kind"], acc["role"], acc["name"]), ("token", "token", "Помощник")); self.assertFalse(self.m.is_staff())   # Terminal — только Супердоступ
         with self.assertRaises(self.m.LauncherError):
             self.m.login_by_token("нет такого!")
         with self.assertRaises(self.m.LauncherError):

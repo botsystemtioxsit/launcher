@@ -1534,7 +1534,7 @@ def check_everything(cat):
 DB_URL = (_TEST_BASE + "/__db") if _TEST_BASE else "https://zolotaya-kletka-default-rtdb.firebaseio.com"
 GATEWAY = (_TEST_BASE + "/__gw") if _TEST_BASE else "https://battle-role-gateway.tioxsit.workers.dev"
 _OUR_HOSTS = ("zolotaya-kletka-default-rtdb.firebaseio.com", "battle-role-gateway.tioxsit.workers.dev")
-STAFF_ROLES = ("moderator", "admin", "superadmin", "token")      # те же, что у Terminal в Windows-лаунчере
+STAFF_ROLES = ("superadmin",)      # Terminal — только с Супердоступом (так же в Windows-лаунчере)
 LOGIN_TTL = 300
 LOGIN_POLL = 2.0
 _SAFE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -2873,7 +2873,7 @@ def run_gui(on_ready=None):
                 self.sub.set_text("Ghost Shell Terminal и программы для Linux. Установка и обновление идут по очереди, по одной.")
             elif v == "account":
                 self.title.set_text("Аккаунт")
-                self.sub.set_text("Вход нужен администраторам: он открывает Ghost Shell Terminal. Так же, как в лаунчере для Windows: заявка по почте с подтверждением в Telegram или токен доступа.")
+                self.sub.set_text("Вход нужен для Ghost Shell Terminal: он открывается только с Супердоступом. Так же, как в лаунчере для Windows: заявка по почте с подтверждением в Telegram или токен доступа.")
             elif v == "other":
                 self.title.set_text("Для других систем")
                 self.sub.set_text("Программы Windows и Android из нашего каталога. На Linux они не работают: лаунчер скачивает файл, чтобы вы перенесли его на нужное устройство.")
@@ -2967,9 +2967,9 @@ def run_gui(on_ready=None):
             self.render()
 
         def terminal_locked_tile(self):
-            chips = [("Для администраторов", "")]
+            chips = [("Только Супердоступ", "")]
             btns = [btn("Войти", "primary", lambda: self.show_view("account"))]
-            return self.tile("▦", "Ghost Shell Terminal", "Админ-панель проекта. Открывается после входа администратора: нажмите «Войти» и подтвердите вход в Telegram.",
+            return self.tile("▦", "Ghost Shell Terminal", "Админ-панель проекта. Открывается только с Супердоступом: нажмите «Войти» и подтвердите вход в Telegram.",
                              "Нужен вход", chips, btns, None, None, None, "terminal")
 
         def account_card(self):
@@ -2985,7 +2985,7 @@ def run_gui(on_ready=None):
                 box.pack_start(lbl("%s · вход %s" % (self.ROLE_NAMES.get(a["role"], a["role"]), how), "muted", wrap=True), False, False, 0)
                 ok = self.staff()
                 box.pack_start(lbl("Ghost Shell Terminal открыт: его можно установить и запустить в «Приложениях»." if ok else
-                                   "У этой роли нет доступа к Ghost Shell Terminal: он только для администраторов.", "acc-ok" if ok else "muted", wrap=True), False, False, 4)
+                                   "У этой роли нет доступа к Ghost Shell Terminal: он только для Супердоступа.", "acc-ok" if ok else "muted", wrap=True), False, False, 4)
                 box.pack_start(btn("Выйти", "danger", self.on_logout), False, False, 6)
                 return box
             box.pack_start(lbl("Вход по почте", "name"), False, False, 0)
@@ -3601,7 +3601,7 @@ def run_gui(on_ready=None):
 
         def on_launch_all(self):
             if not self.staff():
-                self.toast("Ghost Shell Terminal открывается после входа администратора: «Аккаунт» слева.")
+                self.toast("Ghost Shell Terminal открывается только с Супердоступом: войдите в «Аккаунте» слева.")
                 return
             if not status()["installed"]:
                 self.toast("Запускать нечего: Ghost Shell Terminal не установлен.")

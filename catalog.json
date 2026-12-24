@@ -32,10 +32,7 @@
       "name": "Ghost Shell Terminal",
       "desc": "Панель администратора: игроки, заявки, журнал, бэкапы, ВидеоЧат.",
       "roles": [
-        "moderator",
-        "admin",
-        "superadmin",
-        "token"
+        "superadmin"
       ],
       "lite": {
         "repo": "battle-admin-bot",
