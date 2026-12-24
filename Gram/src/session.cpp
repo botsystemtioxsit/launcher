@@ -149,7 +149,13 @@ void Session::handle(const QJsonObject &o) {
     } else if (t == "updateChatPosition") {
         if (ChatInfo *c = chats.find(i64(o.value("chat_id")))) {
             const QJsonObject p = o.value("position").toObject();
-            if (p.value("list").toObject().value("@type").toString() == "chatListMain") {
+            const QJsonObject lst = p.value("list").toObject();
+            if (lst.value("@type").toString() == "chatListFolder") {
+                const int fid = lst.value("chat_folder_id").toInt();
+                if (i64(p.value("order")) > 0) c->folderIds.insert(fid); else c->folderIds.remove(fid);
+                chats.touch();
+            }
+            if (lst.value("@type").toString() == "chatListMain") {
                 c->order = i64(p.value("order"));
                 c->pinned = p.value("is_pinned").toBool();
                 chats.touch();
@@ -203,6 +209,18 @@ void Session::handle(const QJsonObject &o) {
             for (const QJsonValue &v : o.value("message_ids").toArray()) ids.push_back(i64(v));
             msgs.remove(ids);
         }
+    } else if (t == "updateChatFolders") {
+        folders.clear();
+        for (const QJsonValue &v : o.value("chat_folders").toArray()) {
+            const QJsonObject f = v.toObject();
+            FolderInfo fi;
+            fi.id = f.value("id").toInt();
+            const QJsonValue nm = f.value("name");
+            fi.name = nm.isString() ? nm.toString() : nm.toObject().value("text").toObject().value("text").toString();
+            if (fi.name.isEmpty()) fi.name = f.value("title").toString();
+            folders.push_back(fi);
+        }
+        emit foldersChanged();
     } else if (t == "updateMessageInteractionInfo") {
         if (i64(o.value("chat_id")) == current_)
             msgs.setReactions(i64(o.value("message_id")), reactionText(o.value("interaction_info").toObject()));
@@ -413,6 +431,12 @@ void Session::fileUpdated(const QJsonObject &file) {
 }
 
 void Session::applyPositions(ChatInfo &c, const QJsonArray &positions) {
+    c.folderIds.clear();
+    for (const QJsonValue &v : positions) {
+        const QJsonObject p = v.toObject();
+        const QJsonObject lst = p.value("list").toObject();
+        if (lst.value("@type").toString() == "chatListFolder" && i64(p.value("order")) > 0) c.folderIds.insert(lst.value("chat_folder_id").toInt());
+    }
     for (const QJsonValue &v : positions) {
         const QJsonObject p = v.toObject();
         if (p.value("list").toObject().value("@type").toString() == "chatListMain") {

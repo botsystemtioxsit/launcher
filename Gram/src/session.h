@@ -26,6 +26,8 @@ public:
     Auth auth() const { return auth_; }
     qint64 currentChat() const { return current_; }
     qint64 myId() const { return myId_; }
+    struct FolderInfo { int id = 0; QString name; };
+    QVector<FolderInfo> folders;           // папки с чатами (обновляет Telegram)
     QString userName(qint64 id) const { return names_.value(id); }
     QString myName() const { return myName_; }
     bool isMock() const { return be_->isMock(); }
@@ -87,6 +89,7 @@ signals:
     void pinnedBar(qint64 chat, const QString &text);
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
+    void foldersChanged();
     void openRequested(qint64 chat);                             // чат нашли или создали — показать
     void typingChanged(qint64 chat, const QString &text);        // «печатает…» (пусто — перестал)
     void incoming(qint64 chatId, const QString &title, const QString &text, bool muted);   // новое чужое сообщение

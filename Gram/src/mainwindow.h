@@ -31,6 +31,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
 private:
     class ChatFilter;
     Session *s_;
@@ -51,6 +52,7 @@ private:
     QStackedWidget *right_;
     QLabel *hdrAvatar_, *hdrTitle_, *hdrSub_, *connLabel_;
     InputEdit *input_;
+    class QTabBar *folderBar_ = nullptr;
     QWidget *replyBar_ = nullptr;
     QLabel *replyLbl_ = nullptr;
     qint64 replyTo_ = 0, editing_ = 0;
@@ -78,6 +80,8 @@ private:
     void sendLater();
     void newAccount();
     void openChatId(qint64 id);
+    void openProfile(qint64 chatId, qint64 userId);
+    void rebuildFolderTabs();
     void showCompose(const QString &label);
     void clearCompose();
     void newChatMenu(QWidget *anchor);

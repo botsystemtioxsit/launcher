@@ -20,6 +20,7 @@ QColor Theme::onAccent() {
 }
 
 int Theme::fontPx() {
+    if (Prefs::i().textPx() > 0) return Prefs::i().textPx();
     const int f = Prefs::i().fontSize();
     return f == 0 ? 12 : f == 2 ? 16 : 14;
 }
@@ -83,6 +84,10 @@ QMenu::item { padding: 7px 22px; border-radius: 4px; }
 QMenu::item:selected { background: #3B2A5C; }
 QComboBox { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 6px 10px; }
 QComboBox QAbstractItemView { background: #1B0F2E; border: 1px solid #3B2A5C; selection-background-color: #3B2A5C; }
+QTabBar::tab { background: rgba(255,255,255,0.06); color: #B8A8D8; padding: 5px 13px; margin: 3px 2px; border-radius: 11px; }
+QTabBar::tab:hover { color: #F7F2FF; }
+QTabBar::tab:selected { background: %ACC%; color: %ON%; font-weight: 600; }
+QTabBar QToolButton { background: transparent; border: none; color: #B8A8D8; }
 QToolTip { background: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; }
 /* Окна выбора файла Qt (отправить файл и т. п.): без этого списки белые, а текст светлый — не видно ничего */
 QFileDialog, QFileDialog QWidget { background: #12071F; color: #F7F2FF; }

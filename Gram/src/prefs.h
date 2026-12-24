@@ -26,6 +26,8 @@ public:
     int bubbles() const { return bubbles_; }           // 0 стекло, 1 сплошные, 2 плоские
     int fontSize() const { return font_; }             // 0 мелкий, 1 обычный, 2 крупный
     int bg() const { return bg_; }                     // 0 «Призрак» (градиент), 1 ровный тёмный, 2 градиент с призраком
+    int textPx() const { return textPx_; }             // 0 — по «Размеру текста», иначе 10–22 px (ползунок)
+    int radius() const { return radius_; }             // скругление пузырей 0–20
     int density() const { return density_; }           // 0 свободно, 1 плотно
     // сообщения и уведомления
     bool sendByEnter() const { return enter_; }        // Enter отправляет (Shift+Enter — новая строка); иначе Ctrl+Enter отправляет
@@ -40,6 +42,8 @@ public:
     void setAccent(const QString &v);
     void setBubbles(int v);
     void setFontSize(int v);
+    void setTextPx(int v);
+    void setRadius(int v);
     void setBg(int v);
     void setDensity(int v);
     void setSendByEnter(bool v);
@@ -76,7 +80,7 @@ private:
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
     bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
     QString accent_ = "gold";
-    int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0;
+    int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0, textPx_ = 0, radius_ = 14;
     QSet<qint64> hidden_;
     QString group() const;
     void save();

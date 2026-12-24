@@ -19,5 +19,6 @@ private:
     void reply(const QJsonObject &req, QJsonObject res);
     QJsonObject chat(qint64 id, const QString &title, const QString &type, const QString &last, qint64 date, int unread, qint64 order, bool out = false);
     QJsonObject message(qint64 chatId, qint64 id, bool out, qint64 date, const QString &text, qint64 user = 1);
+    QJsonArray folderPositions(qint64 id, qint64 order);
     QJsonObject history(qint64 chatId);
 };

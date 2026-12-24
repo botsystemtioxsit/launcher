@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "dialogs.h"
 #include "prefs.h"
+#include "profile.h"
 #include "proxydialog.h"
 #include "theme.h"
 #include <QApplication>
@@ -13,6 +14,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QTabBar>
 #include <QDialog>
 #include <QListWidget>
 #include <QDialogButtonBox>
@@ -39,15 +41,18 @@ class MainWindow::ChatFilter : public QSortFilterProxyModel {
 public:
     using QSortFilterProxyModel::QSortFilterProxyModel;
     void setNeedle(const QString &n) { needle_ = n; invalidateFilter(); }
+    void setFolder(int f) { folder_ = f; invalidateFilter(); }
     void refresh() { invalidateFilter(); }
 protected:
     bool filterAcceptsRow(int r, const QModelIndex &p) const override {
         const ChatInfo c = sourceModel()->index(r, 0, p).data(ChatModel::InfoRole).value<ChatInfo>();
         if (!Prefs::i().chatVisible(c.id)) return false;
+        if (folder_ && !c.folderIds.contains(folder_)) return false;
         return needle_.isEmpty() || c.title.contains(needle_, Qt::CaseInsensitive);
     }
 private:
     QString needle_;
+    int folder_ = 0;
 };
 
 void InputEdit::keyPressEvent(QKeyEvent *e) {
@@ -118,6 +123,13 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     }
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
+    connect(s_, &Session::foldersChanged, this, &MainWindow::rebuildFolderTabs);
+    connect(folderBar_, &QTabBar::currentChanged, this, [this](int i) { proxy_->setFolder(i > 0 ? folderBar_->tabData(i).toInt() : 0); });
+    hdrAvatar_->setCursor(Qt::PointingHandCursor);
+    hdrTitle_->setCursor(Qt::PointingHandCursor);
+    hdrAvatar_->installEventFilter(this);
+    hdrTitle_->installEventFilter(this);
+    hdrSub_->installEventFilter(this);
     connect(s_, &Session::typingChanged, this, [this](qint64 chat, const QString &text) {
         if (chat != s_->currentChat()) return;
         typingText_ = text;
@@ -156,6 +168,8 @@ void MainWindow::buildChats() {
     auto *menuBtn = new QPushButton("☰");
     menuBtn->setObjectName("icon");
     auto *menu = new QMenu(this);
+    menu->addAction("Мой профиль", this, [this] { openProfile(0, s_->myId()); });
+    menu->addAction("Папки с чатами…", this, [this] { showFolders(s_, this); });
     menu->addAction("Настройки…", this, &MainWindow::openSettings);
     menu->addAction("Быстрый переход  (Ctrl+K)", this, &MainWindow::quickSwitch);
     menu->addAction("Открыть другой аккаунт…", this, &MainWindow::newAccount);
@@ -183,6 +197,12 @@ void MainWindow::buildChats() {
     connect(ghostBtn_, &QPushButton::clicked, this, &MainWindow::toggleGhost);
     top->addWidget(ghostBtn_);
     sl->addLayout(top);
+    folderBar_ = new QTabBar;
+    folderBar_->setDrawBase(false);
+    folderBar_->setExpanding(false);
+    folderBar_->setUsesScrollButtons(true);
+    folderBar_->hide();
+    sl->addWidget(folderBar_);
     proxy_ = new ChatFilter(this);
     proxy_->setSourceModel(&s_->chats);
     chatList_ = new QListView;
@@ -392,6 +412,38 @@ void MainWindow::buildChats() {
     connect(pinBar_, &QPushButton::clicked, this, &MainWindow::openPinned);
     connect(&s_->chats, &QAbstractItemModel::dataChanged, this, [this] { refreshExtras(); });
     connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] { refreshExtras(); });
+}
+
+bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseButtonRelease && (o == hdrAvatar_ || o == hdrTitle_ || o == hdrSub_) && s_->currentChat()) {
+        openProfile(s_->currentChat(), 0);
+        return true;
+    }
+    return QMainWindow::eventFilter(o, e);
+}
+
+void MainWindow::openProfile(qint64 chatId, qint64 userId) {
+    auto *d = new ProfileDialog(s_, chatId, userId, this);
+    connect(d, &ProfileDialog::writeTo, this, [this](qint64 uid) { s_->openUser(uid); });
+    connect(d, &ProfileDialog::openChat, this, &MainWindow::openChatId);
+    connect(d, &ProfileDialog::openSettings, this, &MainWindow::openSettings);
+    d->show();
+}
+
+void MainWindow::rebuildFolderTabs() {
+    QSignalBlocker b(folderBar_);
+    const int keep = folderBar_->currentIndex() > 0 ? folderBar_->tabData(folderBar_->currentIndex()).toInt() : 0;
+    while (folderBar_->count()) folderBar_->removeTab(0);
+    folderBar_->addTab("Все");
+    int sel = 0;
+    for (const Session::FolderInfo &f : s_->folders) {
+        const int i = folderBar_->addTab(f.name);
+        folderBar_->setTabData(i, f.id);
+        if (f.id == keep) sel = i;
+    }
+    folderBar_->setCurrentIndex(sel);
+    folderBar_->setVisible(!s_->folders.isEmpty());
+    proxy_->setFolder(sel > 0 ? keep : 0);
 }
 
 void MainWindow::openChatId(qint64 id) {
@@ -850,6 +902,17 @@ void MainWindow::runShots(const QString &dir) {
                 grab().save(dir + "/9c-reply-typing.png");
                 printf("снимок 9c-reply-typing.png\n");
                 typingText_.clear(); updateHeader(s_->currentChat()); clearCompose();
+            }
+            {   // профили: группа, человек, свой
+                const struct { qint64 chat, user; const char *file; } pr[] = {{1, 0, "9d-profile-group.png"}, {2, 0, "9e-profile-user.png"}, {0, s_->myId(), "9f-profile-self.png"}};
+                for (const auto &q : pr) {
+                    auto *dlg = new ProfileDialog(s_, q.chat, q.user, this);
+                    dlg->show();
+                    QEventLoop w3; QTimer::singleShot(700, &w3, &QEventLoop::quit); w3.exec();
+                    dlg->grab().save(dir + "/" + q.file);
+                    printf("снимок %s\n", q.file);
+                    dlg->close();
+                }
             }
             {   // окно выбора файла (раньше было белым с белым текстом)
                 QFileDialog fd(this, "Отправить файл или фото");
