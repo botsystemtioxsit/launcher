@@ -14,6 +14,8 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
     explicit SettingsDialog(QWidget *parent = nullptr);
+protected:
+    void paintEvent(QPaintEvent *) override;
 };
 
 // Ctrl+K: быстрый переход по чатам.

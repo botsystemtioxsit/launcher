@@ -63,6 +63,12 @@ QCheckBox { spacing: 8px; }
 QListWidget { background: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; outline: none; }
 QListWidget::item { padding: 8px 10px; }
 QListWidget::item:selected { background: #3B2A5C; }
+QFrame#card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }
+QFrame#card QLabel { background: transparent; }
+QLabel#cardTitle { font-weight: 800; letter-spacing: 2px; font-size: 12px; }
+QPushButton#seg { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 6px 12px; }
+QPushButton#seg:hover { border-color: %ACC%; }
+QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }
 QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
 QListView { background: transparent; border: none; outline: none; }
@@ -147,18 +153,23 @@ QString Theme::dayText(qint64 t) {
 
 void Theme::paintGhostBg(QWidget *w) {
     QPainter p(w);
+    paintGhostBg(p, w->rect());
+}
+
+void Theme::paintGhostBg(QPainter &p, const QRect &r) {
     const Prefs &pr = Prefs::i();
-    if (pr.light() || pr.bg() == 1) { p.fillRect(w->rect(), bg()); return; }
-    QLinearGradient g(0, 0, w->width() * 0.35, w->height());
+    if (pr.light() || pr.bg() == 1) { p.fillRect(r, bg()); return; }
+    QLinearGradient g(r.left(), r.top(), r.left() + r.width() * 0.35, r.top() + r.height());
     g.setColorAt(0.0, QColor("#3a1a78"));
     g.setColorAt(0.55, QColor("#12071F"));
     g.setColorAt(1.0, QColor("#0a0412"));
-    p.fillRect(w->rect(), g);
+    p.fillRect(r, g);
     if (pr.bg() == 2) {          // еле заметный призрак в углу
         static const QPixmap logo(":/logo.png");
-        const int sz = qMin(w->width(), w->height()) * 3 / 4;
+        const int sz = qMin(r.width(), r.height()) * 3 / 4;
         p.setOpacity(0.07);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawPixmap(QRect(w->width() - sz - 20, w->height() - sz - 10, sz, sz), logo);
+        p.drawPixmap(QRect(r.right() - sz - 20, r.bottom() - sz - 10, sz, sz), logo);
+        p.setOpacity(1.0);
     }
 }

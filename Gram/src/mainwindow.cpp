@@ -613,6 +613,7 @@ void MainWindow::runShots(const QString &dir) {
         case 6: break;
         case 7: shot("7-sent.png"); {
                 SettingsDialog d(this);
+                d.resize(640, 1000);
                 d.show();
                 QApplication::processEvents();
                 d.grab().save(dir + "/8-settings.png");

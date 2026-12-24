@@ -1,5 +1,6 @@
 #pragma once
 #include <QColor>
+#include <QPainter>
 #include <QPixmap>
 #include <QWidget>
 #include <QString>
@@ -24,7 +25,8 @@ inline QColor green() { return QColor("#00BF63"); }
 QString styleSheet();
 QColor colorFor(qint64 id);                     // цвет аватарки/имени по номеру
 QPixmap avatar(const QString &title, qint64 id, int size, const QPixmap &photo = QPixmap(), bool online = false);   // круглый, с зелёной точкой «в сети»
-void paintGhostBg(QWidget *w);                  // фон «Призрак»: фиолетовый градиент в тёмный
+void paintGhostBg(QWidget *w);
+void paintGhostBg(QPainter &p, const QRect &r);  // то же в нужный прямоугольник                  // фон «Призрак»: фиолетовый градиент в тёмный
 QString timeText(qint64 unixTime);              // «14:05», «вчера», «пн», «12.03.26» — для списка чатов
 QString dayText(qint64 unixTime);               // «24 декабря» — разделитель дней в переписке
 }
