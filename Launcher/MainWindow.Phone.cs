@@ -11,11 +11,20 @@ public partial class MainWindow
     List<PhoneState> phoneStates = new();
     readonly HashSet<string> phoneAsked = new();   // для каких телефонов в этом запуске уже спрашивали — чтобы не надоедать
     bool phoneChecking, phoneAdbFetching;
+    string phoneTab = "apps";   // apps — приложения, cable — подключение по кабелю, help — как это работает
 
     void OpenPhone()
     {
         BuildPhone();
+        _ = RefreshPhoneList();
         _ = CheckPhone(false);
+    }
+
+    // Свежий список Android-приложений из catalog.json (новое приложение появляется без обновления лаунчера)
+    async Task RefreshPhoneList()
+    {
+        try { await PhoneApps.Refresh(CancellationToken.None); } catch { }
+        if (currentView == "phone") BuildPhone();
     }
 
     // Следит за кабелем: раз в 8 секунд спрашивает adb, не подключён ли телефон. Работает, только если adb уже есть на компьютере.
@@ -122,7 +131,7 @@ public partial class MainWindow
                 }
                 if (!r.Ok) { item.Fail(r.Text); Toast("Не получилось: " + r.Text); return false; }
                 item.SetNote("установлено на телефон");
-                Toast($"На телефоне: {s.App.Name} {s.Latest}");
+                Toast($"На телефоне: {s.App.Name}{(s.Latest.Length > 0 ? " " + s.Latest : "")}");
                 return true;
             }
             catch (OperationCanceledException) { throw; }
@@ -130,24 +139,185 @@ public partial class MainWindow
         });
     }
 
+    // ——— Файл на компьютер («Загрузки») и страницы-игры на телефон ———
+
+    Task DownloadPhoneFile(PhoneApp app)
+        => RunOp("phonefile:" + app.Id, app.Name + " (файл)", "Скачивание", () => { if (currentView == "phone") BuildPhone(); }, async (item, ct) =>
+        {
+            try
+            {
+                item.SetPhase("Скачиваю и проверяю…");
+                var progress = new Progress<int?>(p => item.SetPercent(p));
+                var path = await PhoneApps.SaveToDownloads(app, progress, ct);
+                item.SetNote("сохранено в «Загрузки»");
+                Toast("Файл сохранён: " + path);
+                try { System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + path + "\""); } catch { }
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { item.Fail(ex.Message); Toast("Не получилось: " + ex.Message); return false; }
+        });
+
+    Task PushPhoneFile(PhoneApp app)
+        => RunOp("phonepush:" + app.Id, app.Name + " (на телефон)", "Отправка", () => { if (currentView == "phone") BuildPhone(); }, async (item, ct) =>
+        {
+            var adb = PhoneApps.FindAdb();
+            var serial = phoneSerial;
+            if (adb == null || serial == null) { item.Fail("телефон не подключён"); return false; }
+            try
+            {
+                item.SetPhase("Скачиваю и проверяю…");
+                var progress = new Progress<int?>(p => item.SetPercent(p));
+                var file = await PhoneApps.DownloadApk(app, progress, ct);
+                item.SetPhase("Кладу в «Загрузки» на телефоне…");
+                var r = await PhoneApps.Push(adb, serial, file, app.Asset, ct);
+                if (!r.Ok) { item.Fail(r.Text); Toast("Не получилось: " + r.Text); return false; }
+                item.SetNote("файл на телефоне");
+                Toast("Файл на телефоне: «Загрузки» → " + app.Asset + ". Откройте его в «Файлах».");
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { item.Fail(ex.Message); Toast("Не получилось: " + ex.Message); return false; }
+        });
+
+    // ——— Вкладка «Телефон» ———
+
+    static readonly (string Id, string Title)[] PhoneCats =
+    {
+        ("game", "Игры"), ("net", "Сеть и связь"), ("screen", "Экран телефона"), ("ai", "Нейросеть"), ("launcher", "Лаунчер и панели"), ("other", "Другое"),
+    };
+
     void BuildPhone()
     {
         PhoneBody.Children.Clear();
         PhoneBody.Children.Add(new TextBlock { Text = "Телефон", FontSize = 22, FontWeight = FontWeights.SemiBold });
         PhoneBody.Children.Add(new TextBlock
         {
-            Text = "Android-приложения проекта ставятся и обновляются на телефоне по кабелю — без возни с файлами. Подключите телефон, включите «Отладку по USB» " +
-                   "(Параметры разработчика) и нажмите «Разрешить» на экране телефона. Когда выйдет новая версия, лаунчер сам спросит «Обновить?».",
-            Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 16, 16),
+            Text = "Все Android-приложения проекта в одном месте: ставятся и обновляются на телефоне по кабелю или скачиваются файлом.",
+            Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 16, 12),
         });
 
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+        foreach (var (id, text) in new[] { ("apps", "Приложения"), ("cable", "Подключение по кабелю"), ("help", "Как это работает") })
+        {
+            var b = new Button { Content = text, Style = (Style)FindResource(phoneTab == id ? "Primary" : "Ghost"), Margin = new Thickness(0, 0, 8, 0) };
+            var tid = id;
+            b.Click += (_, _) => { phoneTab = tid; BuildPhone(); };
+            tabs.Children.Add(b);
+        }
+        PhoneBody.Children.Add(tabs);
+
+        if (phoneTab == "cable") BuildPhoneCable();
+        else if (phoneTab == "help") BuildPhoneHelp();
+        else BuildPhoneApps();
+    }
+
+    void BuildPhoneApps()
+    {
+        var head = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        head.Children.Add(new TextBlock
+        {
+            Text = phoneSerial != null
+                ? "Телефон подключён по кабелю — приложения можно ставить кнопкой."
+                : "Телефон по кабелю не подключён. Приложение можно скачать файлом («Скачать файл») и перенести на телефон самому. Кабель настраивается во вкладке «Подключение по кабелю».",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+        });
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        if (PhoneApps.FindAdb() != null)
+        {
+            var check = new Button { Content = "Проверить телефон", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 8, 0), IsEnabled = !phoneChecking };
+            check.Click += (_, _) => _ = CheckPhone(false);
+            row.Children.Add(check);
+            var upd = phoneStates.Where(x => x.IsInstalled && x.HasUpdate && !ops.IsActive("phone:" + x.App.Id)).ToList();
+            if (phoneSerial != null && upd.Count > 0)
+            {
+                var all = new Button { Content = $"Обновить всё ({upd.Count})", Style = (Style)FindResource("Primary") };
+                all.Click += (_, _) => { foreach (var x in upd) _ = UpdatePhoneApp(x); };
+                row.Children.Add(all);
+            }
+        }
+        head.Children.Add(row);
+        PhoneBody.Children.Add(head);
+
+        var apps = PhoneApps.All;
+        foreach (var (cat, title) in PhoneCats)
+        {
+            var list = apps.Where(a => (PhoneCats.Any(c => c.Id == a.Category) ? a.Category : "other") == cat).OrderBy(a => a.Name).ToList();
+            if (list.Count == 0) continue;
+            PhoneBody.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 8) });
+            foreach (var a in list) PhoneBody.Children.Add(FbCard(PhoneAppCard(a)));
+        }
+        PhoneBody.Children.Add(new TextBlock
+        {
+            Text = "Файлы берутся только из наших релизов на GitHub, перед установкой проверяется контрольная сумма. Приложения не из Google Play — телефон может предупредить об этом, это нормально.",
+            Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 16, 0),
+        });
+    }
+
+    UIElement PhoneAppCard(PhoneApp app)
+    {
+        var s = phoneStates.FirstOrDefault(x => x.App.Id == app.Id);
+        var col = new StackPanel();
+        var head = new StackPanel { Orientation = Orientation.Horizontal };
+        head.Children.Add(new TextBlock { Text = app.Name, FontWeight = FontWeights.SemiBold, FontSize = 15 });
+        head.Children.Add(new TextBlock
+        {
+            Text = app.Kind == "web" ? "Страница (открывается в браузере телефона)" : "Приложение Android",
+            Foreground = Res("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 1, 0, 0),
+        });
+        col.Children.Add(head);
+        if (app.Desc.Length > 0)
+            col.Children.Add(new TextBlock { Text = app.Desc, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
+
+        string? info = null;
+        if (app.Kind == "apk" && phoneSerial != null && s != null)
+            info = !s.IsInstalled ? "На телефоне не установлено" + (s.Latest.Length > 0 ? ", в релизе " + s.Latest : "")
+                 : s.HasUpdate ? $"На телефоне {s.Installed}, вышла {s.Latest}"
+                 : s.Unknown ? $"На телефоне {s.Installed} (какая версия новее — узнать нельзя)"
+                 : $"{s.Installed} — самая свежая";
+        if (info != null) col.Children.Add(new TextBlock { Text = info, Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+        if (phoneSerial != null && app.Kind == "apk" && s != null)
+        {
+            var st2 = s;
+            var busy = ops.IsActive("phone:" + app.Id);
+            var b = new Button
+            {
+                Content = busy ? "Идёт…" : !s.IsInstalled ? "Установить по кабелю" : s.HasUpdate ? "Обновить" : "Поставить заново",
+                Style = (Style)FindResource(!s.IsInstalled || s.HasUpdate ? "Primary" : "Ghost"), Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy,
+            };
+            b.Click += (_, _) => _ = UpdatePhoneApp(st2);
+            row.Children.Add(b);
+        }
+        if (phoneSerial != null && app.Kind == "web")
+        {
+            var busy = ops.IsActive("phonepush:" + app.Id);
+            var b = new Button { Content = busy ? "Идёт…" : "Отправить на телефон", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 8, 0), IsEnabled = !busy };
+            b.Click += (_, _) => _ = PushPhoneFile(app);
+            row.Children.Add(b);
+        }
+        var busyFile = ops.IsActive("phonefile:" + app.Id);
+        var f = new Button
+        {
+            Content = busyFile ? "Скачиваю…" : "Скачать файл",
+            Style = (Style)FindResource(phoneSerial == null ? "Primary" : "Ghost"), IsEnabled = !busyFile,
+        };
+        f.Click += (_, _) => _ = DownloadPhoneFile(app);
+        row.Children.Add(f);
+        col.Children.Add(row);
+        return col;
+    }
+
+    void BuildPhoneCable()
+    {
         var st = new StackPanel();
         var adb = PhoneApps.FindAdb();
         if (adb == null)
         {
             st.Children.Add(new TextBlock
             {
-                Text = "Для работы с телефоном по кабелю нужна маленькая программа adb от Google (около 7 МБ). Лаунчер скачает её сам с официального сайта Google, один раз.",
+                Text = "Для работы с телефоном по кабелю нужна маленькая программа adb от Google (около 7 МБ). Лаунчер скачает её сам, только с сайта Google, и положит в свою папку — ничего не устанавливается в систему.",
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10),
             });
             var get = new Button { Content = phoneAdbFetching ? "Скачиваю…" : "Скачать adb", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !phoneAdbFetching };
@@ -165,49 +335,50 @@ public partial class MainWindow
         else
         {
             st.Children.Add(new TextBlock { Text = phoneStatus ?? "Нажмите «Проверить телефон».", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
-            var check = new Button { Content = "Проверить телефон", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 8, 0), IsEnabled = !phoneChecking };
+            var check = new Button { Content = "Проверить телефон", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = !phoneChecking };
             check.Click += (_, _) => _ = CheckPhone(false);
-            row.Children.Add(check);
-            var upd = phoneStates.Where(x => x.HasUpdate && !ops.IsActive("phone:" + x.App.Id)).ToList();
-            if (phoneSerial != null && upd.Count > 0)
-            {
-                var all = new Button { Content = $"Обновить всё ({upd.Count})", Style = (Style)FindResource("Primary") };
-                all.Click += (_, _) => { foreach (var s in upd) _ = UpdatePhoneApp(s); };
-                row.Children.Add(all);
-            }
-            st.Children.Add(row);
-
-            var states = phoneStates.Count > 0 ? phoneStates : PhoneApps.All.Select(a => new PhoneState(a, "", "")).ToList();
-            foreach (var s in states)
-            {
-                var line = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
-                line.Children.Add(new TextBlock { Text = s.App.Name, FontWeight = FontWeights.SemiBold });
-                var info = phoneSerial == null ? "телефон не подключён"
-                    : !s.IsInstalled ? $"не установлено{(s.Latest.Length > 0 ? ", доступна " + s.Latest : "")}"
-                    : s.HasUpdate ? $"на телефоне {s.Installed}, вышла {s.Latest}"
-                    : $"{s.Installed} — самая свежая";
-                line.Children.Add(new TextBlock { Text = info, Foreground = Res("Muted"), FontSize = 12 });
-                if (phoneSerial != null && s.HasUpdate)
-                {
-                    var busyNow = ops.IsActive("phone:" + s.App.Id);
-                    var b = new Button
-                    {
-                        Content = busyNow ? "Идёт…" : s.IsInstalled ? "Обновить" : "Установить",
-                        Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), IsEnabled = !busyNow,
-                    };
-                    var st2 = s;
-                    b.Click += (_, _) => _ = UpdatePhoneApp(st2);
-                    line.Children.Add(b);
-                }
-                st.Children.Add(line);
-            }
+            st.Children.Add(check);
             st.Children.Add(new TextBlock
             {
-                Text = "Если приложение на телефоне подписано другим ключом (старая сборка), лаунчер спросит, можно ли удалить его и поставить заново: его настройки на телефоне пропадут.",
+                Text = "Подключили телефон, а он не находится? Откройте «Как это работает» — там по шагам, как включить отладку по USB.",
                 Foreground = Res("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
             });
         }
         PhoneBody.Children.Add(FbCard(st));
+    }
+
+    static TextBlock PhoneH(string t) => new() { Text = t, FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 0, 0, 6) };
+    static TextBlock PhoneP(string t) => new() { Text = t, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+
+    void BuildPhoneHelp()
+    {
+        var a = new StackPanel();
+        a.Children.Add(PhoneH("Способ 1 — по кабелю (быстрее всего)"));
+        a.Children.Add(PhoneP("1. На телефоне: Параметры → О телефоне → семь раз нажмите «Номер сборки» (появится «Режим разработчика»)."));
+        a.Children.Add(PhoneP("2. Параметры → Для разработчиков → включите «Отладка по USB»."));
+        a.Children.Add(PhoneP("3. Подключите телефон кабелем к компьютеру и на экране телефона нажмите «Разрешить отладку по USB»."));
+        a.Children.Add(PhoneP("4. Во вкладке «Подключение по кабелю» нажмите «Проверить телефон». Дальше в «Приложениях» — «Установить по кабелю» или «Обновить»."));
+        a.Children.Add(PhoneP("Когда телефон подключён, лаунчер сам спросит про обновления установленных приложений."));
+        PhoneBody.Children.Add(FbCard(a));
+
+        var b = new StackPanel();
+        b.Children.Add(PhoneH("Способ 2 — файлом, без кабеля"));
+        b.Children.Add(PhoneP("1. В «Приложениях» нажмите «Скачать файл»: он сохранится в папку «Загрузки» на компьютере, лаунчер проверит контрольную сумму."));
+        b.Children.Add(PhoneP("2. Перенесите файл на телефон: по кабелю как обычный файл, через Telegram себе в «Избранное» или через облако."));
+        b.Children.Add(PhoneP("3. На телефоне откройте файл. Если Android спросит — разрешите установку из этого источника."));
+        b.Children.Add(PhoneP("4. Чтобы обновить, скачайте файл ещё раз и откройте его: новая версия встанет поверх старой."));
+        PhoneBody.Children.Add(FbCard(b));
+
+        var c = new StackPanel();
+        c.Children.Add(PhoneH("Игры-страницы (например, «Мировое господство»)"));
+        c.Children.Add(PhoneP("Это один файл .html, ставить его не нужно. Нажмите «Отправить на телефон» (по кабелю) или скачайте файл и перенесите сами, потом откройте его в «Файлах» → «Открыть в Chrome»."));
+        PhoneBody.Children.Add(FbCard(c));
+
+        var d = new StackPanel();
+        d.Children.Add(PhoneH("Если что-то не получилось"));
+        d.Children.Add(PhoneP("«Подписано другим ключом» — приложение на телефоне собрано по-другому (старая сборка). Поверх оно не ставится: лаунчер спросит, можно ли удалить старое. Данные приложения на телефоне при этом пропадут."));
+        d.Children.Add(PhoneP("«Телефон запретил установку по кабелю» — в «Параметрах разработчика» включите «Установка по USB» (на некоторых телефонах нужно войти в аккаунт производителя)."));
+        d.Children.Add(PhoneP("Телефон не находится — попробуйте другой кабель (бывают кабели только для зарядки) и режим USB «Передача файлов»."));
+        PhoneBody.Children.Add(FbCard(d));
     }
 }

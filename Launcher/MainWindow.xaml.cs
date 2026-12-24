@@ -879,7 +879,6 @@ public partial class MainWindow : Window
         {
             ("ДОПОЛНИТЕЛЬНО · WINDOWS", "Эти программы лаунчер сам не ставит — он даёт файл для скачивания.", downloads.Where(d => d.Os.Contains("windows")).ToArray()),
             ("ДЛЯ LINUX", "Файлы для Linux. На этом компьютере они не заработают: скачайте и перенесите на Linux.", downloads.Where(d => !d.Os.Contains("windows") && d.Os.Contains("linux")).ToArray()),
-            ("ДЛЯ ANDROID", "Файлы для телефона. Ставить на телефон удобнее вкладкой «Телефон» (по кабелю), а здесь — просто скачать файл.", downloads.Where(d => !d.Os.Contains("windows") && !d.Os.Contains("linux")).ToArray()),
         };
         foreach (var g in groups)
         {
@@ -890,6 +889,12 @@ public partial class MainWindow : Window
             foreach (var d in g.Items) tilesD.Children.Add(DownloadCard(d));
             AppList.Children.Add(tilesD);
         }
+        // Android-приложения собраны в одном месте — вкладке «Телефон»
+        AppList.Children.Add(new TextBlock { Text = "ДЛЯ ANDROID", FontFamily = (FontFamily)FindResource("Mono"), FontWeight = FontWeights.Bold, Foreground = Res("Accent2"), Margin = new Thickness(0, 14, 0, 4) });
+        AppList.Children.Add(new TextBlock { Text = "Все Android-приложения проекта теперь собраны во вкладке «Телефон»: там и установка по кабелю, и скачивание файлом.", Foreground = Res("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        var toPhone = new Button { Content = "Открыть вкладку «Телефон»", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Left };
+        toPhone.Click += (_, _) => ShowView("phone");
+        AppList.Children.Add(toPhone);
     }
 
     UIElement DownloadCard(DownloadDef d)

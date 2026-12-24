@@ -402,6 +402,44 @@ class T(unittest.TestCase):
         proc = self.m.extra_run(wd); proc.wait(timeout=10); self.assertEqual(proc.returncode, 0)
         self.assertTrue(self.m.remove_extra(wd)); self.assertIsNone(self.m.extra_run_path(wd))
 
+    def test_phone_catalog_download_digest_and_foreign_exclusion(self):
+        apk = b"apk-from-release"
+        Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({
+            "phoneApps": [
+                {"id": "troll-battle", "name": "Тролль-Баттл", "desc": "игра", "repo": "index.html", "tag": "android-latest", "asset": "troll-battle.apk",
+                 "package": "com.tioxsit.trollbattle.icontest", "gradle": "android/app/build.gradle", "category": "game", "kind": "apk"},
+                {"id": "world-domination-phone", "name": "Мировое господство", "desc": "страница", "repo": "launcher", "tag": "world-domination-latest",
+                 "asset": "world-domination.html", "category": "game", "kind": "web"},
+                {"id": "evil", "name": "Плохое", "desc": "x", "repo": "../x", "tag": "t", "asset": "a.apk", "category": "game", "kind": "apk"},
+                {"id": "weird", "name": "Странное", "desc": "x", "repo": "launcher", "tag": "t", "asset": "run.sh", "category": "zzz", "kind": "apk"}],
+            "downloads": [
+                {"id": "world-domination-phone", "name": "Мировое господство", "desc": "x", "platform": "Android", "repo": "launcher", "tag": "world-domination-latest", "asset": "world-domination.html", "os": ["android"]},
+                {"id": "dns-plus-x", "name": "Прочее", "desc": "x", "platform": "Android", "repo": "launcher", "tag": "t", "asset": "z.apk", "os": ["android"]}]}).encode()
+        ph = {i["id"]: i for i in self.m.phone_catalog()}
+        self.assertEqual(sorted(ph), ["troll-battle", "world-domination-phone"])      # плохие записи отброшены
+        self.assertEqual(ph["troll-battle"]["pcat"], "game"); self.assertTrue(ph["world-domination-phone"]["web"])
+        # из «Других систем» то, что уже есть в «Телефоне», убрано
+        self.assertEqual(sorted(i["id"] for i in self.m.foreign_catalog()), ["dns-plus-x"])
+        # в релизе нет .sha256 — сумма берётся у самого GitHub (поле digest), файл проверяется
+        Fake.files["/botsystemtioxsit/index.html/releases/download/android-latest/troll-battle.apk"] = apk
+        Fake.files["/repos/botsystemtioxsit/index.html/releases/tags/android-latest"] = json.dumps({"assets": [
+            {"name": "troll-battle.apk", "digest": "sha256:" + hashlib.sha256(apk).hexdigest()}]}).encode()
+        r = self.m.install_extra(ph["troll-battle"])
+        self.assertTrue(r["verified"]); self.assertTrue(r["path"].endswith("troll-battle.apk")); self.assertIn("телефон", r["hint"])
+        self.assertTrue(self.m.remove_extra(ph["troll-battle"]))
+        # сумма от GitHub не совпала — файл не принимается и не остаётся
+        Fake.files["/repos/botsystemtioxsit/index.html/releases/tags/android-latest"] = json.dumps({"assets": [
+            {"name": "troll-battle.apk", "digest": "sha256:" + "0" * 64}]}).encode()
+        with self.assertRaises(self.m.LauncherError):
+            self.m.install_extra(ph["troll-battle"])
+        self.assertIsNone(self.m.extra_state(ph["troll-battle"]))
+        # страница-игра: файл .html принимается, подсказка про браузер
+        page = b"<html>game</html>"
+        Fake.files["/botsystemtioxsit/launcher/releases/download/world-domination-latest/world-domination.html"] = page
+        Fake.files["/botsystemtioxsit/launcher/releases/download/world-domination-latest/world-domination.html.sha256"] = (hashlib.sha256(page).hexdigest() + "  w\n").encode()
+        r = self.m.install_extra(ph["world-domination-phone"])
+        self.assertTrue(r["verified"]); self.assertIn("браузер", r["hint"])
+
     def test_troll_battle_found_by_release_yml(self):
         Fake.files["/botsystemtioxsit/launcher/main/catalog.json"] = json.dumps({"apps": [
             {"id": "troll-battle", "name": "Тролль-Баттл", "desc": "игра", "linux": {"repo": "index.html", "yml": True}}]}).encode()
