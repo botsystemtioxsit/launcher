@@ -1,4 +1,5 @@
 #include "models.h"
+#include "prefs.h"
 #include <algorithm>
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
@@ -67,11 +68,17 @@ void ChatModel::rebuild() {
     emit layoutChanged();
 }
 
+QVector<ChatInfo> ChatModel::snapshot() const {
+    QVector<ChatInfo> v;
+    for (qint64 id : visible_) if (Prefs::i().chatVisible(id)) v.push_back(all_.value(id));
+    return v;
+}
+
 int ChatModel::rowOf(qint64 id) const { return visible_.indexOf(id); }
 
 int ChatModel::totalUnread() const {
     int n = 0;
-    for (const ChatInfo &c : all_) if (c.order > 0 && !c.muted) n += c.unread;
+    for (const ChatInfo &c : all_) if (c.order > 0 && !c.muted && !Prefs::i().isHidden(c.id)) n += c.unread;
     return n;
 }
 
@@ -173,6 +180,11 @@ void MessageModel::markFailed(qint64 id) {
 void MessageModel::photoReady(int fileId, const QString &path) {
     for (int i = 0; i < list_.size(); ++i)
         if (list_[i].photoId == fileId) { list_[i].photoPath = path; emit dataChanged(index(i), index(i)); }
+}
+
+void MessageModel::photoLoading(int fileId) {
+    for (int i = 0; i < list_.size(); ++i)
+        if (list_[i].photoId == fileId && list_[i].photoManual) { list_[i].photoManual = false; emit dataChanged(index(i), index(i)); }
 }
 
 void MessageModel::namesChanged() { if (!list_.isEmpty()) emit dataChanged(index(0), index(list_.size() - 1)); }

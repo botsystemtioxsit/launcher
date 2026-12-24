@@ -1,5 +1,7 @@
 #include "session.h"
+#include "prefs.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -24,6 +26,7 @@ QJsonObject textObj(const QString &t) {
 QString Session::dataDir() {
     QString d = qEnvironmentVariable("GSG_DATA");
     if (d.isEmpty()) d = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (Prefs::profile() != "main") d += "/profiles/" + Prefs::profile();      // у каждого дополнительного аккаунта своя папка
     QDir().mkpath(d);
     return d;
 }
@@ -73,6 +76,23 @@ void Session::saveProxy(const Proxy &p) {
 Session::Session(Backend *backend, QObject *parent) : QObject(parent), be_(backend) {
     msgs.nameOf = [this](qint64 id) { return names_.value(id); };
     connect(be_, &Backend::received, this, &Session::handle);
+    connect(&Prefs::i(), &Prefs::changed, this, [this] { applyOnline(); emit unreadChanged(chats.totalUnread()); });
+    connect(&Prefs::i(), &Prefs::hiddenChanged, this, [this] { emit unreadChanged(chats.totalUnread()); });
+    callTimer_.setInterval(20000);
+    connect(&callTimer_, &QTimer::timeout, this, &Session::pollCall);
+}
+
+// «В сети» показываем, только пока окно активно и не включён «Призрак» (TDLib без этого считает нас не в сети).
+void Session::applyOnline() {
+    if (auth_ != Ready) return;
+    const bool on = active_ && !Prefs::i().ghost();
+    request({{"@type", "setOption"}, {"name", "online"}, {"value", QJsonObject{{"@type", "optionValueBoolean"}, {"value", on}}}});
+}
+
+void Session::setActive(bool active) {
+    active_ = active;
+    applyOnline();
+    if (active) markRead();
 }
 
 void Session::request(QJsonObject obj, std::function<void(const QJsonObject &)> cb) {
@@ -115,7 +135,7 @@ void Session::handle(const QJsonObject &o) {
         if (ChatInfo *c = chats.find(i64(o.value("chat_id")))) { c->title = s(o.value("title")); chats.touch(); emit chatTitleChanged(c->id); }
     } else if (t == "updateChatPhoto") {
         if (ChatInfo *c = chats.find(i64(o.value("chat_id")))) {
-            wantFile(o.value("photo").toObject().value("small").toObject(), &c->photoId, &c->photoPath);
+            wantFile(o.value("photo").toObject().value("small").toObject(), &c->photoId, &c->photoPath, !Prefs::i().light());
             chats.touch();
         }
     } else if (t == "updateChatLastMessage") {
@@ -144,6 +164,11 @@ void Session::handle(const QJsonObject &o) {
         if (ChatInfo *c = chats.find(i64(o.value("user_id")))) {          // у личного чата номер чата = номер пользователя
             const bool on = o.value("status").toObject().value("@type").toString() == "userStatusOnline";
             if (c->kind == "user" && c->online != on) { c->online = on; chats.touch(); }
+        }
+    } else if (t == "updateChatVideoChat") {
+        if (ChatInfo *c = chats.find(i64(o.value("chat_id")))) {
+            c->callId = o.value("video_chat").toObject().value("group_call_id").toInt();
+            if (c->id == current_) pollCall();
         }
     } else if (t == "updateUser") {
         learnUser(o.value("user").toObject());
@@ -306,6 +331,7 @@ void Session::afterReady() {
         myName_ = names_.value(myId_);
     });
     request({{"@type", "loadChats"}, {"chat_list", QJsonObject{{"@type", "chatListMain"}}}, {"limit", 100}});
+    applyOnline();
 }
 
 // ---------------------------------------------------------------- чаты и сообщения
@@ -325,7 +351,7 @@ void Session::learnUser(const QJsonObject &u) {
     }
 }
 
-void Session::wantFile(const QJsonObject &file, int *idOut, QString *pathOut) {
+void Session::wantFile(const QJsonObject &file, int *idOut, QString *pathOut, bool fetch) {
     if (file.isEmpty()) return;
     const int id = file.value("id").toInt();
     *idOut = id;
@@ -336,10 +362,17 @@ void Session::wantFile(const QJsonObject &file, int *idOut, QString *pathOut) {
         return;
     }
     if (filePaths_.contains(id)) { *pathOut = filePaths_[id]; return; }
+    if (!fetch) return;
     if (!downloading_.contains(id)) {
         downloading_.insert(id);
         request({{"@type", "downloadFile"}, {"file_id", id}, {"priority", 1}, {"offset", 0}, {"limit", 0}, {"synchronous", false}});
     }
+}
+
+void Session::downloadPhoto(int fileId) {
+    if (fileId <= 0 || filePaths_.contains(fileId) || downloading_.contains(fileId)) return;
+    downloading_.insert(fileId);
+    request({{"@type", "downloadFile"}, {"file_id", fileId}, {"priority", 8}, {"offset", 0}, {"limit", 0}, {"synchronous", false}});
 }
 
 void Session::fileUpdated(const QJsonObject &file) {
@@ -394,7 +427,8 @@ void Session::parseChat(const QJsonObject &o) {
             }
         });
     }
-    wantFile(o.value("photo").toObject().value("small").toObject(), &c.photoId, &c.photoPath);
+    wantFile(o.value("photo").toObject().value("small").toObject(), &c.photoId, &c.photoPath, !Prefs::i().light());
+    c.callId = o.value("video_chat").toObject().value("group_call_id").toInt();
     c.unread = o.value("unread_count").toInt();
     c.muted = o.value("notification_settings").toObject().value("mute_for").toInt() > 0;
     applyLast(c, o.value("last_message").toObject());
@@ -420,7 +454,9 @@ QString Session::describe(const QJsonObject &c, MsgInfo *into) {
         if (!pick.isEmpty() && into) {
             into->photoW = pick.value("width").toInt();
             into->photoH = pick.value("height").toInt();
-            wantFile(pick.value("photo").toObject(), &into->photoId, &into->photoPath);
+            const bool fetch = !Prefs::i().saveTraffic();
+            wantFile(pick.value("photo").toObject(), &into->photoId, &into->photoPath, fetch);
+            into->photoManual = !fetch && into->photoPath.isEmpty();
         }
         return caption.isEmpty() ? QStringLiteral("🖼 Фото") : caption;
     }
@@ -477,6 +513,12 @@ void Session::openChat(qint64 id) {
     msgs.reset(id);
     request({{"@type", "openChat"}, {"chat_id", double(id)}});
     emit chatOpened(id);
+    call_ = CallInfo();
+    call_.chatId = id;
+    emit callChanged();
+    pollCall();
+    callTimer_.start();
+    loadPinned();
     request({{"@type", "getChatHistory"}, {"chat_id", double(id)}, {"from_message_id", 0}, {"offset", 0}, {"limit", 40}, {"only_local", false}},
             [this, id](const QJsonObject &r) {
                 if (id != current_) return;
@@ -490,6 +532,7 @@ void Session::openChat(qint64 id) {
 }
 
 void Session::closeChat() {
+    callTimer_.stop();
     if (current_) request({{"@type", "closeChat"}, {"chat_id", double(current_)}});
     current_ = 0;
     msgs.reset(0);
@@ -511,8 +554,18 @@ void Session::loadOlder() {
             });
 }
 
+int Session::unreadHere() const {
+    ChatInfo *c = const_cast<ChatModel &>(chats).find(current_);
+    return c ? c->unread : 0;
+}
+
 void Session::markRead() {
-    if (!current_ || !active_) return;
+    if (!Prefs::i().autoRead()) return;       // «Призрак» или «прочитаю сам»: само не отмечаем
+    markReadNow();
+}
+
+void Session::markReadNow() {
+    if (!current_) return;
     const qint64 last = msgs.newestIncomingId();
     if (!last) return;
     request({{"@type", "viewMessages"}, {"chat_id", double(current_)}, {"message_ids", QJsonArray{double(last)}}, {"force_read", true}});
@@ -539,4 +592,80 @@ void Session::sendFile(const QString &path) {
     else
         content = {{"@type", "inputMessageDocument"}, {"document", file}};
     request({{"@type", "sendMessage"}, {"chat_id", double(current_)}, {"input_message_content", content}});
+}
+
+// ---------------------------------------------------------------- отправка с параметрами, закреплённые, видеочат
+
+void Session::sendWithOptions(const QJsonObject &content, const QJsonObject &opts, qint64 replyTo, std::function<void(const QJsonObject &)> cb) {
+    QJsonObject req{{"@type", "sendMessage"}, {"chat_id", double(current_)}, {"input_message_content", content}};
+    if (!opts.isEmpty()) req["options"] = opts;
+    if (replyTo) {      // поле называется по-разному в разных версиях TDLib — кладём оба, лишнее игнорируется
+        req["reply_to"] = QJsonObject{{"@type", "inputMessageReplyToMessage"}, {"message_id", double(replyTo)}};
+        req["reply_to_message_id"] = double(replyTo);
+    }
+    request(req, std::move(cb));
+}
+
+void Session::sendTextAt(const QString &text, qint64 when) {
+    const QString t = text.trimmed();
+    if (!current_ || t.isEmpty()) return;
+    const QJsonObject opts{{"@type", "messageSendOptions"},
+        {"scheduling_state", QJsonObject{{"@type", "messageSchedulingStateSendAtDate"}, {"send_date", double(when)}}}};
+    sendWithOptions(QJsonObject{{"@type", "inputMessageText"}, {"text", textObj(t)}}, opts, 0, [this, when](const QJsonObject &r) {
+        if (r.value("@type").toString() == "error") emit infoMessage("Не удалось запланировать: " + s(r.value("message")));
+        else emit infoMessage("Отправится " + QDateTime::fromSecsSinceEpoch(when).toString("d.MM в HH:mm"));
+    });
+}
+
+void Session::sendReplyText(qint64 replyTo, const QString &text) {
+    if (!current_ || text.trimmed().isEmpty()) return;
+    sendWithOptions(QJsonObject{{"@type", "inputMessageText"}, {"text", textObj(text.trimmed())}}, {}, replyTo, nullptr);
+}
+
+void Session::loadPinned() {
+    const qint64 id = current_;
+    if (!id) return;
+    request({{"@type", "getChatPinnedMessage"}, {"chat_id", double(id)}}, [this, id](const QJsonObject &r) {
+        if (id != current_) return;
+        if (r.value("@type").toString() != "message") { emit pinnedBar(id, QString()); return; }
+        MsgInfo tmp;
+        QString text = describe(r.value("content").toObject(), &tmp);
+        text.replace('\n', ' ');
+        emit pinnedBar(id, text);
+    });
+}
+
+void Session::loadPinnedAll() {
+    const qint64 id = current_;
+    if (!id) return;
+    request({{"@type", "searchChatMessages"}, {"chat_id", double(id)}, {"query", ""}, {"from_message_id", 0}, {"offset", 0}, {"limit", 50},
+             {"filter", QJsonObject{{"@type", "searchMessagesFilterPinned"}}}}, [this, id](const QJsonObject &r) {
+        if (id != current_) return;
+        QVector<MsgInfo> v;
+        for (const QJsonValue &x : r.value("messages").toArray()) v.push_back(parseMessage(x.toObject()));
+        emit pinnedList(v);
+    });
+}
+
+void Session::pollCall() {
+    ChatInfo *c = chats.find(current_);
+    if (!c || c->callId == 0) {
+        if (call_.active || call_.recording) { call_ = CallInfo(); call_.chatId = current_; emit callChanged(); }
+        return;
+    }
+    const qint64 id = current_;
+    request({{"@type", "getGroupCall"}, {"group_call_id", c->callId}}, [this, id](const QJsonObject &r) {
+        if (id != current_ || r.value("@type").toString() == "error") return;
+        CallInfo n;
+        n.chatId = id;
+        n.active = r.value("is_active").toBool(true);
+        n.people = r.value("participant_count").toInt();
+        const qint64 rec = i64(r.value("record_duration"));
+        n.recording = n.active && rec > 0;
+        n.recSince = n.recording ? QDateTime::currentSecsSinceEpoch() - rec : 0;
+        const bool same = n.active == call_.active && n.people == call_.people && n.recording == call_.recording
+                          && (!n.recording || qAbs(n.recSince - call_.recSince) < 5);
+        call_ = n;
+        if (!same) emit callChanged();
+    });
 }

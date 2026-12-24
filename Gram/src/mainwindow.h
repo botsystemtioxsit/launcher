@@ -6,9 +6,11 @@
 #include <QListView>
 #include <QMainWindow>
 #include <QPlainTextEdit>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QStackedWidget>
+#include <QTimer>
 
 class InputEdit : public QPlainTextEdit {
     Q_OBJECT
@@ -29,12 +31,19 @@ protected:
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
 private:
+    class ChatFilter;
     Session *s_;
     QStackedWidget *root_;
     LoginWidget *login_;
     QWidget *chatsPage_;
     QListView *chatList_, *msgView_;
-    QSortFilterProxyModel *proxy_;
+    ChatFilter *proxy_;
+    QLineEdit *search_;
+    QPushButton *ghostBtn_, *readBtn_, *pinBtn_, *noteBtn_, *laterBtn_, *relockBtn_;
+    QLabel *callLabel_;
+    QPushButton *pinBar_;
+    QTimer draftTimer_, callTick_;
+    qint64 shownChat_ = 0;
     BubbleDelegate *bubbles_;
     QStackedWidget *right_;
     QLabel *hdrAvatar_, *hdrTitle_, *hdrSub_, *connLabel_;
@@ -52,4 +61,18 @@ private:
     void editProxy();
     void openRow(int row);
     void updateInputHeight();
+    void applyLook();
+    void refreshExtras();
+    void saveDraft();
+    void quickSwitch();
+    void openSettings();
+    void openNote();
+    void openPinned();
+    void sendLater();
+    void newAccount();
+    void chatMenu(const QPoint &pos);
+    void messageMenu(const QPoint &pos);
+    void updateCallLabel();
+    void toggleGhost();
+    QString baseTitle() const;
 };

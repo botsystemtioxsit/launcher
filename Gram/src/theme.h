@@ -12,7 +12,10 @@ inline QColor panel2() { return QColor("#261640"); }
 inline QColor line() { return QColor("#3B2A5C"); }
 inline QColor text() { return QColor("#F7F2FF"); }
 inline QColor muted() { return QColor("#B8A8D8"); }
-inline QColor accent() { return QColor("#F5C542"); }
+QColor accent();                                // выбранный акцент: жёлтый, фиолетовый, зелёный или красный
+QColor accentHover();
+QColor onAccent();                              // цвет текста на акценте
+int fontPx();
 inline QColor purple() { return QColor("#8B5CF6"); }
 inline QColor outBubble() { return QColor("#3A2470"); }
 inline QColor red() { return QColor("#FF3131"); }

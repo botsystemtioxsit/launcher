@@ -10,9 +10,11 @@ public:
     explicit MockBackend(QObject *parent = nullptr);
     void send(const QJsonObject &request) override;
     bool isMock() const override { return true; }
+    const QVector<QJsonObject> &requests() const { return log_; }     // что просили у «Telegram» (для проверок)
 private:
     qint64 nextId_ = 9000LL * 1048576;
     QString photoPath_;
+    QVector<QJsonObject> log_;
     void later(int ms, const QJsonObject &o);
     void reply(const QJsonObject &req, QJsonObject res);
     QJsonObject chat(qint64 id, const QString &title, const QString &type, const QString &last, qint64 date, int unread, qint64 order, bool out = false);

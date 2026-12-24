@@ -20,6 +20,7 @@ struct ChatInfo {
     bool online = false;        // у личного чата: собеседник сейчас в сети
     int photoId = 0;
     QString photoPath;
+    int callId = 0;             // у группы: номер идущего видеочата (0 — нет)
 };
 
 struct MsgInfo {
@@ -36,6 +37,7 @@ struct MsgInfo {
     bool pending = false;
     bool failed = false;
     bool edited = false;
+    bool photoManual = false;   // фото не загружено само (экономия трафика) — ждёт нажатия
 };
 Q_DECLARE_METATYPE(MsgInfo)
 Q_DECLARE_METATYPE(ChatInfo)
@@ -53,6 +55,7 @@ public:
     void clear();
     int rowOf(qint64 id) const;
     int totalUnread() const;
+    QVector<ChatInfo> snapshot() const;           // чаты в порядке списка (скрытые — по правилам Prefs)
     void photoReady(int fileId, const QString &path);
 private:
     QHash<qint64, ChatInfo> all_;
@@ -77,6 +80,7 @@ public:
     void remove(const QVector<qint64> &ids);
     void markFailed(qint64 id);
     void photoReady(int fileId, const QString &path);
+    void photoLoading(int fileId);
     void namesChanged();
     qint64 oldestId() const { return list_.isEmpty() ? 0 : list_.first().id; }
     qint64 newestId() const { return list_.isEmpty() ? 0 : list_.last().id; }

@@ -1,5 +1,6 @@
 #include "bubbledelegate.h"
 #include "models.h"
+#include "prefs.h"
 #include "theme.h"
 #include <QDateTime>
 #include <QFontMetrics>
@@ -100,10 +101,22 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     const int x = m.out ? r.right() - 14 - L.w : r.left() + 14;
     const QRect bub(x, top, L.w, L.h);
     const QPainterPath path = bubblePath(QRectF(bub.adjusted(0, 0, -1, -1)), m.out);
-    // «стекло»: полупрозрачная заливка и светлая тонкая рамка; свои — тёплые, жёлтые
-    const QColor fill = m.failed ? QColor(255, 49, 49, 55) : (m.out ? QColor(245, 197, 66, 46) : QColor(255, 255, 255, 20));
-    const QColor edge = m.failed ? QColor(255, 49, 49, 190) : (m.out ? QColor(245, 197, 66, 140) : QColor(255, 255, 255, 36));
-    p->setPen(QPen(edge, 1));
+    // вид пузырей по выбору: стекло, сплошные или плоские; свои — цвета акцента
+    const QColor ac = Theme::accent();
+    const int style = Prefs::i().light() ? 1 : Prefs::i().bubbles();
+    QColor fill, edge;
+    if (style == 0) {            // стекло
+        fill = m.out ? QColor(ac.red(), ac.green(), ac.blue(), 46) : QColor(255, 255, 255, 20);
+        edge = m.out ? QColor(ac.red(), ac.green(), ac.blue(), 140) : QColor(255, 255, 255, 36);
+    } else if (style == 1) {     // сплошные
+        fill = m.out ? ac.darker(300) : Theme::panel2();
+        edge = m.out ? ac.darker(160) : Theme::line();
+    } else {                     // плоские: без рамки, едва заметная подложка
+        fill = m.out ? QColor(ac.red(), ac.green(), ac.blue(), 38) : QColor(255, 255, 255, 12);
+        edge = Qt::transparent;
+    }
+    if (m.failed) { fill = QColor(255, 49, 49, 55); edge = QColor(255, 49, 49, 190); }
+    p->setPen(edge.alpha() ? QPen(edge, 1) : QPen(Qt::NoPen));
     p->setBrush(fill);
     p->drawPath(path);
     const QColor ink = Theme::text();
@@ -127,7 +140,7 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         if (pm.isNull()) {
             p->fillRect(ir, Theme::bg());
             p->setPen(Theme::muted());
-            p->drawText(ir, Qt::AlignCenter, m.photoPath.isEmpty() ? "Загружаю фото…" : "Фото");
+            p->drawText(ir, Qt::AlignCenter, m.photoPath.isEmpty() ? (m.photoManual ? "⬇  Нажмите, чтобы загрузить фото" : "Загружаю фото…") : "Фото");
         } else {
             p->drawPixmap(ir, pm.scaled(ir.size() * p->device()->devicePixelRatio(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
         }
@@ -159,6 +172,10 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
 
 // ---------------------------------------------------------------------------
 
+QSize ChatDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const {
+    return QSize(300, Prefs::i().density() == 1 ? 54 : 68);
+}
+
 void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
     const ChatInfo c = idx.data(ChatModel::InfoRole).value<ChatInfo>();
     p->save();
@@ -174,7 +191,8 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
         p->setBrush(QColor(255, 255, 255, 14));
         p->drawRoundedRect(card, 12, 12);
     }
-    const int av = 46;
+    const int av = r.height() < 60 ? 36 : 46;
+    const int rowTop = r.height() < 60 ? 6 : 12, rowTop2 = r.height() < 60 ? 28 : 36;
     QPixmap photo;
     if (!c.photoPath.isEmpty()) photo = loadPhoto(c.photoPath);
     p->drawPixmap(r.left() + 16, r.top() + (r.height() - av) / 2, Theme::avatar(c.title, c.id, av, photo, c.online));
@@ -186,18 +204,18 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     p->setFont(opt.font);
     const int tmw = QFontMetrics(opt.font).horizontalAdvance(tm);
     p->setPen(c.unread > 0 && !c.muted ? Theme::accent() : Theme::muted());
-    p->drawText(QRect(r.right() - 12 - tmw, r.top() + 12, tmw, 20), Qt::AlignRight | Qt::AlignVCenter, tm);
+    p->drawText(QRect(r.right() - 12 - tmw, r.top() + rowTop, tmw, 20), Qt::AlignRight | Qt::AlignVCenter, tm);
     p->setFont(tf);
     p->setPen(Theme::text());
     const QString title = QFontMetrics(tf).elidedText((c.kind == "channel" ? "📢 " : c.kind == "group" ? "👥 " : "") + c.title, Qt::ElideRight, rw - tmw - 8);
-    p->drawText(QRect(tx, r.top() + 12, rw - tmw - 8, 20), Qt::AlignLeft | Qt::AlignVCenter, title);
+    p->drawText(QRect(tx, r.top() + rowTop, rw - tmw - 8, 20), Qt::AlignLeft | Qt::AlignVCenter, title);
     p->setFont(opt.font);
     p->setPen(Theme::muted());
     int bw = 0;
     if (c.unread > 0) {
         const QString n = c.unread > 999 ? "999+" : QString::number(c.unread);
         bw = qMax(22, QFontMetrics(opt.font).horizontalAdvance(n) + 14);
-        const QRect b(r.right() - 12 - bw, r.top() + 36, bw, 20);
+        const QRect b(r.right() - 12 - bw, r.top() + rowTop2, bw, 20);
         p->setPen(Qt::NoPen);
         p->setBrush(c.muted ? Theme::line() : Theme::accent());
         p->drawRoundedRect(b, 6, 6);
@@ -211,7 +229,7 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     }
     p->setPen(Theme::muted());
     const QString last = (c.lastOut ? "Вы: " : "") + c.lastText;
-    p->drawText(QRect(tx, r.top() + 36, rw - bw, 20), Qt::AlignLeft | Qt::AlignVCenter,
+    p->drawText(QRect(tx, r.top() + rowTop2, rw - bw, 20), Qt::AlignLeft | Qt::AlignVCenter,
                 QFontMetrics(opt.font).elidedText(last, Qt::ElideRight, rw - bw));
     p->restore();
 }

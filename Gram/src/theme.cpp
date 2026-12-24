@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "prefs.h"
 #include <QDateTime>
 #include <QFont>
 #include <QLocale>
@@ -6,9 +7,26 @@
 #include <QPainter>
 #include <QPainterPath>
 
+QColor Theme::accent() {
+    const QString a = Prefs::i().accent();
+    return QColor(a == "violet" ? "#8B5CF6" : a == "green" ? "#00BF63" : a == "red" ? "#FF3131" : "#F5C542");
+}
+
+QColor Theme::accentHover() { return accent().lighter(118); }
+
+QColor Theme::onAccent() {
+    const QString a = Prefs::i().accent();
+    return (a == "violet" || a == "red") ? QColor("#FFFFFF") : QColor("#12071F");
+}
+
+int Theme::fontPx() {
+    const int f = Prefs::i().fontSize();
+    return f == 0 ? 12 : f == 2 ? 16 : 14;
+}
+
 QString Theme::styleSheet() {
-    return QString(R"(
-* { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: 14px; color: #F7F2FF; }
+    QString css = QString(R"(
+* { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: %FS%px; color: #F7F2FF; }
 QMainWindow, QDialog { background: #12071F; }
 QWidget#side { background: rgba(255,255,255,0.04); border-right: 1px solid rgba(255,255,255,0.08); }
 QWidget#chatHeader { background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); }
@@ -17,22 +35,36 @@ QLabel#muted, QLabel[muted="true"] { color: #B8A8D8; }
 QLabel#title { font-size: 22px; font-weight: 600; }
 QLabel#err { color: #FF3131; }
 QLabel#ok { color: #00BF63; }
-QLabel#warn { color: #F5C542; }
+QLabel#warn { color: %ACC%; }
 QLineEdit, QPlainTextEdit { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 8px 10px; selection-background-color: #8B5CF6; }
-QLineEdit:focus, QPlainTextEdit:focus { border-color: #F5C542; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: %ACC%; }
 QPushButton { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 8px 16px; }
 QPushButton:hover { border-color: #8B5CF6; }
 QPushButton:disabled { color: #7A6A9A; }
-QPushButton#sendSq { background: #F5C542; border: none; border-radius: 22px; color: #12071F; font-size: 20px; font-weight: 800; min-width: 44px; max-width: 44px; min-height: 44px; max-height: 44px; padding: 0; }
-QPushButton#sendSq:hover { background: #FFD65E; }
-QPushButton#primary { background: #F5C542; border-color: #F5C542; color: #12071F; font-weight: 600; }
-QPushButton#primary:hover { background: #FFD65E; }
-QPushButton#primary:disabled { background: #6B5A2A; border-color: #6B5A2A; color: #12071F; }
+QPushButton#sendSq { background: %ACC%; border: none; border-radius: 22px; color: %ON%; font-size: 20px; font-weight: 800; min-width: 44px; max-width: 44px; min-height: 44px; max-height: 44px; padding: 0; }
+QPushButton#sendSq:hover { background: %ACCH%; }
+QPushButton#primary { background: %ACC%; border-color: %ACC%; color: %ON%; font-weight: 600; }
+QPushButton#primary:hover { background: %ACCH%; }
+QPushButton#primary:disabled { background: %ACCD%; border-color: %ACCD%; color: %ON%; }
 QPushButton#flat { background: transparent; border: none; padding: 6px 10px; color: #B8A8D8; }
-QPushButton#flat:hover { color: #F5C542; }
+QPushButton#flat:hover { color: %ACC%; }
 QPushButton#icon { background: transparent; border: none; font-size: 18px; padding: 6px 10px; }
 QPushButton::menu-indicator { image: none; }
-QPushButton#icon:hover { color: #F5C542; }
+QPushButton#icon:hover { color: %ACC%; }
+QPushButton#icon[on="true"] { color: %ACC%; }
+QPushButton#chip { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 3px 10px; font-size: 12px; }
+QPushButton#chip:hover { border-color: %ACC%; }
+QLabel#call { color: %ACC%; font-size: 12px; }
+QPushButton#pinbar { background: rgba(255,255,255,0.05); border: none; border-bottom: 1px solid rgba(255,255,255,0.08); border-radius: 0; padding: 6px 16px; color: #B8A8D8; text-align: left; }
+QPushButton#pinbar:hover { color: %ACC%; }
+QStatusBar { background: rgba(255,255,255,0.04); color: #B8A8D8; }
+QStatusBar::item { border: none; }
+QCheckBox { spacing: 8px; }
+QListWidget { background: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; outline: none; }
+QListWidget::item { padding: 8px 10px; }
+QListWidget::item:selected { background: #3B2A5C; }
+QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
 QListView { background: transparent; border: none; outline: none; }
 QListView#chats::item:hover { background: #1B0F2E; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
@@ -47,6 +79,12 @@ QComboBox { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; 
 QComboBox QAbstractItemView { background: #1B0F2E; border: 1px solid #3B2A5C; selection-background-color: #3B2A5C; }
 QToolTip { background: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; }
 )");
+    css.replace("%ACC%", accent().name());
+    css.replace("%ACCH%", accentHover().name());
+    css.replace("%ON%", onAccent().name());
+    css.replace("%ACCD%", accent().darker(220).name());
+    css.replace("%FS%", QString::number(fontPx()));
+    return css;
 }
 
 QColor Theme::colorFor(qint64 id) {
@@ -109,9 +147,18 @@ QString Theme::dayText(qint64 t) {
 
 void Theme::paintGhostBg(QWidget *w) {
     QPainter p(w);
+    const Prefs &pr = Prefs::i();
+    if (pr.light() || pr.bg() == 1) { p.fillRect(w->rect(), bg()); return; }
     QLinearGradient g(0, 0, w->width() * 0.35, w->height());
     g.setColorAt(0.0, QColor("#3a1a78"));
     g.setColorAt(0.55, QColor("#12071F"));
     g.setColorAt(1.0, QColor("#0a0412"));
     p.fillRect(w->rect(), g);
+    if (pr.bg() == 2) {          // еле заметный призрак в углу
+        static const QPixmap logo(":/logo.png");
+        const int sz = qMin(w->width(), w->height()) * 3 / 4;
+        p.setOpacity(0.07);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawPixmap(QRect(w->width() - sz - 20, w->height() - sz - 10, sz, sz), logo);
+    }
 }

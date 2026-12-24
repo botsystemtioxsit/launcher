@@ -21,5 +21,5 @@ class ChatDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(300, 68); }
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override;
 };

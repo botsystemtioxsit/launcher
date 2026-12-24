@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QSet>
 #include <QJsonObject>
+#include <QTimer>
 #include <functional>
 
 // Вся «умная» часть: разбирает ответы TDLib, ведёт списки чатов и сообщений, отправляет запросы.
@@ -39,8 +40,17 @@ public:
     void loadOlder();
     void sendText(const QString &text);
     void sendFile(const QString &path);
-    void markRead();
-    void setActive(bool active) { active_ = active; if (active) markRead(); }
+    void markRead();                       // само, если разрешено (не «Призрак» и не «прочитаю сам»)
+    void markReadNow();                    // по просьбе человека — всегда
+    void setActive(bool active);
+    void sendTextAt(const QString &text, qint64 when);            // отправить позже (запланированное сообщение)
+    void sendReplyText(qint64 replyTo, const QString &text);      // ответ на сообщение (так админ-инструменты шлют команды боту)
+    void loadPinned();                     // последнее закреплённое — в полосу над перепиской
+    void loadPinnedAll();                  // весь список закреплённых
+    void downloadPhoto(int fileId);        // фото по нажатию (экономия трафика)
+    struct CallInfo { qint64 chatId = 0; bool active = false; int people = 0; bool recording = false; qint64 recSince = 0; };
+    CallInfo call() const { return call_; }
+    int unreadHere() const;
     void shutdown() { be_->shutdown(); }
 
 signals:
@@ -52,6 +62,9 @@ signals:
     void chatTitleChanged(qint64 id);
     void historyLoaded(bool initial);
     void unreadChanged(int total);
+    void pinnedBar(qint64 chat, const QString &text);
+    void pinnedList(const QVector<MsgInfo> &list);
+    void callChanged();
 
 private:
     Backend *be_;
@@ -67,6 +80,11 @@ private:
     QHash<qint64, QString> names_;
     QHash<int, QString> filePaths_;
     QSet<int> downloading_;
+    CallInfo call_;
+    QTimer callTimer_;
+    void pollCall();
+    void applyOnline();
+    void sendWithOptions(const QJsonObject &content, const QJsonObject &opts, qint64 replyTo, std::function<void(const QJsonObject &)> cb);
 
     void request(QJsonObject obj, std::function<void(const QJsonObject &)> cb = nullptr);
     void handle(const QJsonObject &o);
@@ -79,7 +97,7 @@ private:
     MsgInfo parseMessage(const QJsonObject &m);
     QString describe(const QJsonObject &content, MsgInfo *into);
     void learnUser(const QJsonObject &user);
-    void wantFile(const QJsonObject &file, int *idOut, QString *pathOut);
+    void wantFile(const QJsonObject &file, int *idOut, QString *pathOut, bool fetch = true);
     void fileUpdated(const QJsonObject &file);
     void emitUnread();
 };

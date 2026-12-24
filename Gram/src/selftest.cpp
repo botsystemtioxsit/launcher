@@ -1,0 +1,154 @@
+#include "mockbackend.h"
+#include "prefs.h"
+#include "session.h"
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QEventLoop>
+#include <QJsonArray>
+#include <QTimer>
+
+// Проверка «умной» части без окна и без сети: подставной Telegram записывает, что у него просили.
+// Запуск: GhostShellGram --selftest-logic (в сборке на GitHub идёт на каждый пуш).
+namespace {
+int failed = 0, passed = 0;
+void check(bool ok, const char *what) {
+    if (ok) ++passed; else { ++failed; fprintf(stderr, "ПРОВАЛ: %s\n", what); }
+    printf("%s  %s\n", ok ? "ok " : "!! ", what);
+}
+void wait(int ms) {
+    QEventLoop l;
+    QTimer::singleShot(ms, &l, &QEventLoop::quit);
+    l.exec();
+}
+int count(MockBackend &be, const char *type, qint64 chat = 0) {
+    int n = 0;
+    for (const QJsonObject &r : be.requests())
+        if (r.value("@type").toString() == type && (!chat || qint64(r.value("chat_id").toDouble()) == chat)) ++n;
+    return n;
+}
+QJsonObject last(MockBackend &be, const char *type) {
+    for (int i = be.requests().size() - 1; i >= 0; --i)
+        if (be.requests()[i].value("@type").toString() == type) return be.requests()[i];
+    return {};
+}
+}
+
+int runLogicSelfTest() {
+    MockBackend be;
+    Session s(&be);
+    Prefs &P = Prefs::i();
+    QObject::connect(&s, &Session::authChanged, &s, [&](int a, const QString &) {
+        if (a == Session::WaitPhone) s.setPhone("+70000000000");
+        if (a == Session::WaitCode) s.submitCode("12345");
+    });
+    wait(1800);
+    check(s.auth() == Session::Ready, "вход по коду и список чатов загружены");
+    check(s.chats.rowOf(1) >= 0 && s.chats.rowOf(2) >= 0, "чаты появились в списке");
+
+    // --- экономия трафика: фото по нажатию (до того, как фото где-то уже скачано)
+    P.setSaveTraffic(true);
+    s.openChat(5);
+    wait(700);
+    bool manual = false;
+    for (int i = 0; i < s.msgs.count(); ++i) if (const MsgInfo *m = s.msgs.byRow(i)) if (m->photoId && m->photoManual) manual = true;
+    check(manual, "экономия трафика: фото ждёт нажатия");
+    check(count(be, "downloadFile") == 0, "экономия трафика: само ничего не скачивает");
+    s.downloadPhoto(77);
+    wait(400);
+    check(count(be, "downloadFile") == 1, "экономия трафика: по нажатию фото скачивается");
+    P.setSaveTraffic(false);
+
+    // --- обычный режим: само прочитывает, «в сети»
+    s.setActive(true);
+    wait(100);
+    s.openChat(2);
+    wait(500);
+    check(count(be, "viewMessages", 2) >= 1, "обычный режим: открыли чат — сообщения отмечены прочитанными");
+    check(last(be, "setOption").value("value").toObject().value("value").toBool(), "обычный режим: «в сети» включено");
+
+    // --- «Призрак»
+    P.setGhost(true);
+    wait(100);
+    check(!last(be, "setOption").value("value").toObject().value("value").toBool(), "«Призрак»: «в сети» выключено");
+    const int before = count(be, "viewMessages");
+    s.openChat(3);
+    wait(500);
+    check(count(be, "viewMessages") == before, "«Призрак»: сообщения не отмечаются прочитанными");
+    s.markReadNow();
+    wait(50);
+    check(count(be, "viewMessages", 3) == 1, "«Призрак»: кнопка «Прочитано» отмечает по просьбе");
+    P.setGhost(false);
+
+    // --- «прочитаю сам»
+    P.setDeferRead(true);
+    const int b2 = count(be, "viewMessages");
+    s.openChat(4);
+    wait(500);
+    check(count(be, "viewMessages") == b2, "«прочитаю сам»: само не отмечает");
+    check(P.ghost() == false, "«прочитаю сам» не включает «Призрак»");
+    P.setDeferRead(false);
+
+    // --- отправить позже, ответ командой
+    s.openChat(1);
+    wait(600);
+    const qint64 when = QDateTime::currentSecsSinceEpoch() + 7200;
+    s.sendTextAt("Позже", when);
+    wait(100);
+    QJsonObject sm = last(be, "sendMessage");
+    check(sm.value("options").toObject().value("scheduling_state").toObject().value("send_date").toDouble() == double(when), "отправить позже: время ушло в TDLib");
+    s.sendReplyText(777, "/mute 10");
+    wait(100);
+    sm = last(be, "sendMessage");
+    check(sm.value("reply_to").toObject().value("message_id").toDouble() == 777 && sm.value("reply_to_message_id").toDouble() == 777, "админ-инструменты: команда уходит ответом на сообщение");
+    check(sm.value("input_message_content").toObject().value("text").toObject().value("text").toString() == "/mute 10", "админ-инструменты: текст команды");
+
+    // --- закреплённые и видеочат
+    QString bar;
+    QObject::connect(&s, &Session::pinnedBar, &s, [&](qint64, const QString &t) { bar = t; });
+    s.loadPinned();
+    wait(100);
+    check(bar.contains("Правила чата"), "закреплённое сообщение показывается над перепиской");
+    int pinned = 0;
+    QObject::connect(&s, &Session::pinnedList, &s, [&](const QVector<MsgInfo> &v) { pinned = v.size(); });
+    s.loadPinnedAll();
+    wait(100);
+    check(pinned == 2, "список закреплённых загружается");
+    wait(300);
+    check(s.call().active && s.call().recording && s.call().people == 3, "видеочат: идёт, запись идёт, 3 участника");
+
+    // --- личные данные: черновики, заметки, скрытые чаты
+    P.setDraft(5, "недописанное");
+    P.setNote(5, "позвонить в пятницу");
+    check(P.draft(5) == "недописанное" && P.note(5) == "позвонить в пятницу" && P.hasNote(5), "черновики и заметки сохраняются");
+    P.setDraft(5, QString());
+    check(P.draft(5).isEmpty(), "черновик стирается");
+    P.setCode("кодик");
+    check(P.hasCode() && P.checkCode("кодик") && !P.checkCode("другой") && !P.checkCode("ко"), "код скрытых чатов: верный подходит, неверный нет");
+    const int u0 = s.chats.totalUnread();
+    const ChatInfo *c2 = s.chats.find(2);
+    P.setHidden(2, true);
+    check(!P.chatVisible(2) && s.chats.totalUnread() == u0 - (c2 && !c2->muted ? c2->unread : 0), "скрытый чат пропадает из списка и из счётчика");
+    check(!s.chats.snapshot().isEmpty(), "список для быстрого перехода собирается");
+    bool listed = false;
+    for (const ChatInfo &c : s.chats.snapshot()) if (c.id == 2) listed = true;
+    check(!listed, "скрытого чата нет в быстром переходе");
+    P.setRevealed(true);
+    listed = false;
+    for (const ChatInfo &c : s.chats.snapshot()) if (c.id == 2) listed = true;
+    check(listed, "по коду скрытый чат показывается");
+    P.setRevealed(false);
+    P.clearCode();
+    check(!P.hasCode() && !P.isHidden(2), "забыли код — скрытые чаты вернулись");
+
+    // --- оформление
+    P.setAccent("violet");
+    check(P.accent() == "violet", "акцент меняется");
+    P.setAccent("нет-такого");
+    check(P.accent() == "violet", "неизвестный акцент отклоняется");
+    P.setAccent("gold");
+    check(Prefs::validProfile("second") && !Prefs::validProfile("../x") && !Prefs::validProfile(""), "имя дополнительного аккаунта проверяется");
+
+    be.deleteLater();
+    printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);
+    return failed ? 1 : 0;
+}

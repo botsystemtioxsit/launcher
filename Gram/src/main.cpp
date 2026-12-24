@@ -1,29 +1,46 @@
 #include "mainwindow.h"
 #include "mockbackend.h"
+#include "prefs.h"
 #include "tdbackend.h"
 #include "theme.h"
 #include <QApplication>
 #include <QDir>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QFont>
 #include <QTimer>
 
+int runLogicSelfTest();
+
 int main(int argc, char **argv) {
-    for (int i = 1; i < argc; ++i)
-        if (QByteArray(argv[i]) == "--selftest-td" && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray a(argv[i]);
+        if ((a == "--selftest-td" || a == "--selftest-logic") && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
     QApplication app(argc, argv);
     app.setOrganizationName("GhostShell");
     app.setApplicationName("GhostShellGram");
     app.setApplicationVersion(GSG_VERSION);
-    app.setStyleSheet(Theme::styleSheet());
-    bool mock = false, selftestTd = false;
+    bool mock = false, selftestTd = false, selftestLogic = false;
     QString shots;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
+        if (args[i] == "--profile" && i + 1 < args.size()) Prefs::setProfile(args[++i]);       // дополнительный аккаунт: свои данные и настройки
+        if (args[i] == "--selftest-logic") selftestLogic = true;
         if (args[i] == "--version") { printf("%s\n", GSG_VERSION); return 0; }
         if (args[i] == "--mock") mock = true;
         if (args[i] == "--selftest-td") selftestTd = true;
         if (args[i] == "--shots" && i + 1 < args.size()) { shots = args[++i]; mock = true; }
     }
+    if (selftestLogic) {   // проверка без окна и сети: настройки и данные кладём во временную папку
+        static QTemporaryDir tmp;
+        qputenv("GSG_DATA", tmp.path().toUtf8());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
+        const int rc = runLogicSelfTest();
+        return rc;
+    }
+    app.setStyleSheet(Theme::styleSheet());
     QString err;
     if (selftestTd) {   // проверка сборки: tdjson находится, открывается и TDLib доходит до «введите номер» (сеть не нужна)
         TdBackend td;

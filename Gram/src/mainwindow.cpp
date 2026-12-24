@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "dialogs.h"
+#include "prefs.h"
 #include "proxydialog.h"
 #include "theme.h"
 #include <QApplication>
@@ -6,12 +8,16 @@
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QProcess>
 #include <QScrollBar>
+#include <QShortcut>
+#include <QStatusBar>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -24,6 +30,21 @@ protected:
 };
 }
 
+class MainWindow::ChatFilter : public QSortFilterProxyModel {
+public:
+    using QSortFilterProxyModel::QSortFilterProxyModel;
+    void setNeedle(const QString &n) { needle_ = n; invalidateFilter(); }
+    void refresh() { invalidateFilter(); }
+protected:
+    bool filterAcceptsRow(int r, const QModelIndex &p) const override {
+        const ChatInfo c = sourceModel()->index(r, 0, p).data(ChatModel::InfoRole).value<ChatInfo>();
+        if (!Prefs::i().chatVisible(c.id)) return false;
+        return needle_.isEmpty() || c.title.contains(needle_, Qt::CaseInsensitive);
+    }
+private:
+    QString needle_;
+};
+
 void InputEdit::keyPressEvent(QKeyEvent *e) {
     if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(e->modifiers() & Qt::ShiftModifier)) {
         emit submit();
@@ -33,7 +54,7 @@ void InputEdit::keyPressEvent(QKeyEvent *e) {
 }
 
 MainWindow::MainWindow(Session *session, const QString &startError) : s_(session) {
-    setWindowTitle("Ghost Shell Gram");
+    setWindowTitle(baseTitle());
     setWindowIcon(QIcon(":/logo.png"));
     resize(1100, 720);
     setMinimumSize(760, 480);
@@ -57,7 +78,28 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     });
     connect(s_, &Session::authError, login_, &LoginWidget::showError);
     connect(s_, &Session::connectionText, this, [this](const QString &t) { connLabel_->setText(t); connLabel_->setVisible(!t.isEmpty()); });
-    connect(s_, &Session::unreadChanged, this, [this](int n) { setWindowTitle(n > 0 ? QString("(%1) Ghost Shell Gram").arg(n) : "Ghost Shell Gram"); });
+    connect(s_, &Session::unreadChanged, this, [this](int n) { setWindowTitle(n > 0 ? QString("(%1) ").arg(n) + baseTitle() : baseTitle()); refreshExtras(); });
+    connect(&Prefs::i(), &Prefs::changed, this, &MainWindow::applyLook);
+    connect(&Prefs::i(), &Prefs::hiddenChanged, this, [this] {
+        proxy_->refresh();
+        relockBtn_->setVisible(Prefs::i().revealed());
+        if (s_->currentChat() && !Prefs::i().chatVisible(s_->currentChat())) { saveDraft(); s_->closeChat(); shownChat_ = 0; right_->setCurrentIndex(0); }
+    });
+    auto *sc = new QShortcut(QKeySequence("Ctrl+K"), this);
+    connect(sc, &QShortcut::activated, this, &MainWindow::quickSwitch);
+    draftTimer_.setSingleShot(true);
+    draftTimer_.setInterval(800);
+    connect(&draftTimer_, &QTimer::timeout, this, &MainWindow::saveDraft);
+    callTick_.setInterval(1000);
+    connect(&callTick_, &QTimer::timeout, this, &MainWindow::updateCallLabel);
+    callTick_.start();
+    connect(s_, &Session::callChanged, this, &MainWindow::updateCallLabel);
+    connect(s_, &Session::pinnedBar, this, [this](qint64 id, const QString &t) {
+        if (id != s_->currentChat()) return;
+        pinBar_->setVisible(!t.isEmpty());
+        pinBar_->setText("📌  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
+    });
+    connect(s_, &Session::infoMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 6000); });
     if (!startError.isEmpty()) login_->showFatal(startError);
 }
 
@@ -89,6 +131,9 @@ void MainWindow::buildChats() {
     auto *menuBtn = new QPushButton("☰");
     menuBtn->setObjectName("icon");
     auto *menu = new QMenu(this);
+    menu->addAction("Настройки…", this, &MainWindow::openSettings);
+    menu->addAction("Быстрый переход  (Ctrl+K)", this, &MainWindow::quickSwitch);
+    menu->addAction("Открыть другой аккаунт…", this, &MainWindow::newAccount);
     menu->addAction("Прокси…", this, &MainWindow::editProxy);
     menu->addAction("О программе", this, &MainWindow::showAbout);
     menu->addSeparator();
@@ -98,14 +143,18 @@ void MainWindow::buildChats() {
     menu->addAction("Закрыть программу", this, &QWidget::close);
     menuBtn->setMenu(menu);
     top->addWidget(menuBtn);
-    auto *search = new QLineEdit;
-    search->setPlaceholderText("/ поиск");
-    top->addWidget(search, 1);
+    search_ = new QLineEdit;
+    search_->setPlaceholderText("/ поиск");
+    top->addWidget(search_, 1);
+    ghostBtn_ = new QPushButton("👻");
+    ghostBtn_->setObjectName("icon");
+    ghostBtn_->setToolTip("Режим «Призрак»: читать, оставаясь невидимым");
+    ghostBtn_->setProperty("on", Prefs::i().ghost());
+    connect(ghostBtn_, &QPushButton::clicked, this, &MainWindow::toggleGhost);
+    top->addWidget(ghostBtn_);
     sl->addLayout(top);
-    proxy_ = new QSortFilterProxyModel(this);
+    proxy_ = new ChatFilter(this);
     proxy_->setSourceModel(&s_->chats);
-    proxy_->setFilterRole(ChatModel::TitleRole);
-    proxy_->setFilterCaseSensitivity(Qt::CaseInsensitive);
     chatList_ = new QListView;
     chatList_->setObjectName("chats");
     chatList_->setModel(proxy_);
@@ -121,7 +170,22 @@ void MainWindow::buildChats() {
     connLabel_->setContentsMargins(0, 6, 0, 8);
     connLabel_->hide();
     sl->addWidget(connLabel_);
-    connect(search, &QLineEdit::textChanged, proxy_, &QSortFilterProxyModel::setFilterFixedString);
+    relockBtn_ = new QPushButton("🔒 Скрыть чаты снова");
+    relockBtn_->setObjectName("flat");
+    relockBtn_->hide();
+    connect(relockBtn_, &QPushButton::clicked, this, [] { Prefs::i().setRevealed(false); });
+    sl->addWidget(relockBtn_);
+    connect(search_, &QLineEdit::textChanged, this, [this](const QString &t) {
+        if (Prefs::i().hasCode() && t.size() >= 3 && Prefs::i().checkCode(t)) {      // кодом из поиска показываем скрытые чаты
+            Prefs::i().setRevealed(true);
+            search_->clear();
+            statusBar()->showMessage("Скрытые чаты показаны", 4000);
+            return;
+        }
+        proxy_->setNeedle(t);
+    });
+    chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
     h->addWidget(side);
 
     // ---- справа: переписка
@@ -167,7 +231,32 @@ void MainWindow::buildChats() {
     tl->addWidget(hdrTitle_);
     tl->addWidget(hdrSub_);
     hl->addLayout(tl, 1);
+    callLabel_ = new QLabel;
+    callLabel_->setObjectName("call");
+    callLabel_->hide();
+    hl->addWidget(callLabel_);
+    readBtn_ = new QPushButton("✓ Прочитано");
+    readBtn_->setObjectName("chip");
+    readBtn_->setToolTip("Отметить сообщения в этом чате прочитанными");
+    readBtn_->hide();
+    connect(readBtn_, &QPushButton::clicked, this, [this] { s_->markReadNow(); });
+    hl->addWidget(readBtn_);
+    pinBtn_ = new QPushButton("📌");
+    pinBtn_->setObjectName("icon");
+    pinBtn_->setToolTip("Закреплённые сообщения");
+    connect(pinBtn_, &QPushButton::clicked, this, &MainWindow::openPinned);
+    hl->addWidget(pinBtn_);
+    noteBtn_ = new QPushButton("📝");
+    noteBtn_->setObjectName("icon");
+    noteBtn_->setToolTip("Личная заметка к чату");
+    connect(noteBtn_, &QPushButton::clicked, this, &MainWindow::openNote);
+    hl->addWidget(noteBtn_);
     pl->addWidget(hdr);
+    pinBar_ = new QPushButton;
+    pinBar_->setObjectName("pinbar");
+    pinBar_->setCursor(Qt::PointingHandCursor);
+    pinBar_->hide();
+    pl->addWidget(pinBar_);
 
     msgView_ = new QListView;
     msgView_->setModel(&s_->msgs);
@@ -197,8 +286,12 @@ void MainWindow::buildChats() {
     sendBtn_ = new QPushButton("➤");
     sendBtn_->setObjectName("sendSq");
     sendBtn_->setToolTip("Отправить (Enter)");
+    laterBtn_ = new QPushButton("⏰");
+    laterBtn_->setObjectName("icon");
+    laterBtn_->setToolTip("Отправить позже…");
     bl->addWidget(clip);
     bl->addWidget(input_, 1);
+    bl->addWidget(laterBtn_);
     bl->addWidget(sendBtn_);
     pl->addWidget(bar);
     right_->addWidget(panel);
@@ -209,10 +302,16 @@ void MainWindow::buildChats() {
         if (!cur.isValid()) return;
         const ChatInfo c = cur.data(ChatModel::InfoRole).value<ChatInfo>();
         if (c.id == s_->currentChat()) return;
+        saveDraft();
         bubbles_->setGroup(c.kind == "group" || c.kind == "channel");
         updateHeader(c.id);
         right_->setCurrentIndex(1);
+        pinBar_->hide();
+        shownChat_ = c.id;
         s_->openChat(c.id);
+        input_->setPlainText(Prefs::i().draft(c.id));
+        input_->moveCursor(QTextCursor::End);
+        refreshExtras();
         input_->setFocus();
     });
     connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] {      // после пересортировки оставляем открытый чат выбранным
@@ -228,6 +327,8 @@ void MainWindow::buildChats() {
     connect(input_, &InputEdit::submit, this, &MainWindow::doSend);
     connect(input_, &QPlainTextEdit::textChanged, this, &MainWindow::updateInputHeight);
     connect(clip, &QPushButton::clicked, this, &MainWindow::attach);
+    connect(laterBtn_, &QPushButton::clicked, this, &MainWindow::sendLater);
+    connect(input_, &QPlainTextEdit::textChanged, this, [this] { draftTimer_.start(); });
 
     QScrollBar *sb = msgView_->verticalScrollBar();
     connect(&s_->msgs, &QAbstractItemModel::rowsAboutToBeInserted, this, [this, sb](const QModelIndex &, int first, int) {
@@ -248,14 +349,14 @@ void MainWindow::buildChats() {
     });
     connect(sb, &QScrollBar::valueChanged, this, [this](int v) { if (v < 60) s_->loadOlder(); });
     connect(s_, &Session::historyLoaded, this, [this](bool initial) { if (initial) QTimer::singleShot(0, this, [this] { msgView_->doItemsLayout(); scrollBottom(); }); });
-    connect(msgView_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        const QModelIndex i = msgView_->indexAt(pos);
-        if (!i.isValid()) return;
+    connect(msgView_, &QWidget::customContextMenuRequested, this, &MainWindow::messageMenu);
+    connect(msgView_, &QListView::clicked, this, [this](const QModelIndex &i) {
         const MsgInfo m = i.data(MessageModel::InfoRole).value<MsgInfo>();
-        QMenu menu;
-        QAction *copy = menu.addAction("Копировать текст");
-        if (menu.exec(msgView_->viewport()->mapToGlobal(pos)) == copy) QApplication::clipboard()->setText(m.text);
+        if (m.photoManual && m.photoId && m.photoPath.isEmpty()) { s_->msgs.photoLoading(m.photoId); s_->downloadPhoto(m.photoId); }
     });
+    connect(pinBar_, &QPushButton::clicked, this, &MainWindow::openPinned);
+    connect(&s_->chats, &QAbstractItemModel::dataChanged, this, [this] { refreshExtras(); });
+    connect(&s_->chats, &QAbstractItemModel::layoutChanged, this, [this] { refreshExtras(); });
 }
 
 void MainWindow::updateHeader(qint64 id) {
@@ -312,6 +413,7 @@ void MainWindow::openRow(int row) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
+    saveDraft();
     s_->shutdown();
     e->accept();
 }
@@ -319,6 +421,177 @@ void MainWindow::closeEvent(QCloseEvent *e) {
 void MainWindow::changeEvent(QEvent *e) {
     if (e->type() == QEvent::ActivationChange) s_->setActive(isActiveWindow());
     QMainWindow::changeEvent(e);
+}
+
+QString MainWindow::baseTitle() const {
+    return Prefs::profile() == "main" ? QString("Ghost Shell Gram") : "Ghost Shell Gram · " + Prefs::profile();
+}
+
+void MainWindow::saveDraft() {
+    if (shownChat_) Prefs::i().setDraft(shownChat_, input_->toPlainText());
+}
+
+// Внешний вид поменяли в настройках: перерисовываем всё сразу.
+void MainWindow::applyLook() {
+    qApp->setStyleSheet(Theme::styleSheet());
+    ghostBtn_->setProperty("on", Prefs::i().ghost());
+    ghostBtn_->style()->unpolish(ghostBtn_);
+    ghostBtn_->style()->polish(ghostBtn_);
+    msgView_->doItemsLayout();
+    chatList_->doItemsLayout();
+    msgView_->viewport()->update();
+    chatList_->viewport()->update();
+    chatsPage_->update();
+    if (s_->currentChat()) updateHeader(s_->currentChat());
+    refreshExtras();
+}
+
+// Кнопки шапки: «Прочитано» (когда само не отмечается), цвет значка заметки.
+void MainWindow::refreshExtras() {
+    const bool inChat = s_->currentChat() != 0;
+    readBtn_->setVisible(inChat && !Prefs::i().autoRead() && s_->unreadHere() > 0);
+    noteBtn_->setProperty("on", inChat && Prefs::i().hasNote(s_->currentChat()));
+    noteBtn_->style()->unpolish(noteBtn_);
+    noteBtn_->style()->polish(noteBtn_);
+    updateCallLabel();
+}
+
+void MainWindow::updateCallLabel() {
+    const Session::CallInfo c = s_->call();
+    if (!s_->currentChat() || c.chatId != s_->currentChat() || !c.active) { callLabel_->hide(); return; }
+    QString t = QString("🎥 видеочат · %1").arg(c.people);
+    if (c.recording) {
+        const qint64 sec = QDateTime::currentSecsSinceEpoch() - c.recSince;
+        t += QString("  ·  🔴 запись %1:%2:%3").arg(sec / 3600).arg((sec / 60) % 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
+    }
+    callLabel_->setText(t);
+    callLabel_->show();
+}
+
+void MainWindow::toggleGhost() {
+    Prefs::i().setGhost(!Prefs::i().ghost());
+    statusBar()->showMessage(Prefs::i().ghost() ? "Режим «Призрак» включён: вас не видно «в сети», сообщения не отмечаются прочитанными"
+                                                : "Режим «Призрак» выключен", 6000);
+}
+
+void MainWindow::openSettings() {
+    SettingsDialog d(this);
+    d.exec();
+}
+
+void MainWindow::quickSwitch() {
+    if (root_->currentWidget() != chatsPage_) return;
+    QuickSwitcher d(s_->chats.snapshot(), this);
+    if (d.exec() != QDialog::Accepted || !d.chosen()) return;
+    const int r = s_->chats.rowOf(d.chosen());
+    if (r < 0) return;
+    const QModelIndex i = proxy_->mapFromSource(s_->chats.index(r));
+    if (i.isValid()) chatList_->setCurrentIndex(i);
+    else {          // чат не виден в текущем поиске: сбросим поиск и откроем
+        search_->clear();
+        const QModelIndex j = proxy_->mapFromSource(s_->chats.index(r));
+        if (j.isValid()) chatList_->setCurrentIndex(j);
+    }
+}
+
+void MainWindow::openNote() {
+    const qint64 id = s_->currentChat();
+    if (!id) return;
+    ChatInfo *c = s_->chats.find(id);
+    NoteDialog d(c ? c->title : QString(), Prefs::i().note(id), this);
+    if (d.exec() == QDialog::Accepted) { Prefs::i().setNote(id, d.text()); refreshExtras(); }
+}
+
+void MainWindow::openPinned() {
+    if (!s_->currentChat()) return;
+    auto *conn = new QMetaObject::Connection;
+    *conn = connect(s_, &Session::pinnedList, this, [this, conn](const QVector<MsgInfo> &list) {
+        disconnect(*conn);
+        delete conn;
+        PinnedDialog d(list, [this](qint64 u) { return s_->userName(u); }, this);
+        d.exec();
+    });
+    s_->loadPinnedAll();
+}
+
+void MainWindow::sendLater() {
+    const QString t = input_->toPlainText().trimmed();
+    if (!s_->currentChat()) return;
+    if (t.isEmpty()) { statusBar()->showMessage("Сначала напишите сообщение, потом выберите время", 4000); return; }
+    ScheduleDialog d(this);
+    if (d.exec() != QDialog::Accepted) return;
+    s_->sendTextAt(t, d.when());
+    input_->clear();
+}
+
+void MainWindow::newAccount() {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, "Другой аккаунт",
+        "Короткое имя для нового окна (латиница, цифры, - и _).\nДля него откроется отдельное окно со своим входом, настройками и чатами.",
+        QLineEdit::Normal, "second", &ok).trimmed();
+    if (!ok || name.isEmpty()) return;
+    if (!Prefs::validProfile(name) || name == "main") { QMessageBox::warning(this, "Другой аккаунт", "Имя должно быть из латиницы, цифр, - и _ (до 20 знаков), и не «main»."); return; }
+    QStringList args{"--profile", name};
+    if (s_->isMock()) args << "--mock";
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+}
+
+void MainWindow::chatMenu(const QPoint &pos) {
+    const QModelIndex i = chatList_->indexAt(pos);
+    if (!i.isValid()) return;
+    const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
+    QMenu menu;
+    QAction *hide = nullptr, *unhide = nullptr;
+    if (Prefs::i().isHidden(c.id)) unhide = menu.addAction("Вернуть из скрытых");
+    else hide = menu.addAction("Скрыть чат (по коду)");
+    QAction *chosen = menu.exec(chatList_->viewport()->mapToGlobal(pos));
+    if (!chosen) return;
+    if (chosen == hide) {
+        if (!Prefs::i().hasCode()) {
+            bool ok = false;
+            const QString code = QInputDialog::getText(this, "Скрытые чаты",
+                "Придумайте код (минимум 3 знака). Чтобы показать скрытые чаты, введите его в поле поиска.\nЭто прячет чат в программе, но не шифрует переписку на диске.",
+                QLineEdit::Password, QString(), &ok);
+            if (!ok) return;
+            if (code.size() < 3) { QMessageBox::warning(this, "Скрытые чаты", "Код слишком короткий."); return; }
+            Prefs::i().setCode(code);
+        }
+        Prefs::i().setHidden(c.id, true);
+        Prefs::i().setRevealed(false);
+    } else if (chosen == unhide) {
+        Prefs::i().setHidden(c.id, false);
+    }
+}
+
+void MainWindow::messageMenu(const QPoint &pos) {
+    const QModelIndex i = msgView_->indexAt(pos);
+    if (!i.isValid()) return;
+    const MsgInfo m = i.data(MessageModel::InfoRole).value<MsgInfo>();
+    ChatInfo *c = s_->chats.find(s_->currentChat());
+    QMenu menu;
+    QAction *copy = menu.addAction("Копировать текст");
+    struct Tool { const char *title; const char *cmd; bool confirm; };
+    static const Tool tools[] = {
+        {"Мут на 10 минут", "/mute 10", false}, {"Мут на час", "/mute 1h", false}, {"Мут на сутки", "/mute 1d", false},
+        {"Снять мут", "/unmute", false}, {"Предупредить", "/warn", false}, {"Снять предупреждение", "/unwarn", false},
+        {"Выгнать из чата", "/kick", true}, {"Забанить", "/ban", true}, {"Удалить сообщение", "/del", false}};
+    QVector<QPair<QAction *, const Tool *>> acts;
+    if (c && c->kind == "group" && !m.out) {
+        menu.addSeparator();
+        QMenu *sub = menu.addMenu("🛡 Админ-инструменты (бот)");
+        sub->setToolTip("Команды боту «Терминал» ответом на это сообщение. Сработают, если вы администратор чата и бот включён (/admin_on).");
+        for (const Tool &t : tools) acts.push_back({sub->addAction(QString::fromUtf8(t.title)), &t});
+    }
+    QAction *pick = menu.exec(msgView_->viewport()->mapToGlobal(pos));
+    if (!pick) return;
+    if (pick == copy) { QApplication::clipboard()->setText(m.text); return; }
+    for (const auto &a : acts) {
+        if (a.first != pick) continue;
+        if (a.second->confirm && QMessageBox::question(this, "Админ-инструменты",
+                QString("Отправить боту команду %1 в ответ на это сообщение?").arg(a.second->cmd)) != QMessageBox::Yes) return;
+        s_->sendReplyText(m.id, a.second->cmd);
+        statusBar()->showMessage(QString("Команда %1 отправлена боту в чат").arg(a.second->cmd), 5000);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -338,8 +611,34 @@ void MainWindow::runShots(const QString &dir) {
         case 4: shot("5-chats.png"); openRow(0); break;
         case 5: shot("6-chat.png"); input_->setPlainText("Привет! Проверка отправки"); doSend(); break;
         case 6: break;
-        case 7: shot("7-sent.png"); resize(820, 620); break;
-        case 8: shot("8-narrow.png"); t->stop(); QCoreApplication::quit(); break;
+        case 7: shot("7-sent.png"); {
+                SettingsDialog d(this);
+                d.show();
+                QApplication::processEvents();
+                d.grab().save(dir + "/8-settings.png");
+                printf("снимок 8-settings.png\n");
+                d.close();
+            } break;
+        case 8: {
+                QuickSwitcher d(s_->chats.snapshot(), this);
+                d.show();
+                QApplication::processEvents();
+                d.grab().save(dir + "/9-switcher.png");
+                printf("снимок 9-switcher.png\n");
+                d.close();
+            }
+            Prefs::i().setGhost(true); Prefs::i().setDeferRead(true); Prefs::i().setAccent("violet"); Prefs::i().setBubbles(1); Prefs::i().setBg(2);
+            break;
+        case 9: shot("10-ghost-violet.png");
+            Prefs::i().setGhost(false); Prefs::i().setDeferRead(false); Prefs::i().setAccent("green"); Prefs::i().setBubbles(2); Prefs::i().setBg(0); Prefs::i().setDensity(1); Prefs::i().setFontSize(2);
+            break;
+        case 10: shot("11-green-flat-compact.png");
+            Prefs::i().setAccent("gold"); Prefs::i().setBubbles(0); Prefs::i().setDensity(0); Prefs::i().setFontSize(1); Prefs::i().setLight(true);
+            break;
+        case 11: shot("12-light.png");
+            Prefs::i().setLight(false); resize(820, 620);
+            break;
+        case 12: shot("13-narrow.png"); t->stop(); QCoreApplication::quit(); break;
         }
     });
     t->start();

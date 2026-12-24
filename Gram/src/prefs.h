@@ -1,0 +1,73 @@
+#pragma once
+#include <QObject>
+#include <QSet>
+#include <QString>
+
+// Настройки и личные данные программы (на этом компьютере): оформление, «Призрак», черновики, заметки, скрытые чаты.
+// У каждого профиля (--profile имя) свои — так живут несколько аккаунтов в разных окнах.
+class Prefs : public QObject {
+    Q_OBJECT
+public:
+    static Prefs &i();
+    static void setProfile(const QString &name);       // до первого обращения к i()
+    static QString profile();
+    static bool validProfile(const QString &name);
+
+    // приватность
+    bool ghost() const { return ghost_; }              // «Призрак»: не читаем, не светимся «в сети»
+    bool deferRead() const { return defer_; }          // не отмечать прочитанным само
+    bool autoRead() const { return !ghost_ && !defer_; }
+    // лёгкий режим и экономия
+    bool light() const { return light_; }              // без стекла и градиента, без фото профилей
+    bool saveTraffic() const { return light_ || save_; }   // фото в переписке — по нажатию
+    bool saveTrafficOnly() const { return save_; }
+    // оформление
+    QString accent() const { return accent_; }         // gold | violet | green | red
+    int bubbles() const { return bubbles_; }           // 0 стекло, 1 сплошные, 2 плоские
+    int fontSize() const { return font_; }             // 0 мелкий, 1 обычный, 2 крупный
+    int bg() const { return bg_; }                     // 0 «Призрак» (градиент), 1 ровный тёмный, 2 градиент с призраком
+    int density() const { return density_; }           // 0 свободно, 1 плотно
+
+    void setGhost(bool v);
+    void setDeferRead(bool v);
+    void setLight(bool v);
+    void setSaveTraffic(bool v);
+    void setAccent(const QString &v);
+    void setBubbles(int v);
+    void setFontSize(int v);
+    void setBg(int v);
+    void setDensity(int v);
+
+    // черновики и заметки
+    QString draft(qint64 chat) const;
+    void setDraft(qint64 chat, const QString &text);
+    QString note(qint64 chat) const;
+    void setNote(qint64 chat, const QString &text);
+    bool hasNote(qint64 chat) const { return !note(chat).isEmpty(); }
+
+    // скрытые чаты (по коду)
+    bool hasCode() const;
+    bool checkCode(const QString &code) const;
+    void setCode(const QString &code);
+    void clearCode();                                   // забыть код и вернуть все чаты в список
+    bool isHidden(qint64 chat) const { return hidden_.contains(chat); }
+    void setHidden(qint64 chat, bool hide);
+    QSet<qint64> hidden() const { return hidden_; }
+    bool revealed() const { return revealed_; }
+    void setRevealed(bool v);
+    bool chatVisible(qint64 chat) const { return !hidden_.contains(chat) || revealed_; }
+
+signals:
+    void changed();
+    void hiddenChanged();
+
+private:
+    explicit Prefs();
+    static QString profile_;
+    bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
+    QString accent_ = "gold";
+    int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0;
+    QSet<qint64> hidden_;
+    QString group() const;
+    void save();
+};

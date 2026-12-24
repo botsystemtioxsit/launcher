@@ -59,6 +59,7 @@ QJsonObject MockBackend::chat(qint64 id, const QString &title, const QString &ty
                   {"notification_settings", QJsonObject{{"mute_for", type == "channel" ? 100000 : 0}}},
                   {"last_message", message(id, nextId_ += 1048576, out, date, last, id)},
                   {"positions", QJsonArray{QJsonObject{{"@type", "chatPosition"}, {"list", QJsonObject{{"@type", "chatListMain"}}}, {"order", QString::number(order)}, {"is_pinned", false}}}}};
+    if (id == 1) c["video_chat"] = QJsonObject{{"@type", "videoChat"}, {"group_call_id", 555}, {"has_participants", true}};
     return {{"@type", "updateNewChat"}, {"chat", c}};
 }
 
@@ -82,7 +83,7 @@ QJsonObject MockBackend::history(qint64 chatId) {
         if (i == 4) {   // фото
             m["content"] = QJsonObject{{"@type", "messagePhoto"}, {"caption", QJsonObject{{"text", "Пробное фото"}}},
                 {"photo", QJsonObject{{"sizes", QJsonArray{QJsonObject{{"type", "m"}, {"width", 640}, {"height", 400},
-                    {"photo", QJsonObject{{"id", 77}, {"size", 1}, {"local", QJsonObject{{"path", photoPath_}, {"is_downloading_completed", true}}}}}}}}}}};
+                    {"photo", QJsonObject{{"id", 77}, {"size", 1}, {"local", QJsonObject{{"path", ""}, {"is_downloading_completed", false}}}}}}}}}}};
         }
         arr.append(m);
     }
@@ -92,6 +93,7 @@ QJsonObject MockBackend::history(qint64 chatId) {
 }
 
 void MockBackend::send(const QJsonObject &req) {
+    log_.push_back(req);
     const QString t = req.value("@type").toString();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     if (t == "setTdlibParameters") {
@@ -144,7 +146,32 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "getChatHistory") {
         if (req.value("from_message_id").toDouble() > 0) reply(req, {{"@type", "messages"}, {"total_count", 0}, {"messages", QJsonArray()}});
         else reply(req, history(qint64(req.value("chat_id").toDouble())));
+    } else if (t == "downloadFile") {
+        const int fid = req.value("file_id").toInt();
+        reply(req, {{"@type", "file"}, {"id", fid}});
+        later(150, {{"@type", "updateFile"}, {"file", QJsonObject{{"@type", "file"}, {"id", fid},
+            {"local", QJsonObject{{"path", photoPath_}, {"is_downloading_completed", true}}}}}});
+    } else if (t == "getGroupCall") {
+        reply(req, {{"@type", "groupCall"}, {"id", req.value("group_call_id")}, {"is_active", true}, {"participant_count", 3}, {"record_duration", 4980}});
+    } else if (t == "getChatPinnedMessage") {
+        const qint64 cid = qint64(req.value("chat_id").toDouble());
+        if (cid == 1) reply(req, message(cid, 3000LL * 1048576, false, now - 86400 * 3, "Правила чата: без рекламы, без ссылок, уважаем друг друга", 7));
+        else reply(req, {{"@type", "error"}, {"code", 404}, {"message", "Message not found"}});
+    } else if (t == "searchChatMessages") {
+        const qint64 cid = qint64(req.value("chat_id").toDouble());
+        QJsonArray arr;
+        if (cid == 1) {
+            arr.append(message(cid, 3000LL * 1048576, false, now - 86400 * 3, "Правила чата: без рекламы, без ссылок, уважаем друг друга", 7));
+            arr.append(message(cid, 2900LL * 1048576, false, now - 86400 * 9, "Запись видеочата идёт отрезками по 3 часа", 7));
+        }
+        reply(req, {{"@type", "foundChatMessages"}, {"total_count", arr.size()}, {"messages", arr}});
     } else if (t == "sendMessage") {
+        if (req.value("options").toObject().contains("scheduling_state")) {      // запланированное: в переписке появится само, в своё время
+            QJsonObject m = message(qint64(req.value("chat_id").toDouble()), nextId_ += 1048576, true, now, "отложено");
+            m["scheduling_state"] = req.value("options").toObject().value("scheduling_state");
+            reply(req, m);
+            return;
+        }
         const qint64 cid = qint64(req.value("chat_id").toDouble());
         const QString text = req.value("input_message_content").toObject().value("text").toObject().value("text").toString();
         const qint64 tmpId = nextId_ += 1048576;
