@@ -123,6 +123,9 @@ QPixmap Icons::pixmap(const QString &name, int px, const QColor &color) {
         P b; b.moveTo(3, 20); b.quadTo(3, 14, 9.5, 14); b.quadTo(14.5, 14, 15.5, 17.5); g.drawPath(b);
         g.drawLine(QPointF(16.5, 14), QPointF(22, 14));
         if (name == "userAdd") g.drawLine(QPointF(19.25, 11.25), QPointF(19.25, 16.75));
+    } else if (name == "close") {
+        g.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5));
+        g.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
     } else if (name == "more") {
         P d; d.addEllipse(QPointF(5.5, 12), 1.9, 1.9); d.addEllipse(QPointF(12, 12), 1.9, 1.9); d.addEllipse(QPointF(18.5, 12), 1.9, 1.9); fill(d);
     } else if (name == "camera") {

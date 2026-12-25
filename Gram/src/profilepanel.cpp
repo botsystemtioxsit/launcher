@@ -14,7 +14,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QVariantAnimation>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -171,8 +174,11 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     };
     auto *gear = mk("gear", "Настройки");
     auto *more = mk("more", "Меню");
+    auto *close = mk("close", "Закрыть панель");
+    connect(close, &QPushButton::clicked, this, [this] { if (onClose) onClose(); });
     connect(gear, &QPushButton::clicked, this, [this] { if (onSettings) onSettings(); });
     connect(more, &QPushButton::clicked, this, [this, more] { if (onMenu) onMenu(more); });
+    bl->addWidget(close);
     bl->addWidget(gear);
     bl->addWidget(more);
     bl->addStretch();
@@ -365,4 +371,169 @@ void ProfilePanel::reload(bool force) {
             setGifts(isErr(r2) ? GiftSummary() : giftSummary(r2), true);
         });
     });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- ProfileDrawer
+namespace {
+constexpr int kPad = 8, kScrollW = 274, kFullW = kScrollW + 2 * kPad;
+}
+
+ProfileDrawer::ProfileDrawer(Session *s, QWidget *parent) : QWidget(parent) {
+    hide();
+    setFixedWidth(0);
+    panel_ = new ProfilePanel(s);
+    scroll_ = new QScrollArea(this);
+    scroll_->setWidget(panel_);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->setStyleSheet("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }");
+    scroll_->viewport()->setAutoFillBackground(false);
+    scroll_->setFixedWidth(kScrollW);
+    anim_ = new QVariantAnimation(this);
+    anim_->setDuration(230);
+    anim_->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { t_ = v.toDouble(); apply(); });
+    connect(anim_, &QVariantAnimation::finished, this, [this] {
+        if (!open_) { hide(); emit closed(); }
+    });
+}
+
+// Ширина колонки растёт от нуля; содержимое привязано к правому краю, поэтому панель «выезжает» из-за левого края окна.
+void ProfileDrawer::apply() {
+    setFixedWidth(int(kFullW * t_ + 0.5));
+    resizeEvent(nullptr);
+    update();
+}
+
+void ProfileDrawer::resizeEvent(QResizeEvent *) {
+    scroll_->setFixedHeight(qMax(120, height() - 2 * kPad));
+    scroll_->move(width() - kScrollW - kPad, kPad);
+}
+
+void ProfileDrawer::setOpen(bool on, bool animate) {
+    if (on == open_ && (anim_->state() == QAbstractAnimation::Running || t_ == (on ? 1.0 : 0.0))) return;
+    open_ = on;
+    anim_->stop();
+    if (on) {
+        show();
+        panel_->reload();
+    }
+    if (!animate || Prefs::i().light()) {
+        t_ = on ? 1 : 0;
+        apply();
+        if (!on) { hide(); emit closed(); }
+        return;
+    }
+    anim_->setStartValue(t_);
+    anim_->setEndValue(on ? 1.0 : 0.0);
+    anim_->start();
+}
+
+void ProfileDrawer::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(30), Theme::rad(30));
+    QColor bg = Theme::panel();
+    bg.setAlpha(Prefs::i().light() ? 255 : 235);
+    p.fillPath(path, bg);
+    p.setPen(QPen(Theme::line(), 1));
+    p.drawPath(path);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- SideColumn
+namespace {
+constexpr int kSidePad = 8, kSideInner = 372, kSideFull = kSideInner + 2 * kSidePad;
+}
+
+SideColumn::SideColumn(QWidget *parent) : QWidget(parent) {
+    hide();
+    setFixedWidth(0);
+    x_ = new QPushButton(this);
+    x_->setFixedSize(30, 30);
+    x_->setFlat(true);
+    x_->setCursor(Qt::PointingHandCursor);
+    x_->setToolTip("Закрыть");
+    x_->setIcon(QIcon(Icons::pixmap("close", 18, QColor(255, 255, 255))));
+    x_->setIconSize(QSize(18, 18));
+    x_->setStyleSheet("QPushButton { background: rgba(0,0,0,0.34); border: none; border-radius: 15px; } QPushButton:hover { background: rgba(0,0,0,0.55); }");
+    connect(x_, &QPushButton::clicked, this, [this] { closeColumn(); });
+    anim_ = new QVariantAnimation(this);
+    anim_->setDuration(230);
+    anim_->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { t_ = v.toDouble(); apply(); });
+    connect(anim_, &QVariantAnimation::finished, this, [this] {
+        if (open_) return;
+        hide();
+        if (content_) { content_->deleteLater(); content_ = nullptr; }
+    });
+}
+
+// Содержимое привязано к левому краю колонки: пока колонка растёт, оно «въезжает» справа, а не открывается шторкой.
+void SideColumn::layoutInner() {
+    if (content_) content_->setGeometry(kSidePad, kSidePad, kSideInner, qMax(120, height() - 2 * kSidePad));
+    x_->move(kSidePad + kSideInner - x_->width() - 12, kSidePad + 12);
+    x_->raise();
+}
+
+void SideColumn::apply() {
+    setFixedWidth(int(kSideFull * t_ + 0.5));
+    layoutInner();
+    update();
+}
+
+void SideColumn::resizeEvent(QResizeEvent *) { layoutInner(); }
+
+void SideColumn::animateTo(double v) {
+    anim_->stop();
+    if (Prefs::i().light()) {
+        t_ = v;
+        apply();
+        if (v == 0) { hide(); if (content_) { content_->deleteLater(); content_ = nullptr; } }
+        return;
+    }
+    anim_->setStartValue(t_);
+    anim_->setEndValue(v);
+    anim_->start();
+}
+
+void SideColumn::showContent(QWidget *w) {
+    if (content_ && content_ != w) { content_->hide(); content_->deleteLater(); }
+    content_ = w;
+    content_->setParent(this);
+    content_->show();
+    connect(w, &QObject::destroyed, this, [this, w] {
+        if (content_ == w) { content_ = nullptr; closeColumn(); }       // профиль закрыл себя сам («Написать», «Открыть чат»…)
+    });
+    open_ = true;
+    show();
+    layoutInner();
+    animateTo(1);
+}
+
+void SideColumn::closeColumn(bool animate) {
+    if (!open_ && t_ == 0) return;
+    open_ = false;
+    if (!animate) {
+        anim_->stop();
+        t_ = 0;
+        apply();
+        hide();
+        if (content_) { content_->deleteLater(); content_ = nullptr; }
+        return;
+    }
+    animateTo(0);
+}
+
+void SideColumn::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    QPainterPath path;
+    path.addRoundedRect(QRectF(0.5, 0.5, kSideFull - 1, height() - 1), Theme::rad(30), Theme::rad(30));
+    QColor bg = Theme::panel();
+    bg.setAlpha(Prefs::i().light() ? 255 : 235);
+    p.fillPath(path, bg);
+    p.setPen(QPen(Theme::line(), 1));
+    p.drawPath(path);
 }

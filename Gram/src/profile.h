@@ -30,7 +30,10 @@ signals:
     void openSettings();                    // «Настройки» в своём профиле
 protected:
     void paintEvent(QPaintEvent *) override;
+public:
+    void setEmbedded() { embedded_ = true; }       // лежит в правой колонке: фон рисует колонка
 private:
+    bool embedded_ = false;
     Session *s_;
     qint64 chatId_ = 0, userId_ = 0;
     bool self_ = false;

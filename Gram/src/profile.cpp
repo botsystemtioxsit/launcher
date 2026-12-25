@@ -179,7 +179,7 @@ protected:
 };
 }
 
-void ProfileDialog::paintEvent(QPaintEvent *) { Theme::paintGhostBg(this); }
+void ProfileDialog::paintEvent(QPaintEvent *) { if (!embedded_) Theme::paintGhostBg(this); }
 
 ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *parent) : QDialog(parent), s_(s), chatId_(chatId), userId_(userId) {
     setWindowTitle("Профиль · Ghost Shell Gram");
