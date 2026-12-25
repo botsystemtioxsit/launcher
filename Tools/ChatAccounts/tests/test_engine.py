@@ -624,6 +624,13 @@ class Rec(T):
         self.assertEqual(len(fc.edits), n)
         fc.people = []; self.vc_say(e, fc, '/mute 424242 30', s=s)               # владельца командой заглушить нельзя
         self.assertTrue(any('Владельца проекта заглушить нельзя' in x for x in fc.said)); self.assertEqual(len(fc.edits), n)
+    def test_pref_cannot_be_muted_by_command(self):
+        e, logs = mk(); E.ACCOUNT_GAP_S = 0; clock = [1_800_000_000]; E._now = lambda: clock[0]
+        fc = RecClient(); self.setup_(e, fc); s = rscript(manage=True, restartMin=0, owners=['424242'], prefs=['777777', 'мусор', '12', 777777]); self.tick(e, s, 1_800_000_000)
+        self.assertEqual(s['record']['prefs'], ['777777'])                      # мусор и дубли отброшены
+        fc.people = []
+        self.vc_say(e, fc, '/mute 777777 30', s=s)                              # «преф»: заглушить нельзя
+        self.assertTrue(any('преф' in x for x in fc.said)); self.assertEqual(len(getattr(fc, 'edits', [])), 0)
     def test_recording_caption_has_dates_and_timezone(self):
         e, logs = mk(); E.ACCOUNT_GAP_S = 0
         fc = RecClient(); self.setup_(e, fc); s = rscript(tz=5); t0 = 1_800_000_000
