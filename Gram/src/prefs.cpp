@@ -1,4 +1,5 @@
 #include "prefs.h"
+#include <QColor>
 #include <QCryptographicHash>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -29,7 +30,14 @@ Prefs::Prefs() {
     light_ = st.value("light", false).toBool();
     save_ = st.value("saveTraffic", false).toBool();
     accent_ = st.value("accent", "gold").toString();
-    if (accent_ != "gold" && accent_ != "violet" && accent_ != "green" && accent_ != "red") accent_ = "gold";
+    if (accent_ != "gold" && accent_ != "violet" && accent_ != "green" && accent_ != "red" && !isHexColor(accent_)) accent_ = "gold";
+    wall_ = st.value("wall", "ghost").toString();
+    static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
+    if (!walls.contains(wall_) && !isHexColor(wall_) && !wall_.startsWith("img:")) wall_ = "ghost";
+    wallDim_ = qBound(0, st.value("wallDim", 0).toInt(), 80);
+    out_ = st.value("outColor", "accent").toString();
+    static const QStringList outs = {"accent", "violet", "green", "blue", "pink"};
+    if (!outs.contains(out_) && !isHexColor(out_)) out_ = "accent";
     bubbles_ = qBound(0, st.value("bubbles", 0).toInt(), 2);
     font_ = qBound(0, st.value("font", 1).toInt(), 2);
     bg_ = qBound(0, st.value("bg", 0).toInt(), 2);
@@ -51,6 +59,9 @@ void Prefs::save() {
     st.setValue("light", light_);
     st.setValue("saveTraffic", save_);
     st.setValue("accent", accent_);
+    st.setValue("wall", wall_);
+    st.setValue("wallDim", wallDim_);
+    st.setValue("outColor", out_);
     st.setValue("bubbles", bubbles_);
     st.setValue("font", font_);
     st.setValue("bg", bg_);
@@ -83,9 +94,37 @@ SETTER(setNotify, notify_, bool)
 SETTER(setNotifySound, sound_, bool)
 SETTER(setNotifyText, text_, bool)
 
+bool Prefs::isHexColor(const QString &v) {
+    return v.size() == 7 && v[0] == '#' && QColor(v).isValid();
+}
+
 void Prefs::setAccent(const QString &v) {
-    if (v == accent_ || (v != "gold" && v != "violet" && v != "green" && v != "red")) return;
+    if (v == accent_ || (v != "gold" && v != "violet" && v != "green" && v != "red" && !isHexColor(v))) return;
     accent_ = v;
+    save();
+    emit changed();
+}
+
+void Prefs::setWall(const QString &v) {
+    static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
+    if (v == wall_ || (!walls.contains(v) && !isHexColor(v) && !(v.startsWith("img:") && v.size() > 4))) return;
+    wall_ = v;
+    save();
+    emit changed();
+}
+
+void Prefs::setWallDim(int v) {
+    v = qBound(0, v, 80);
+    if (v == wallDim_) return;
+    wallDim_ = v;
+    save();
+    emit changed();
+}
+
+void Prefs::setOutColor(const QString &v) {
+    static const QStringList outs = {"accent", "violet", "green", "blue", "pink"};
+    if (v == out_ || (!outs.contains(v) && !isHexColor(v))) return;
+    out_ = v;
     save();
     emit changed();
 }

@@ -6,16 +6,69 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmapCache>
 
 QColor Theme::accent() {
     const QString a = Prefs::i().accent();
+    if (Prefs::isHexColor(a)) return QColor(a);
     return QColor(a == "violet" ? "#8B5CF6" : a == "green" ? "#00BF63" : a == "red" ? "#FF3131" : "#F5C542");
+}
+
+QColor Theme::outTone() {
+    const QString o = Prefs::i().outColor();
+    if (Prefs::isHexColor(o)) return QColor(o);
+    return o == "violet" ? QColor("#8B5CF6") : o == "green" ? QColor("#00BF63") : o == "blue" ? QColor("#4FA3F7") : o == "pink" ? QColor("#FF6B9D") : accent();
+}
+
+QColor Theme::replyTone() {
+    QColor c = accent();
+    c.setAlpha(175);
+    return c;
+}
+
+bool Theme::paintWallKey(QPainter &p, const QRect &r, const QString &w, int dim) {
+    if (w == "ghost") return false;
+    p.save();
+    auto grad = [&](const QColor &a, const QColor &b) {
+        QLinearGradient g(r.topLeft(), r.bottomRight());
+        g.setColorAt(0, a);
+        g.setColorAt(1, b);
+        p.fillRect(r, g);
+    };
+    if (w.startsWith("img:")) {
+        QPixmap pm;
+        const QString key = "gwall:" + w + ":" + QString::number(r.width()) + "x" + QString::number(r.height());
+        if (!QPixmapCache::find(key, &pm)) {
+            const QPixmap src(w.mid(4));
+            if (!src.isNull()) pm = src.scaled(r.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+            if (!pm.isNull()) QPixmapCache::insert(key, pm);
+        }
+        if (pm.isNull()) p.fillRect(r, QColor("#15111D"));
+        else p.drawPixmap(r, pm, QRect((pm.width() - r.width()) / 2, (pm.height() - r.height()) / 2, r.width(), r.height()));
+    } else if (w == "night") grad(QColor("#0B0716"), QColor("#1E1238"));
+    else if (w == "dusk") grad(QColor("#1C0F36"), QColor("#58285E"));
+    else if (w == "forest") grad(QColor("#06130D"), QColor("#14402B"));
+    else if (w == "ocean") grad(QColor("#061425"), QColor("#0E4466"));
+    else if (Prefs::isHexColor(w)) grad(QColor(w), QColor(w).darker(170));
+    else p.fillRect(r, QColor("#15111D"));
+    if (dim > 0) p.fillRect(r, QColor(0, 0, 0, dim * 255 / 100));
+    p.restore();
+    return true;
+}
+
+void Theme::paintWall(QPainter &p, const QRect &r) {
+    if (Prefs::i().light()) return;
+    paintWallKey(p, r, Prefs::i().wall(), Prefs::i().wallDim());
 }
 
 QColor Theme::accentHover() { return accent().lighter(118); }
 
 QColor Theme::onAccent() {
     const QString a = Prefs::i().accent();
+    if (Prefs::isHexColor(a)) {
+        const QColor c(a);
+        return (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) > 150 ? QColor("#12071F") : QColor("#FFFFFF");
+    }
     return (a == "violet" || a == "red") ? QColor("#FFFFFF") : QColor("#12071F");
 }
 
@@ -30,8 +83,24 @@ QString Theme::styleSheet() {
 * { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: %FS%px; color: #F7F2FF; }
 QMainWindow, QDialog { background: #12071F; }
 QWidget#side { background: rgba(255,255,255,0.04); border-right: 1px solid rgba(255,255,255,0.08); }
-QWidget#chatHeader { background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); }
-QWidget#inputBar { background: rgba(255,255,255,0.04); border-top: 1px solid rgba(255,255,255,0.08); }
+QWidget#chatHeader { background: transparent; border: none; }
+QWidget#inputBar { background: transparent; border: none; }
+QWidget#replyBar { background: rgba(255,255,255,0.05); border-top: 1px solid rgba(255,255,255,0.08); }
+/* экран чата по макету владельца: круглая лента аватарок, крупные «пилюли», большая панель переписки */
+QFrame#rail { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10); border-radius: 44px; }
+QFrame#mainPanel { background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09); border-radius: 32px; }
+QFrame#hdrPill { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 28px; }
+QFrame#hdrPill QLabel { background: transparent; }
+QPushButton#callPill { background: %ACC%; border: none; border-radius: 28px; color: %ON%; font-weight: 700; padding: 0 24px; min-height: 56px; max-height: 56px; }
+QPushButton#callPill:hover { background: %ACCH%; }
+QFrame#pillBox { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; }
+QFrame#pillBox[focus="true"] { border-color: %ACC%; }
+QLineEdit#bareEdit, QPlainTextEdit#bareEdit { background: transparent; border: none; padding: 0; }
+QLineEdit#bareEdit:focus, QPlainTextEdit#bareEdit:focus { border: none; }
+QPushButton#roundBtn { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px; padding: 0; font-size: 16px; }
+QPushButton#roundBtn:hover { border-color: %ACC%; }
+QPushButton#roundBtn[on="true"] { border-color: %ACC%; background: rgba(255,255,255,0.14); }
+QListView#searchPop { background: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 20px; padding: 6px; }
 QLabel#muted, QLabel[muted="true"] { color: #B8A8D8; }
 QLabel#title { font-size: 22px; font-weight: 600; }
 QLabel#err { color: #FF3131; }
@@ -73,7 +142,6 @@ QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }
 QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
 QListView { background: transparent; border: none; outline: none; }
-QListView#chats::item:hover { background: #1B0F2E; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
 QScrollBar::handle:vertical { background: #3B2A5C; border-radius: 4px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: #8B5CF6; }

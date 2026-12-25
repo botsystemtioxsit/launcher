@@ -1,5 +1,8 @@
 #pragma once
+#include "models.h"
+#include <QListView>
 #include <QStyledItemDelegate>
+#include <functional>
 
 // Рисует переписку: пузыри слева и справа, разделители дней, фото, время и отметку отправки.
 class BubbleDelegate : public QStyledItemDelegate {
@@ -7,6 +10,8 @@ class BubbleDelegate : public QStyledItemDelegate {
 public:
     explicit BubbleDelegate(bool groupChat, QObject *parent = nullptr);
     void setGroup(bool g) { group_ = g; }
+    std::function<QPixmap(const MsgInfo &, int)> avatarFor;      // аватарка автора на углу пузыря
+    QRect bubbleRect(const QStyleOptionViewItem &opt, const QModelIndex &idx) const;   // где нарисован пузырь (для линий ответов)
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
     QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
 private:
@@ -15,7 +20,25 @@ private:
     Layout layoutFor(const QStyleOptionViewItem &opt, const QModelIndex &idx) const;
 };
 
-// Список чатов слева.
+// Переписка: поверх обычного списка рисуются красные линии «ответ на сообщение» (ветка, как в обсуждениях).
+class MessageView : public QListView {
+    Q_OBJECT
+public:
+    using QListView::QListView;
+protected:
+    void paintEvent(QPaintEvent *e) override;
+};
+
+// Лента аватарок слева: только круглые аватарки, красная точка — непрочитанные.
+class RailDelegate : public QStyledItemDelegate {
+    Q_OBJECT
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(72, 72); }
+};
+
+// Список чатов с названиями (поиск).
 class ChatDelegate : public QStyledItemDelegate {
     Q_OBJECT
 public:

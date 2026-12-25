@@ -13,6 +13,7 @@
 
 namespace {
 const int kPad = 10, kGap = 3, kMaxPhoto = 300;
+const int kSide = 46, kTopPad = 16, kAv = 28;      // поля под аватарки и красные линии ответов
 
 QPixmap loadPhoto(const QString &path) {
     QPixmap pm;
@@ -47,7 +48,7 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
         newDay = !sameDay(prev.date, m.date);
     }
     L.dayH = newDay ? 34 : 0;
-    const int maxW = qBound(220, int(opt.rect.width() * 0.72), 560);
+    const int maxW = qBound(220, int((opt.rect.width() - 2 * kSide) * 0.8), 560);
     const QFontMetrics fm(opt.font);
     QFont nf = opt.font;
     nf.setWeight(QFont::DemiBold);
@@ -83,7 +84,14 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
 
 QSize BubbleDelegate::sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
     const Layout L = layoutFor(opt, idx);
-    return QSize(opt.rect.width(), L.dayH + L.h + 6);
+    return QSize(opt.rect.width(), L.dayH + kTopPad + L.h + 6);
+}
+
+QRect BubbleDelegate::bubbleRect(const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
+    const MsgInfo m = idx.data(MessageModel::InfoRole).value<MsgInfo>();
+    const Layout L = layoutFor(opt, idx);
+    const QRect r = opt.rect;
+    return QRect(m.out ? r.right() - kSide - L.w : r.left() + kSide, r.top() + L.dayH + kTopPad, L.w, L.h);
 }
 
 void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
@@ -110,12 +118,12 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         p->drawText(QRect(r.center().x() - dw / 2, r.top() + 6, dw, 22), Qt::AlignCenter, d);
         p->setFont(opt.font);
     }
-    const int top = r.top() + L.dayH + 3;
-    const int x = m.out ? r.right() - 14 - L.w : r.left() + 14;
+    const int top = r.top() + L.dayH + kTopPad;
+    const int x = m.out ? r.right() - kSide - L.w : r.left() + kSide;
     const QRect bub(x, top, L.w, L.h);
     const QPainterPath path = bubblePath(QRectF(bub.adjusted(0, 0, -1, -1)), m.out);
     // вид пузырей по выбору: стекло, сплошные или плоские; свои — цвета акцента
-    const QColor ac = Theme::accent();
+    const QColor ac = Theme::outTone();
     const int style = Prefs::i().light() ? 1 : Prefs::i().bubbles();
     QColor fill, edge;
     if (style == 0) {            // стекло
@@ -193,10 +201,103 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         p->setPen(Theme::accent());
         p->drawText(QRect(bub.left() + kPad, bub.bottom() - kPad - 14, L.w - 2 * kPad, 18), Qt::AlignLeft | Qt::AlignVCenter, m.reactions);
     }
+    if (m.replyTo) {     // красная планка на краю пузыря: это ответ (линию к исходному сообщению рисует MessageView)
+        p->setPen(Qt::NoPen);
+        p->setBrush(Theme::replyTone());
+        p->drawRoundedRect(QRectF(bub.left() - 2.5, bub.top() + 7, 5, qMax(10, bub.height() - 14)), 2.5, 2.5);
+    }
+    {   // аватарка автора на углу пузыря (у своих — справа)
+        const QPointF c = m.out ? QPointF(bub.right() + 4, bub.top() - 4) : QPointF(bub.left() - 4, bub.top() - 4);
+        p->setPen(Qt::NoPen);
+        p->setBrush(Theme::bg());
+        p->drawEllipse(c, kAv / 2.0 + 2.5, kAv / 2.0 + 2.5);
+        const QPixmap av = avatarFor ? avatarFor(m, kAv) : Theme::avatar(m.senderName, m.out ? 1 : m.senderUser, kAv);
+        p->drawPixmap(QPointF(c.x() - kAv / 2.0, c.y() - kAv / 2.0), av);
+    }
     p->restore();
 }
 
 // ---------------------------------------------------------------------------
+
+void MessageView::paintEvent(QPaintEvent *e) {
+    QListView::paintEvent(e);
+    auto *mm = qobject_cast<MessageModel *>(model());
+    auto *bd = qobject_cast<BubbleDelegate *>(itemDelegate());
+    if (!mm || !bd || mm->count() == 0) return;
+    QPainter p(viewport());
+    p.setRenderHint(QPainter::Antialiasing);
+    QPen pen(Theme::replyTone(), 2.2);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.setPen(pen);
+    const QRect vp = viewport()->rect();
+    const qreal trunk = 17;
+    for (int row = 0; row < mm->count(); ++row) {
+        const MsgInfo *m = mm->byRow(row);
+        if (!m || !m->replyTo) continue;
+        const int pr = mm->rowOf(m->replyTo);
+        if (pr < 0 || pr == row) continue;                // исходного сообщения нет в загруженной части — остаётся только планка
+        const QModelIndex ci = mm->index(row), pi = mm->index(pr);
+        const QRect cr = visualRect(ci), prr = visualRect(pi);
+        if (cr.isNull() || prr.isNull()) continue;
+        if (qMax(cr.bottom(), prr.bottom()) < 0 || qMin(cr.top(), prr.top()) > vp.bottom()) continue;   // вся ветка вне окна
+        QStyleOptionViewItem oc;
+        initViewItemOption(&oc);
+        QStyleOptionViewItem op = oc;
+        oc.rect = cr;
+        op.rect = prr;
+        const QRect cb = bd->bubbleRect(oc, ci), pb = bd->bubbleRect(op, pi);
+        const qreal py = pb.top() + qMin(pb.height() / 2.0, 22.0), cy = cb.top() + qMin(cb.height() / 2.0, 22.0);
+        const qreal rad = qMax(2.0, qMin(10.0, (cy - py) / 2.0 - 1));
+        QPainterPath path;
+        path.moveTo(pb.left() - 2.5, py);
+        path.lineTo(trunk + rad, py);
+        path.quadTo(trunk, py, trunk, py + rad);
+        path.lineTo(trunk, cy - rad);
+        path.quadTo(trunk, cy, trunk + rad, cy);
+        path.lineTo(cb.left() - 3, cy);
+        p.drawPath(path);
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+void RailDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
+    const ChatInfo c = idx.data(ChatModel::InfoRole).value<ChatInfo>();
+    p->save();
+    p->setRenderHint(QPainter::Antialiasing);
+    const QRect r = opt.rect;
+    const int av = 54;
+    const QPoint tl(r.left() + (r.width() - av) / 2, r.top() + (r.height() - av) / 2);
+    const QRect ar(tl, QSize(av, av));
+    if (opt.state & QStyle::State_Selected) {
+        p->setPen(QPen(Theme::accent(), 3));
+        p->setBrush(Qt::NoBrush);
+        p->drawEllipse(ar.adjusted(-5, -5, 5, 5));
+    } else if (opt.state & QStyle::State_MouseOver) {
+        p->setPen(QPen(QColor(255, 255, 255, 80), 2));
+        p->setBrush(Qt::NoBrush);
+        p->drawEllipse(ar.adjusted(-4, -4, 4, 4));
+    }
+    QPixmap photo;
+    if (!c.photoPath.isEmpty()) photo = loadPhoto(c.photoPath);
+    p->drawPixmap(tl, Theme::avatar(c.title, c.id, av, photo, c.online));
+    if (c.unread > 0) {
+        const QString n = c.unread > 99 ? QStringLiteral("99+") : QString::number(c.unread);
+        QFont f = opt.font;
+        f.setBold(true);
+        f.setPixelSize(11);
+        const int w = qMax(20, QFontMetrics(f).horizontalAdvance(n) + 10);
+        const QRect b(ar.right() - w + 8, ar.top() - 5, w, 20);
+        p->setPen(QPen(Theme::bg(), 2));
+        p->setBrush(c.muted ? Theme::line() : Theme::accent());
+        p->drawRoundedRect(b, 10, 10);
+        p->setPen(c.muted ? Theme::text() : Theme::onAccent());
+        p->setFont(f);
+        p->drawText(b, Qt::AlignCenter, n);
+    }
+    p->restore();
+}
 
 QSize ChatDelegate::sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const {
     return QSize(300, Prefs::i().density() == 1 ? 54 : 68);

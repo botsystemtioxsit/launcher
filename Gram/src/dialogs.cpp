@@ -1,4 +1,9 @@
 #include "dialogs.h"
+#include <QColorDialog>
+#include <QFileDialog>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include "profile.h"
 #include "prefs.h"
 #include "session.h"
@@ -60,6 +65,61 @@ protected:
     }
 };
 
+// Кружок цвета своих сообщений (без цвета — «как акцент»).
+class OutDot : public QAbstractButton {
+public:
+    OutDot(const QString &key, const QColor &c, const QString &name, QWidget *parent = nullptr) : QAbstractButton(parent), key_(key), c_(c) {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(38, 38);
+        setToolTip(name);
+        connect(&Prefs::i(), &Prefs::changed, this, [this] { setChecked(Prefs::i().outColor() == key_); update(); });
+        setChecked(Prefs::i().outColor() == key_);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor c = c_.isValid() ? c_ : Theme::accent();
+        if (isChecked()) { p.setPen(QPen(c, 2)); p.setBrush(Qt::NoBrush); p.drawEllipse(QRectF(rect()).adjusted(2, 2, -2, -2)); }
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(QRectF(rect()).adjusted(7, 7, -7, -7));
+        if (!c_.isValid()) { p.setPen(QPen(Theme::onAccent(), 2)); p.drawText(rect(), Qt::AlignCenter, "A"); }
+    }
+private:
+    QString key_;
+    QColor c_;
+};
+
+// Плитка с образцом фона переписки.
+class WallTile : public QAbstractButton {
+public:
+    WallTile(const QString &key, const QString &name, QWidget *parent = nullptr) : QAbstractButton(parent), key_(key) {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(64, 44);
+        setToolTip(name);
+        connect(&Prefs::i(), &Prefs::changed, this, [this] { setChecked(Prefs::i().wall() == key_); update(); });
+        setChecked(Prefs::i().wall() == key_);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 10, 10);
+        p.setClipPath(path);
+        if (!Theme::paintWallKey(p, rect(), key_, 0)) Theme::paintGhostBg(p, rect());
+        p.setClipping(false);
+        p.setPen(QPen(isChecked() ? Theme::accent() : QColor(255, 255, 255, 46), isChecked() ? 2.5 : 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 11, 11);
+    }
+private:
+    QString key_;
+};
+
 // Кружок цвета акцента.
 class Swatch : public QAbstractButton {
 public:
@@ -102,6 +162,7 @@ protected:
         const Prefs &P = Prefs::i();
         QPainter &q = p;
         if (P.light() || P.bg() == 1) q.fillRect(rect(), Theme::bg());
+        else if (P.wall() != "ghost") Theme::paintWall(q, rect());
         else {
             QLinearGradient g(0, 0, width() * 0.5, height());
             g.setColorAt(0.0, QColor("#3a1a78"));
@@ -109,7 +170,7 @@ protected:
             g.setColorAt(1.0, QColor("#0a0412"));
             q.fillRect(rect(), g);
         }
-        const QColor ac = Theme::accent();
+        const QColor ac = Theme::outTone();
         const int style = P.light() ? 1 : P.bubbles();
         QFont f = font();
         f.setPixelSize(Theme::fontPx());
@@ -166,9 +227,7 @@ QFrame *card(const QString &title, QVBoxLayout **inner) {
 // Строка «название, пояснение — справа элемент управления».
 QWidget *settingRow(const QString &title, const QString &desc, QWidget *control) {
     auto *w = new QWidget;
-    auto *h = new QHBoxLayout(w);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(14);
+    const bool wide = control->sizeHint().width() > 300;       // длинный ряд кнопок или плиток — под названием, а не сбоку
     auto *v = new QVBoxLayout;
     v->setSpacing(1);
     auto *t = new QLabel(title);
@@ -181,8 +240,19 @@ QWidget *settingRow(const QString &title, const QString &desc, QWidget *control)
         d->setStyleSheet("font-size: 12px;");
         v->addWidget(d);
     }
-    h->addLayout(v, 1);
-    h->addWidget(control, 0, Qt::AlignVCenter);
+    if (wide) {
+        auto *col = new QVBoxLayout(w);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(6);
+        col->addLayout(v);
+        col->addWidget(control, 0, Qt::AlignLeft);
+    } else {
+        auto *row = new QHBoxLayout(w);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(14);
+        row->addLayout(v, 1);
+        row->addWidget(control, 0, Qt::AlignVCenter);
+    }
     return w;
 }
 
@@ -668,7 +738,87 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
             const QString key = pr.first;
             connect(b, &QAbstractButton::clicked, this, [key] { Prefs::i().setAccent(key); });
         }
-        in->addWidget(settingRow("Цвет акцента", "Кнопки, подчёркивания, свои пузыри", sw));
+        auto *own = new QPushButton("Свой…");
+        own->setObjectName("seg");
+        connect(own, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(Theme::accent(), this, "Цвет акцента");
+            if (c.isValid()) Prefs::i().setAccent(c.name());
+        });
+        h->addWidget(own);
+        in->addWidget(settingRow("Цвет акцента", "Кнопки, подчёркивания, свои пузыри — любой цвет, как в Telegram", sw));
+    }
+    {   // цвет своих сообщений
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(6);
+        auto *grp = new QButtonGroup(w);
+        grp->setExclusive(true);
+        const struct { const char *key; QColor c; const char *name; } outs[] = {
+            {"accent", QColor(), "Как акцент"}, {"violet", QColor("#8B5CF6"), "Фиолетовый"}, {"green", QColor("#00BF63"), "Зелёный"},
+            {"blue", QColor("#4FA3F7"), "Синий"}, {"pink", QColor("#FF6B9D"), "Розовый"}};
+        for (const auto &o : outs) {
+            auto *d = new OutDot(o.key, o.c, o.name);
+            grp->addButton(d);
+            h->addWidget(d);
+            const QString key = o.key;
+            connect(d, &QAbstractButton::clicked, this, [key] { Prefs::i().setOutColor(key); });
+        }
+        auto *own = new QPushButton("Свой…");
+        own->setObjectName("seg");
+        connect(own, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(Theme::outTone(), this, "Цвет моих сообщений");
+            if (c.isValid()) Prefs::i().setOutColor(c.name());
+        });
+        h->addWidget(own);
+        in->addWidget(settingRow("Цвет моих сообщений", "Пузыри, которые отправляете вы", w));
+    }
+    {   // фон переписки: готовые, свой цвет, своя картинка
+        auto *tiles = new QWidget;
+        auto *th = new QHBoxLayout(tiles);
+        th->setContentsMargins(0, 0, 0, 0);
+        th->setSpacing(6);
+        auto *grp = new QButtonGroup(tiles);
+        grp->setExclusive(true);
+        const QPair<QString, QString> walls[] = {{"ghost", "Призрак"}, {"night", "Ночь"}, {"dusk", "Закат"}, {"forest", "Лес"}, {"ocean", "Океан"}, {"mono", "Ровный"}};
+        for (const auto &wl : walls) {
+            auto *b = new WallTile(wl.first, wl.second);
+            grp->addButton(b);
+            th->addWidget(b);
+            const QString key = wl.first;
+            connect(b, &QAbstractButton::clicked, this, [key] { Prefs::i().setWall(key); });
+        }
+        in->addWidget(settingRow("Фон переписки", "Готовые фоны; можно свой цвет или картинку", tiles));
+        auto *btns = new QWidget;
+        auto *bh = new QHBoxLayout(btns);
+        bh->setContentsMargins(0, 0, 0, 0);
+        bh->setSpacing(6);
+        auto *col = new QPushButton("Свой цвет…");
+        col->setObjectName("seg");
+        connect(col, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(QColor("#2A1450"), this, "Цвет фона переписки");
+            if (c.isValid()) Prefs::i().setWall(c.name());
+        });
+        auto *img = new QPushButton("Картинка…");
+        img->setObjectName("seg");
+        connect(img, &QPushButton::clicked, this, [this] {
+            const QString f = QFileDialog::getOpenFileName(this, "Фон переписки", QString(), "Картинки (*.png *.jpg *.jpeg *.webp *.bmp)");
+            if (f.isEmpty()) return;
+            const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/wallpapers";
+            QDir().mkpath(dir);
+            for (const QFileInfo &old : QDir(dir).entryInfoList({"chat-*"}, QDir::Files)) QFile::remove(old.absoluteFilePath());
+            const QString dst = dir + "/chat-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "." + QFileInfo(f).suffix().toLower();
+            if (QFile::copy(f, dst)) Prefs::i().setWall("img:" + dst);
+        });
+        bh->addWidget(col);
+        bh->addWidget(img);
+        in->addWidget(settingRow("Свой фон", "Цвет или своя картинка (копируется в папку программы)", btns));
+        auto *dim = new QSlider(Qt::Horizontal);
+        dim->setRange(0, 80);
+        dim->setValue(P.wallDim());
+        dim->setMinimumWidth(190);
+        connect(dim, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallDim(v); });
+        in->addWidget(settingRow("Затемнение фона", "Чтобы текст читался на ярких картинках", dim));
     }
     in->addWidget(settingRow("Пузыри сообщений", QString(), segmented({"Стекло", "Сплошные", "Плоские"}, P.bubbles(), [](int i) { Prefs::i().setBubbles(i); })));
     in->addWidget(settingRow("Размер текста", QString(), segmented({"Мелкий", "Обычный", "Крупный"}, P.fontSize(), [](int i) { Prefs::i().setFontSize(i); })));

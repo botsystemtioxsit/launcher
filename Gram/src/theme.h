@@ -13,7 +13,11 @@ inline QColor panel2() { return QColor("#261640"); }
 inline QColor line() { return QColor("#3B2A5C"); }
 inline QColor text() { return QColor("#F7F2FF"); }
 inline QColor muted() { return QColor("#B8A8D8"); }
-QColor accent();                                // выбранный акцент: жёлтый, фиолетовый, зелёный или красный
+QColor accent();                                // выбранный акцент: один из четырёх или свой цвет
+QColor outTone();                               // цвет своих сообщений (по умолчанию — акцент)
+QColor replyTone();                             // мягкий оттенок акцента: линии и планки «ответ на сообщение»
+bool paintWallKey(QPainter &p, const QRect &r, const QString &key, int dim);   // фон переписки по названию; false — «Призрак» (рисует сама страница)
+void paintWall(QPainter &p, const QRect &r);    // фон переписки из настроек
 QColor accentHover();
 QColor onAccent();                              // цвет текста на акценте
 int fontPx();
