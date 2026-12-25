@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "dialogs.h"
+#include "emoji.h"
 #include "prefs.h"
 #include "profile.h"
 #include "proxydialog.h"
@@ -12,6 +13,10 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QLineF>
+#include <QFrame>
+#include <functional>
 #include <QLineEdit>
 #include <QMenu>
 #include <QTabBar>
@@ -20,6 +25,8 @@
 #include <QDialogButtonBox>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
+#include <QLinearGradient>
 #include <QProcess>
 #include <QScrollBar>
 #include <QShortcut>
@@ -34,6 +41,63 @@ public:
     using QWidget::QWidget;
 protected:
     void paintEvent(QPaintEvent *) override { Theme::paintGhostBg(this); }
+};
+}
+
+namespace {
+// Большая панель переписки: под сообщениями — выбранный в настройках фон (цвет, градиент или своя картинка).
+class WallPanel : public QFrame {
+protected:
+    void paintEvent(QPaintEvent *e) override {
+        {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            QPainterPath path;
+            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(32), Theme::rad(32));
+            p.setClipPath(path);
+            Theme::paintWall(p, rect());
+            Theme::paintPattern(p, rect());
+        }
+        QFrame::paintEvent(e);
+    }
+};
+
+// Ваш аватар в левом верхнем углу: нажатие — меню, шестерёнка на углу — настройки (макет владельца).
+class SelfAvatar : public QWidget {
+public:
+    std::function<void()> onAvatar, onGear;
+    SelfAvatar() {
+        setFixedSize(84, 84);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip("Меню · шестерёнка — настройки");
+    }
+    void setIdentity(const QString &name, qint64 id) {
+        if (name == name_ && id == id_ && rk_ == Prefs::i().round() && !pm_.isNull()) return;
+        name_ = name;
+        id_ = id;
+        rk_ = Prefs::i().round();
+        pm_ = Theme::avatar(name, id ? id : 7, 72);
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (!pm_.isNull()) p.drawPixmap(2, 2, pm_);
+        p.setPen(QPen(Theme::bg(), 3));
+        p.setBrush(Theme::panel2());
+        p.drawRoundedRect(QRectF(51, 51, 30, 30), 15 * Theme::roundK(), 15 * Theme::roundK());
+        p.drawPixmap(QPointF(66 - 9, 66 - 9), Icons::pixmap("gear", 18, Theme::text()));
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (QLineF(e->position(), QPointF(66, 66)).length() < 17) { if (onGear) onGear(); }
+        else if (onAvatar) onAvatar();
+    }
+private:
+    QPixmap pm_;
+    QString name_;
+    qint64 id_ = -1;
+    int rk_ = -1;
 };
 }
 
@@ -143,30 +207,14 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
 void MainWindow::buildChats() {
     chatsPage_ = new GhostPage;
     auto *h = new QHBoxLayout(chatsPage_);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(0);
+    h->setContentsMargins(16, 14, 16, 14);
+    h->setSpacing(14);
 
-    // ---- слева: поиск и список чатов
-    auto *side = new QWidget;
-    side->setObjectName("side");
-    side->setAttribute(Qt::WA_StyledBackground, true);
-    side->setFixedWidth(340);
-    auto *sl = new QVBoxLayout(side);
-    sl->setContentsMargins(0, 0, 0, 0);
-    sl->setSpacing(0);
-    auto *brand = new QHBoxLayout;
-    brand->setContentsMargins(16, 14, 8, 2);
-    auto *mark = new QLabel;
-    mark->setPixmap(QPixmap(":/logo.png").scaled(30, 30, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    brand->addWidget(mark);
-    auto *bname = new QLabel("<span style='color:#F5C542;font-weight:800'>/</span>GHOST SHELL <span style='color:#F5C542'>GRAM</span>");
-    bname->setStyleSheet("font-weight: 800; font-size: 13px; letter-spacing: 1px;");
-    brand->addWidget(bname, 1);
-    sl->addLayout(brand);
-    auto *top = new QHBoxLayout;
-    top->setContentsMargins(10, 6, 10, 8);
-    auto *menuBtn = new QPushButton("☰");
-    menuBtn->setObjectName("icon");
+    // ---- слева: ваш аватар с шестерёнкой и лента круглых аватарок чатов (макет владельца)
+    auto *leftCol = new QVBoxLayout;
+    leftCol->setSpacing(12);
+    auto *self = new SelfAvatar;
+    selfBtn_ = self;
     auto *menu = new QMenu(this);
     menu->addAction("Мой профиль", this, [this] { openProfile(0, s_->myId()); });
     menu->addAction("Папки с чатами…", this, [this] { showFolders(s_, this); });
@@ -180,51 +228,93 @@ void MainWindow::buildChats() {
         if (QMessageBox::question(this, "Выход", "Выйти из аккаунта на этом компьютере?") == QMessageBox::Yes) s_->logOut();
     });
     menu->addAction("Закрыть программу", this, &QWidget::close);
-    menuBtn->setMenu(menu);
-    top->addWidget(menuBtn);
-    auto *newBtn = new QPushButton("✎");
-    newBtn->setObjectName("icon");
-    newBtn->setToolTip("Новый чат: найти по @имени, контакты, группа, канал, Избранное");
-    connect(newBtn, &QPushButton::clicked, this, [this, newBtn] { newChatMenu(newBtn); });
-    top->addWidget(newBtn);
-    search_ = new QLineEdit;
-    search_->setPlaceholderText("/ поиск");
-    top->addWidget(search_, 1);
-    ghostBtn_ = new QPushButton("👻");
-    ghostBtn_->setObjectName("icon");
-    ghostBtn_->setToolTip("Режим «Призрак»: читать, оставаясь невидимым");
-    ghostBtn_->setProperty("on", Prefs::i().ghost());
-    connect(ghostBtn_, &QPushButton::clicked, this, &MainWindow::toggleGhost);
-    top->addWidget(ghostBtn_);
-    sl->addLayout(top);
-    folderBar_ = new QTabBar;
-    folderBar_->setDrawBase(false);
-    folderBar_->setExpanding(false);
-    folderBar_->setUsesScrollButtons(true);
-    folderBar_->hide();
-    sl->addWidget(folderBar_);
+    self->onAvatar = [self, menu] { menu->exec(self->mapToGlobal(QPoint(self->width() / 2, self->height()))); };
+    self->onGear = [this] { openSettings(); };
+    leftCol->addWidget(self, 0, Qt::AlignHCenter);
+    auto *rail = new QFrame;
+    rail->setObjectName("rail");
+    rail->setFixedWidth(88);
+    auto *railLay = new QVBoxLayout(rail);
+    railLay->setContentsMargins(7, 10, 7, 10);
     proxy_ = new ChatFilter(this);
     proxy_->setSourceModel(&s_->chats);
     chatList_ = new QListView;
     chatList_->setObjectName("chats");
     chatList_->setModel(proxy_);
-    chatList_->setItemDelegate(new ChatDelegate(this));
+    chatList_->setItemDelegate(new RailDelegate(this));
     chatList_->setFrameShape(QFrame::NoFrame);
     chatList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    chatList_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    chatList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     chatList_->setMouseTracking(true);
     chatList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    sl->addWidget(chatList_, 1);
+    chatList_->setStyleSheet("QListView { background: transparent; }");
+    chatList_->viewport()->setAutoFillBackground(false);
+    railLay->addWidget(chatList_);
+    leftCol->addWidget(rail, 1);
+    h->addLayout(leftCol);
+
+    // ---- справа: поиск и папки сверху, под ними большая панель с перепиской
+    auto *rightCol = new QVBoxLayout;
+    rightCol->setSpacing(10);
+    auto *top = new QHBoxLayout;
+    top->setSpacing(8);
+    auto *searchBox = new QFrame;      // «пилюля» с полем внутри: у самого поля Qt не умеет большое скругление
+    searchBox->setObjectName("pillBox");
+    searchBox->setFixedSize(300, 40);
+    auto *sbl = new QHBoxLayout(searchBox);
+    sbl->setContentsMargins(18, 0, 14, 0);
+    search_ = new QLineEdit;
+    search_->setObjectName("bareEdit");
+    search_->setPlaceholderText("/ поиск");
+    search_->installEventFilter(this);
+    sbl->addWidget(search_);
+    top->addWidget(searchBox);
+    auto *newBtn = new QPushButton;
+    newBtn->setObjectName("roundBtn");
+    newBtn->setIcon(Icons::icon("edit", 18, Theme::text()));
+    newBtn->setToolTip("Новый чат: найти по @имени, контакты, группа, канал, Избранное");
+    connect(newBtn, &QPushButton::clicked, this, [this, newBtn] { newChatMenu(newBtn); });
+    top->addWidget(newBtn);
+    ghostBtn_ = new QPushButton("👻");
+    ghostBtn_->setObjectName("roundBtn");
+    ghostBtn_->setToolTip("Режим «Призрак»: читать, оставаясь невидимым");
+    ghostBtn_->setProperty("on", Prefs::i().ghost());
+    connect(ghostBtn_, &QPushButton::clicked, this, &MainWindow::toggleGhost);
+    top->addWidget(ghostBtn_);
+    top->addStretch(1);
     connLabel_ = new QLabel;
     connLabel_->setObjectName("warn");
-    connLabel_->setAlignment(Qt::AlignCenter);
-    connLabel_->setContentsMargins(0, 6, 0, 8);
     connLabel_->hide();
-    sl->addWidget(connLabel_);
+    top->addWidget(connLabel_);
     relockBtn_ = new QPushButton("🔒 Скрыть чаты снова");
     relockBtn_->setObjectName("flat");
     relockBtn_->hide();
     connect(relockBtn_, &QPushButton::clicked, this, [] { Prefs::i().setRevealed(false); });
-    sl->addWidget(relockBtn_);
+    top->addWidget(relockBtn_);
+    rightCol->addLayout(top);
+    folderBar_ = new QTabBar;
+    folderBar_->setDrawBase(false);
+    folderBar_->setExpanding(false);
+    folderBar_->setUsesScrollButtons(true);
+    folderBar_->hide();
+    rightCol->addWidget(folderBar_, 0, Qt::AlignLeft);
+    // выпадающий список результатов поиска: названия чатов (лента слева показывает только аватарки)
+    searchProxy_ = new ChatFilter(this);
+    searchProxy_->setSourceModel(&s_->chats);
+    searchPop_ = new QListView(chatsPage_);
+    searchPop_->setObjectName("searchPop");
+    searchPop_->setModel(searchProxy_);
+    searchPop_->setItemDelegate(new ChatDelegate(this));
+    searchPop_->setFrameShape(QFrame::NoFrame);
+    searchPop_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    searchPop_->setMouseTracking(true);
+    searchPop_->hide();
+    connect(searchPop_, &QListView::clicked, this, [this](const QModelIndex &i) {
+        const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
+        search_->clear();
+        openChatId(c.id);
+    });
     connect(search_, &QLineEdit::textChanged, this, [this](const QString &t) {
         if (Prefs::i().hasCode() && t.size() >= 3 && Prefs::i().checkCode(t)) {      // кодом из поиска показываем скрытые чаты
             Prefs::i().setRevealed(true);
@@ -232,11 +322,23 @@ void MainWindow::buildChats() {
             statusBar()->showMessage("Скрытые чаты показаны", 4000);
             return;
         }
-        proxy_->setNeedle(t);
+        searchProxy_->setNeedle(t.trimmed());
+        const int rows = searchProxy_->rowCount();
+        if (t.trimmed().isEmpty() || rows == 0) { searchPop_->hide(); return; }
+        const QPoint at = search_->parentWidget()->mapTo(chatsPage_, QPoint(0, search_->parentWidget()->height() + 6));
+        searchPop_->setGeometry(at.x(), at.y(), 380, qBound(80, rows * 68 + 16, 460));
+        searchPop_->show();
+        searchPop_->raise();
     });
+    auto *mainPanel = new WallPanel;
+    mainPanel->setObjectName("mainPanel");
+    auto *panelLay = new QVBoxLayout(mainPanel);
+    panelLay->setContentsMargins(0, 0, 0, 0);
+    panelLay->setSpacing(0);
+    rightCol->addWidget(mainPanel, 1);
+    h->addLayout(rightCol, 1);
     chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
-    h->addWidget(side);
 
     // ---- справа: переписка
     right_ = new QStackedWidget;
@@ -264,12 +366,19 @@ void MainWindow::buildChats() {
     auto *hdr = new QWidget;
     hdr->setObjectName("chatHeader");
     hdr->setAttribute(Qt::WA_StyledBackground, true);
-    hdr->setFixedHeight(60);
+    hdr->setFixedHeight(80);
     auto *hl = new QHBoxLayout(hdr);
-    hl->setContentsMargins(16, 8, 16, 8);
+    hl->setContentsMargins(16, 14, 16, 8);
+    hl->setSpacing(10);
+    auto *pill = new QFrame;
+    pill->setObjectName("hdrPill");
+    pill->setMinimumWidth(300);
+    auto *pillLay = new QHBoxLayout(pill);
+    pillLay->setContentsMargins(10, 6, 22, 6);
+    pillLay->setSpacing(10);
     hdrAvatar_ = new QLabel;
     hdrAvatar_->setFixedSize(40, 40);
-    hl->addWidget(hdrAvatar_);
+    pillLay->addWidget(hdrAvatar_);
     auto *tl = new QVBoxLayout;
     tl->setSpacing(0);
     hdrTitle_ = new QLabel;
@@ -280,11 +389,17 @@ void MainWindow::buildChats() {
     hdrSub_->setStyleSheet("font-size: 12px;");
     tl->addWidget(hdrTitle_);
     tl->addWidget(hdrSub_);
-    hl->addLayout(tl, 1);
-    callLabel_ = new QLabel;
-    callLabel_->setObjectName("call");
+    pillLay->addLayout(tl, 1);
+    hl->addWidget(pill);
+    callLabel_ = new QPushButton("Войти в голосовой чат");
+    callLabel_->setObjectName("callPill");
+    callLabel_->setCursor(Qt::PointingHandCursor);
     callLabel_->hide();
+    connect(callLabel_, &QPushButton::clicked, this, [this] {
+        statusBar()->showMessage("Видеочат идёт. Gram пока не умеет входить в голосовой чат сам — откройте его в обычном Telegram.", 9000);
+    });
     hl->addWidget(callLabel_);
+    hl->addStretch(1);
     readBtn_ = new QPushButton("✓ Прочитано");
     readBtn_->setObjectName("chip");
     readBtn_->setToolTip("Отметить сообщения в этом чате прочитанными");
@@ -308,9 +423,18 @@ void MainWindow::buildChats() {
     pinBar_->hide();
     pl->addWidget(pinBar_);
 
-    msgView_ = new QListView;
+    msgView_ = new MessageView;
     msgView_->setModel(&s_->msgs);
     bubbles_ = new BubbleDelegate(false, this);
+    bubbles_->avatarFor = [this](const MsgInfo &m, int px) {       // аватарка автора на углу пузыря
+        const qint64 uid = m.out ? s_->myId() : (m.senderUser ? m.senderUser : m.chatId);
+        QString name = m.out ? s_->userName(s_->myId()) : (!m.senderName.isEmpty() ? m.senderName : s_->userName(m.senderUser));
+        QPixmap photo;
+        const ChatInfo *c = s_->chats.find(m.chatId);
+        if (!m.out && c && c->kind == "user" && !c->photoPath.isEmpty()) photo.load(c->photoPath);
+        if (name.isEmpty() && c && !m.out) name = c->title;
+        return Theme::avatar(name, uid ? uid : 7, px, photo);
+    };
     msgView_->setItemDelegate(bubbles_);
     msgView_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     msgView_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -326,13 +450,21 @@ void MainWindow::buildChats() {
     bar->setObjectName("inputBar");
     bar->setAttribute(Qt::WA_StyledBackground, true);
     auto *bl = new QHBoxLayout(bar);
-    bl->setContentsMargins(12, 10, 12, 10);
+    bl->setContentsMargins(16, 6, 16, 16);
     auto *clip = new QPushButton("📎");
     clip->setObjectName("icon");
     clip->setToolTip("Отправить файл или фото");
     input_ = new InputEdit;
     input_->setPlaceholderText("Сообщение");
-    input_->setFixedHeight(40);
+    input_->setObjectName("bareEdit");
+    input_->setFixedHeight(30);
+    input_->viewport()->setAutoFillBackground(false);
+    input_->installEventFilter(this);
+    auto *composerBox = new QFrame;
+    composerBox->setObjectName("pillBox");
+    auto *cbl = new QHBoxLayout(composerBox);
+    cbl->setContentsMargins(18, 7, 12, 7);
+    cbl->addWidget(input_);
     sendBtn_ = new QPushButton("➤");
     sendBtn_->setObjectName("sendSq");
     sendBtn_->setToolTip("Отправить (Enter)");
@@ -340,11 +472,11 @@ void MainWindow::buildChats() {
     laterBtn_->setObjectName("icon");
     laterBtn_->setToolTip("Отправить позже…");
     bl->addWidget(clip);
-    bl->addWidget(input_, 1);
+    bl->addWidget(composerBox, 1);
     bl->addWidget(laterBtn_);
     bl->addWidget(sendBtn_);
     replyBar_ = new QWidget;
-    replyBar_->setObjectName("inputBar");
+    replyBar_->setObjectName("replyBar");
     replyBar_->setAttribute(Qt::WA_StyledBackground, true);
     auto *rl = new QHBoxLayout(replyBar_);
     rl->setContentsMargins(16, 6, 12, 6);
@@ -360,7 +492,7 @@ void MainWindow::buildChats() {
     pl->addWidget(replyBar_);
     pl->addWidget(bar);
     right_->addWidget(panel);
-    h->addWidget(right_, 1);
+    panelLay->addWidget(right_);
 
     // ---- связи
     connect(chatList_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &cur) {
@@ -415,6 +547,18 @@ void MainWindow::buildChats() {
 }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if ((o == search_ || o == input_) && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) {      // рамка «пилюли» светится акцентом, пока в ней печатают
+        if (auto *box = qobject_cast<QWidget *>(o->parent())) {
+            box->setProperty("focus", e->type() == QEvent::FocusIn);
+            box->style()->unpolish(box);
+            box->style()->polish(box);
+        }
+    }
+    if (o == search_) {
+        if (e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape) { search_->clear(); return true; }
+        if (e->type() == QEvent::FocusOut)
+            QTimer::singleShot(220, this, [this] { if (!searchPop_->underMouse() && !search_->hasFocus()) searchPop_->hide(); });
+    }
     if (e->type() == QEvent::MouseButtonRelease && (o == hdrAvatar_ || o == hdrTitle_ || o == hdrSub_) && s_->currentChat()) {
         openProfile(s_->currentChat(), 0);
         return true;
@@ -496,8 +640,8 @@ void MainWindow::scrollBottom() {
 }
 
 void MainWindow::updateInputHeight() {
-    const int h = int(input_->document()->size().height()) + 18;
-    input_->setFixedHeight(qBound(40, h, 140));
+    const int h = int(input_->document()->size().height()) + 6;
+    input_->setFixedHeight(qBound(30, h, 130));
 }
 
 void MainWindow::doSend() {
@@ -574,16 +718,17 @@ void MainWindow::refreshExtras() {
     noteBtn_->setProperty("on", inChat && Prefs::i().hasNote(s_->currentChat()));
     noteBtn_->style()->unpolish(noteBtn_);
     noteBtn_->style()->polish(noteBtn_);
+    static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId());
     updateCallLabel();
 }
 
 void MainWindow::updateCallLabel() {
     const Session::CallInfo c = s_->call();
     if (!s_->currentChat() || c.chatId != s_->currentChat() || !c.active) { callLabel_->hide(); return; }
-    QString t = QString("🎥 видеочат · %1").arg(c.people);
+    QString t = QString("Войти в голосовой чат  ·  %1").arg(c.people);
     if (c.recording) {
         const qint64 sec = QDateTime::currentSecsSinceEpoch() - c.recSince;
-        t += QString("  ·  🔴 запись %1:%2:%3").arg(sec / 3600).arg((sec / 60) % 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
+        t += QString("  ·  запись %1:%2:%3").arg(sec / 3600).arg((sec / 60) % 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
     }
     callLabel_->setText(t);
     callLabel_->show();
@@ -864,12 +1009,25 @@ void MainWindow::runShots(const QString &dir) {
     auto shot = [this, dir](const QString &name) { grab().save(dir + "/" + name); printf("снимок %s\n", qPrintable(name)); fflush(stdout); };
     connect(t, &QTimer::timeout, this, [=] {
         switch ((*step)++) {
-        case 0: shot("1-phone.png"); login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); break;
+        case 0: Prefs::i().setRound(100); Prefs::i().setWall("ghost"); Prefs::i().setWallDim(0); Prefs::i().setWallBlur(0); Prefs::i().setOutColor("accent"); Prefs::i().setAccent("gold");   // снимки не зависят от прежних настроек
+            shot("1-phone.png"); login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); break;
         case 1: shot("2-code.png"); login_->code->setText("00000"); login_->codeBtn->click(); break;
         case 2: shot("3-wrong-code.png"); login_->code->setText("11111"); login_->codeBtn->click(); break;
         case 3: shot("4-password.png"); login_->pass->setText("pass"); login_->passBtn->click(); break;
         case 4: shot("5-chats.png"); openRow(0); break;
-        case 5: shot("6-chat.png"); input_->setPlainText("Привет! Проверка отправки"); doSend(); break;
+        case 5: shot("6-chat.png");
+            {   // высокое окно: видна вся ветка ответов (красные линии)
+                resize(1100, 1060);
+                QApplication::processEvents();
+                msgView_->doItemsLayout();
+                msgView_->verticalScrollBar()->setValue(0);
+                QApplication::processEvents();
+                shot("6b-thread.png");
+                resize(1100, 720);
+                QApplication::processEvents();
+                scrollBottom();
+            }
+            input_->setPlainText("Привет! Проверка отправки"); doSend(); break;
         case 6: break;
         case 7: shot("7-sent.png"); {
                 SettingsDialog d(s_, this);
@@ -877,6 +1035,7 @@ void MainWindow::runShots(const QString &dir) {
                 d.show();
                 for (int k = 0; k < d.pages(); ++k) {           // каждый раздел настроек; ответы «Telegram» приходят не сразу
                     d.openPage(k);
+                    d.resize(780, k == 5 ? 2900 : 1000);          // «Чаты и вид» длинная — снимаем целиком
                     QEventLoop wait;
                     QTimer::singleShot(700, &wait, &QEventLoop::quit);
                     wait.exec();
@@ -938,7 +1097,35 @@ void MainWindow::runShots(const QString &dir) {
         case 11: shot("12-light.png");
             Prefs::i().setLight(false); resize(820, 620);
             break;
-        case 12: shot("13-narrow.png"); t->stop(); QCoreApplication::quit(); break;
+        case 12: shot("13-narrow.png");
+            {   // свой вид как в Telegram: свой цвет акцента, цвет своих сообщений, фон-картинка с затемнением
+                QImage wi(900, 700, QImage::Format_RGB32);
+                QPainter wp(&wi);
+                QLinearGradient g(0, 0, 900, 700);
+                g.setColorAt(0, QColor("#0F4C5C"));
+                g.setColorAt(0.55, QColor("#5F0F40"));
+                g.setColorAt(1, QColor("#FB8B24"));
+                wp.fillRect(wi.rect(), g);
+                wp.setPen(Qt::NoPen);
+                for (int i = 0; i < 40; ++i) { wp.setBrush(QColor(255, 255, 255, 18)); wp.drawEllipse(QPoint((i * 137) % 900, (i * 91) % 700), 20 + (i * 13) % 60, 20 + (i * 13) % 60); }
+                wp.end();
+                const QString f = dir + "/mock-wall.png";
+                wi.save(f);
+                Prefs::i().setAccent("#FF6B9D"); Prefs::i().setOutColor("blue"); Prefs::i().setWall("img:" + f); Prefs::i().setWallDim(30); Prefs::i().setWallBlur(45);
+                resize(1100, 720);
+            }
+            break;
+        case 13: shot("14-custom-look.png");
+            Prefs::i().applyTheme(Theme::builtinThemes()[6].toObject());       // «Конфета»: градиент пузырей, узор-сердечки, свой фон
+            break;
+        case 14: shot("14b-theme-candy.png");
+            Prefs::i().applyTheme(Theme::builtinThemes()[1].toObject());       // «Ночь»
+            Prefs::i().setColor("bg", "#0B1020"); Prefs::i().setColor("panel", "#101A33"); Prefs::i().setColor("reply", "#7BE0B0");
+            break;
+        case 15: shot("14c-theme-night-custom-colors.png"); Prefs::i().resetColors(); Prefs::i().applyTheme(Theme::builtinThemes()[0].toObject());
+  Prefs::i().setRound(0); Prefs::i().setAccent("gold"); Prefs::i().setWall("ghost"); Prefs::i().setOutColor("accent"); break;
+        case 16: shot("15-square.png"); Prefs::i().setRound(35); break;
+        case 17: shot("16-half-round.png"); t->stop(); QCoreApplication::quit(); break;
         }
     });
     t->start();

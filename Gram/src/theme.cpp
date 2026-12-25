@@ -1,21 +1,198 @@
 #include "theme.h"
 #include "prefs.h"
+#include <cmath>
+#include <QHash>
 #include <QDateTime>
 #include <QFont>
 #include <QLocale>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmapCache>
+#include <QRegularExpression>
 
 QColor Theme::accent() {
     const QString a = Prefs::i().accent();
+    if (Prefs::isHexColor(a)) return QColor(a);
     return QColor(a == "violet" ? "#8B5CF6" : a == "green" ? "#00BF63" : a == "red" ? "#FF3131" : "#F5C542");
+}
+
+double Theme::roundK() { return Prefs::i().round() / 100.0; }
+
+int Theme::rad(int base) { return qRound(base * roundK()); }
+
+QColor Theme::outTone() {
+    const QString o = Prefs::i().outColor();
+    if (Prefs::isHexColor(o)) return QColor(o);
+    return o == "violet" ? QColor("#8B5CF6") : o == "green" ? QColor("#00BF63") : o == "blue" ? QColor("#4FA3F7") : o == "pink" ? QColor("#FF6B9D") : accent();
+}
+
+QColor Theme::replyTone() {
+    const QString o = Prefs::i().color("reply");
+    QColor c = Prefs::isHexColor(o) ? QColor(o) : accent();
+    c.setAlpha(Prefs::isHexColor(o) ? 215 : 175);
+    return c;
+}
+
+QColor Theme::outTone2() {
+    const QString o = Prefs::i().outColor2();
+    return Prefs::isHexColor(o) ? QColor(o) : QColor();
+}
+
+namespace {
+QColor pick(const char *key, const char *def) {
+    const QString o = Prefs::i().color(key);
+    return Prefs::isHexColor(o) ? QColor(o) : QColor(def);
+}
+}
+QColor Theme::bg() { return pick("bg", "#12071F"); }
+QColor Theme::panel() { return pick("panel", "#1B0F2E"); }
+QColor Theme::panel2() { return pick("panel2", "#261640"); }
+QColor Theme::line() { return pick("line", "#3B2A5C"); }
+QColor Theme::text() { return pick("text", "#F7F2FF"); }
+QColor Theme::muted() { return pick("muted", "#B8A8D8"); }
+
+QJsonArray Theme::builtinThemes() {
+    auto t = [](const char *name, const char *wall, const char *accent, const char *out, const char *out2, const char *pat) {
+        return QJsonObject{{"name", QString::fromUtf8(name)}, {"wall", wall}, {"accent", accent}, {"out", out}, {"out2", out2}, {"pattern", pat}};
+    };
+    return QJsonArray{
+        t("Призрак", "ghost", "gold", "accent", "", "ghosts"),
+        t("Ночь", "night", "#8B5CF6", "#8B5CF6", "#4B2FA0", "stars"),
+        t("Закат", "dusk", "#FF6B9D", "#FF6B9D", "#F5A742", "hearts"),
+        t("Лес", "forest", "#00BF63", "#00BF63", "#0B6B3A", "dots"),
+        t("Океан", "ocean", "#4FA3F7", "#4FA3F7", "#1B5FA8", "waves"),
+        t("Золото", "night", "gold", "accent", "#B8860B", "stars"),
+        t("Конфета", "grad:#3A1A78,#FF6B9D", "#FF6B9D", "#FF6B9D", "#A259FF", "hearts"),
+        t("Неон", "mono", "#A259FF", "#A259FF", "#FF6B9D", "grid"),
+        t("Ровный", "mono", "gold", "accent", "", "none")};
+}
+
+void Theme::paintPatternKey(QPainter &p, const QRect &r, const QString &key, const QColor &ink) {
+    if (key.isEmpty() || key == "none") return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setClipRect(r);
+    if (key == "grid") {
+        p.setPen(QPen(ink, 1));
+        for (int x = r.left(); x < r.right(); x += 34) p.drawLine(x, r.top(), x, r.bottom());
+        for (int y = r.top(); y < r.bottom(); y += 34) p.drawLine(r.left(), y, r.right(), y);
+        p.restore();
+        return;
+    }
+    const int step = 46;
+    int row = 0;
+    for (int y = r.top() + 18; y < r.bottom() + step; y += step, ++row) {
+        for (int x = r.left() + (row % 2 ? 41 : 18); x < r.right() + step; x += step) {
+            const int seed = qAbs(x * 7 + y * 13);
+            p.save();
+            p.translate(x, y);
+            p.rotate(((seed % 7) - 3) * 9);
+            p.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            if (key == "dots") {
+                p.setPen(Qt::NoPen);
+                p.setBrush(ink);
+                p.drawEllipse(QPointF(0, 0), 2.6, 2.6);
+            } else if (key == "stars") {
+                QPainterPath s;
+                for (int i = 0; i < 10; ++i) {
+                    const qreal a = -M_PI / 2 + i * M_PI / 5, rr = (i % 2) ? 3.4 : 7.5;
+                    const QPointF pt(rr * std::cos(a), rr * std::sin(a));
+                    if (i == 0) s.moveTo(pt); else s.lineTo(pt);
+                }
+                s.closeSubpath();
+                p.drawPath(s);
+            } else if (key == "hearts") {
+                QPainterPath h;
+                h.moveTo(0, 6);
+                h.cubicTo(-11, -1, -6, -9, 0, -4);
+                h.cubicTo(6, -9, 11, -1, 0, 6);
+                p.drawPath(h);
+            } else if (key == "ghosts") {
+                QPainterPath g;
+                g.moveTo(-6, 7);
+                g.lineTo(-6, -1);
+                g.arcTo(QRectF(-6, -8, 12, 14), 180, -180);
+                g.lineTo(6, 7);
+                g.lineTo(3, 4);
+                g.lineTo(0, 7);
+                g.lineTo(-3, 4);
+                g.closeSubpath();
+                p.drawPath(g);
+                p.drawPoint(QPointF(-2.2, -1.5));
+                p.drawPoint(QPointF(2.2, -1.5));
+            } else if (key == "waves") {
+                QPainterPath w;
+                w.moveTo(-10, 0);
+                w.cubicTo(-6, -7, -2, 7, 2, 0);
+                w.cubicTo(5, -5, 8, 5, 10, 0);
+                p.drawPath(w);
+            }
+            p.restore();
+        }
+    }
+    p.restore();
+}
+
+void Theme::paintPattern(QPainter &p, const QRect &r) {
+    if (Prefs::i().light()) return;
+    QColor ink = accent();
+    ink.setAlpha(46);
+    paintPatternKey(p, r, Prefs::i().pattern(), ink);
+}
+
+bool Theme::paintWallKey(QPainter &p, const QRect &r, const QString &w, int dim) {
+    if (w == "ghost") return false;
+    p.save();
+    auto grad = [&](const QColor &a, const QColor &b) {
+        QLinearGradient g(r.topLeft(), r.bottomRight());
+        g.setColorAt(0, a);
+        g.setColorAt(1, b);
+        p.fillRect(r, g);
+    };
+    if (w.startsWith("img:")) {
+        QPixmap pm;
+        const int blur = Prefs::i().wallBlur();
+        const QString key = "gwall:" + w + ":" + QString::number(r.width()) + "x" + QString::number(r.height()) + ":" + QString::number(blur);
+        if (!QPixmapCache::find(key, &pm)) {
+            const QPixmap src(w.mid(4));
+            if (!src.isNull()) pm = src.scaled(r.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+            if (!pm.isNull() && blur > 0) {      // размытие: уменьшили и растянули обратно (дёшево и достаточно похоже)
+                const double f = qMax(0.03, 1.0 - blur / 100.0 * 0.97);
+                pm = pm.scaled(pm.size() * f, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(pm.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
+            if (!pm.isNull()) QPixmapCache::insert(key, pm);
+        }
+        if (pm.isNull()) p.fillRect(r, QColor("#15111D"));
+        else p.drawPixmap(r, pm, QRect((pm.width() - r.width()) / 2, (pm.height() - r.height()) / 2, r.width(), r.height()));
+    } else if (Prefs::isGradKey(w)) {
+        const QStringList c = w.mid(5).split(',');
+        grad(QColor(c[0]), QColor(c[1]));
+    } else if (w == "night") grad(QColor("#0B0716"), QColor("#1E1238"));
+    else if (w == "dusk") grad(QColor("#1C0F36"), QColor("#58285E"));
+    else if (w == "forest") grad(QColor("#06130D"), QColor("#14402B"));
+    else if (w == "ocean") grad(QColor("#061425"), QColor("#0E4466"));
+    else if (Prefs::isHexColor(w)) grad(QColor(w), QColor(w).darker(170));
+    else p.fillRect(r, QColor("#15111D"));
+    if (dim > 0) p.fillRect(r, QColor(0, 0, 0, dim * 255 / 100));
+    p.restore();
+    return true;
+}
+
+void Theme::paintWall(QPainter &p, const QRect &r) {
+    if (Prefs::i().light()) return;
+    paintWallKey(p, r, Prefs::i().wall(), Prefs::i().wallDim());
 }
 
 QColor Theme::accentHover() { return accent().lighter(118); }
 
 QColor Theme::onAccent() {
     const QString a = Prefs::i().accent();
+    if (Prefs::isHexColor(a)) {
+        const QColor c(a);
+        return (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) > 150 ? QColor("#12071F") : QColor("#FFFFFF");
+    }
     return (a == "violet" || a == "red") ? QColor("#FFFFFF") : QColor("#12071F");
 }
 
@@ -30,8 +207,27 @@ QString Theme::styleSheet() {
 * { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: %FS%px; color: #F7F2FF; }
 QMainWindow, QDialog { background: #12071F; }
 QWidget#side { background: rgba(255,255,255,0.04); border-right: 1px solid rgba(255,255,255,0.08); }
-QWidget#chatHeader { background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); }
-QWidget#inputBar { background: rgba(255,255,255,0.04); border-top: 1px solid rgba(255,255,255,0.08); }
+QWidget#chatHeader { background: transparent; border: none; }
+QWidget#inputBar { background: transparent; border: none; }
+QWidget#replyBar { background: rgba(255,255,255,0.05); border-top: 1px solid rgba(255,255,255,0.08); }
+/* экран чата по макету владельца: круглая лента аватарок, крупные «пилюли», большая панель переписки */
+QFrame#rail { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10); border-radius: 44px; }
+QFrame#mainPanel { background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09); border-radius: 32px; }
+QFrame#hdrPill { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 28px; }
+QFrame#hdrPill QLabel { background: transparent; }
+QPushButton#callPill { background: %ACC%; border: none; border-radius: 28px; color: %ON%; font-weight: 700; padding: 0 24px; min-height: 56px; max-height: 56px; }
+QPushButton#callPill:hover { background: %ACCH%; }
+QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.16); border-radius: 2px; }
+QSlider::sub-page:horizontal { background: %ACC%; border-radius: 2px; }
+QSlider::handle:horizontal { background: %ACC%; width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; }
+QFrame#pillBox { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; }
+QFrame#pillBox[focus="true"] { border-color: %ACC%; }
+QLineEdit#bareEdit, QPlainTextEdit#bareEdit { background: transparent; border: none; padding: 0; }
+QLineEdit#bareEdit:focus, QPlainTextEdit#bareEdit:focus { border: none; }
+QPushButton#roundBtn { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px; padding: 0; font-size: 16px; }
+QPushButton#roundBtn:hover { border-color: %ACC%; }
+QPushButton#roundBtn[on="true"] { border-color: %ACC%; background: rgba(255,255,255,0.14); }
+QListView#searchPop { background: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 20px; padding: 6px; }
 QLabel#muted, QLabel[muted="true"] { color: #B8A8D8; }
 QLabel#title { font-size: 22px; font-weight: 600; }
 QLabel#err { color: #FF3131; }
@@ -73,7 +269,6 @@ QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }
 QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
 QListView { background: transparent; border: none; outline: none; }
-QListView#chats::item:hover { background: #1B0F2E; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
 QScrollBar::handle:vertical { background: #3B2A5C; border-radius: 4px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: #8B5CF6; }
@@ -106,6 +301,38 @@ QDialog QTreeView, QDialog QTableView { background: #1B0F2E; color: #F7F2FF; alt
     css.replace("%ON%", onAccent().name());
     css.replace("%ACCD%", accent().darker(220).name());
     css.replace("%FS%", QString::number(fontPx()));
+    {   // «Редактор цветов»: свои цвета вместо стандартных (одним проходом, чтобы замены не цеплялись друг за друга)
+        QHash<QString, QString> map;
+        auto add = [&](const char *def, const char *key) {
+            const QString o = Prefs::i().color(key);
+            if (Prefs::isHexColor(o)) map.insert(QString::fromLatin1(def).toUpper(), o);
+        };
+        add("#12071F", "bg"); add("#1B0F2E", "panel"); add("#261640", "panel2"); add("#3B2A5C", "line"); add("#F7F2FF", "text"); add("#B8A8D8", "muted");
+        if (!map.isEmpty()) {
+            static const QRegularExpression hex(QStringLiteral("#[0-9A-Fa-f]{6}\\b"));
+            QString out;
+            int last = 0;
+            auto it = hex.globalMatch(css);
+            while (it.hasNext()) {
+                const QRegularExpressionMatch m = it.next();
+                out += css.mid(last, m.capturedStart() - last) + map.value(m.captured().toUpper(), m.captured());
+                last = m.capturedEnd();
+            }
+            css = out + css.mid(last);
+        }
+    }
+    if (Prefs::i().round() < 100) {      // ползунок «Скругление интерфейса»: все радиусы в стилях умножаем на коэффициент
+        static const QRegularExpression re(QStringLiteral("border-radius:\\s*(\\d+)px"));
+        QString out;
+        int last = 0;
+        auto it = re.globalMatch(css);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            out += css.mid(last, m.capturedStart() - last) + QStringLiteral("border-radius: %1px").arg(rad(m.captured(1).toInt()));
+            last = m.capturedEnd();
+        }
+        css = out + css.mid(last);
+    }
     return css;
 }
 
@@ -123,7 +350,7 @@ QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     QPainterPath clip;
-    clip.addEllipse(QRectF(0, 0, size, size));
+    clip.addRoundedRect(QRectF(0, 0, size, size), size / 2.0 * roundK(), size / 2.0 * roundK());
     p.setClipPath(clip);
     if (!photo.isNull()) {
         p.drawPixmap(QRect(0, 0, size, size), photo.scaled(int(size * dpr), int(size * dpr), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
@@ -176,9 +403,17 @@ void Theme::paintGhostBg(QPainter &p, const QRect &r) {
     const Prefs &pr = Prefs::i();
     if (pr.light() || pr.bg() == 1) { p.fillRect(r, bg()); return; }
     QLinearGradient g(r.left(), r.top(), r.left() + r.width() * 0.35, r.top() + r.height());
-    g.setColorAt(0.0, QColor("#3a1a78"));
-    g.setColorAt(0.55, QColor("#12071F"));
-    g.setColorAt(1.0, QColor("#0a0412"));
+    if (Prefs::isHexColor(pr.color("bg"))) {      // свой цвет фона: светлее сверху слева, темнее снизу справа
+        const QColor b = bg();
+        const QColor v("#8B5CF6");
+        g.setColorAt(0.0, QColor::fromRgbF(b.redF() * 0.72 + v.redF() * 0.28, b.greenF() * 0.72 + v.greenF() * 0.28, b.blueF() * 0.72 + v.blueF() * 0.28));
+        g.setColorAt(0.55, b);
+        g.setColorAt(1.0, b.darker(160));
+    } else {
+        g.setColorAt(0.0, QColor("#3a1a78"));
+        g.setColorAt(0.55, QColor("#12071F"));
+        g.setColorAt(1.0, QColor("#0a0412"));
+    }
     p.fillRect(r, g);
     if (pr.bg() == 2) {          // еле заметный призрак в углу
         static const QPixmap logo(":/logo.png");

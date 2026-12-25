@@ -108,6 +108,9 @@ QJsonObject MockBackend::history(qint64 chatId) {
                 {"photo", QJsonObject{{"sizes", QJsonArray{QJsonObject{{"type", "m"}, {"width", 640}, {"height", 400},
                     {"photo", QJsonObject{{"id", 77}, {"size", 1}, {"local", QJsonObject{{"path", ""}, {"is_downloading_completed", false}}}}}}}}}}};
         }
+        static const int parentOf[] = {-1, 0, 1, -1, -1, -1, 5, -1};    // кто на кого отвечает (ветка из макета владельца)
+        if (parentOf[i] >= 0)
+            m["reply_to"] = QJsonObject{{"@type", "messageReplyToMessage"}, {"chat_id", double(chatId)}, {"message_id", double(5000LL * 1048576 + parentOf[i] * 1048576)}};
         arr.append(m);
     }
     if (chatId == 1 || chatId == 2) {   // сообщение с кастомными эмодзи

@@ -43,6 +43,7 @@ struct MsgInfo {
     bool photoManual = false;   // фото не загружено само (экономия трафика) — ждёт нажатия
     QString reactions;          // «👍 2  [❤ 1]» — реакции под сообщением ([…] — ваша)
     QVector<CustomEm> ems;      // кастомные эмодзи (Premium) в тексте
+    qint64 replyTo = 0;         // на какое сообщение это ответ (0 — не ответ)
 };
 Q_DECLARE_METATYPE(MsgInfo)
 Q_DECLARE_METATYPE(ChatInfo)
@@ -94,6 +95,7 @@ public:
     qint64 newestIncomingId() const;
     const MsgInfo *byRow(int row) const { return row >= 0 && row < list_.size() ? &list_[row] : nullptr; }
     int count() const { return list_.size(); }
+    int rowOf(qint64 id) const { return rowOfId(id); }
 private:
     qint64 chatId_ = 0;
     bool refreshQueued_ = false;

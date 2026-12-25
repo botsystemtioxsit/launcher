@@ -1,6 +1,7 @@
 #include "mockbackend.h"
 #include "prefs.h"
 #include "session.h"
+#include "theme.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
@@ -201,6 +202,34 @@ int runLogicSelfTest() {
     s.sendTyping();
     s.sendTyping();
     check(count(be, "sendChatAction") == 1, "«печатает…» уходит не чаще раза в 4 секунды");
+
+    // темы и «Редактор цветов»
+    {
+        const QJsonObject before = P.snapshot();
+        const QJsonArray bt = Theme::builtinThemes();
+        check(bt.size() >= 8, "есть готовые темы");
+        P.applyTheme(bt[2].toObject());
+        check(P.wall() == "dusk" && P.pattern() == "hearts" && Prefs::isHexColor(P.outColor2()), "готовая тема применяется целиком");
+        P.applyTheme(QJsonObject{{"wall", "javascript:evil"}, {"accent", "#zzzzzz"}, {"pattern", "<img>"}, {"out", "x"}});
+        check(P.wall() == "ghost" && P.accent() == "gold" && P.pattern() == "none" && P.outColor() == "accent", "чужая тема с мусором не ломает настройки");
+        P.setColor("bg", "#112233");
+        P.setColor("text", "красный");
+        check(Theme::bg() == QColor("#112233") && Theme::text() == QColor("#F7F2FF"), "свой цвет фона принят, неверный цвет отвергнут");
+        check(Theme::styleSheet().contains("#112233", Qt::CaseInsensitive) && !Theme::styleSheet().contains("#12071F", Qt::CaseInsensitive), "свои цвета попадают в стили окон");
+        P.setColor("bogus", "#000000");
+        check(P.snapshot().value("colors").toObject().size() == 1, "неизвестное имя цвета отвергается");
+        P.resetColors();
+        check(Theme::bg() == QColor("#12071F"), "«Вернуть цвета» возвращает стандартные");
+        P.saveTheme("Моя проверка");
+        bool found = false;
+        for (const QJsonValue &v : P.myThemes()) found = found || v.toObject().value("name").toString() == "Моя проверка";
+        check(found, "свою тему можно сохранить");
+        P.deleteTheme("Моя проверка");
+        found = false;
+        for (const QJsonValue &v : P.myThemes()) found = found || v.toObject().value("name").toString() == "Моя проверка";
+        check(!found, "свою тему можно удалить");
+        P.applyTheme(before);
+    }
 
     be.deleteLater();
     printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);

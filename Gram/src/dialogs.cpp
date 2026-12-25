@@ -1,4 +1,11 @@
 #include "dialogs.h"
+#include <QMenu>
+#include <QGridLayout>
+#include <QColorDialog>
+#include <QFileDialog>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include "profile.h"
 #include "prefs.h"
 #include "session.h"
@@ -60,6 +67,181 @@ protected:
     }
 };
 
+// Образец готовой или своей темы: фон, узор, два пузыря (свой — с градиентом), название внизу.
+class ThemeTile : public QAbstractButton {
+public:
+    explicit ThemeTile(const QJsonObject &t, QWidget *parent = nullptr) : QAbstractButton(parent), t_(t) {
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(150, 100);
+        setToolTip(t.value("name").toString());
+    }
+    static QColor accentOf(const QString &a) {
+        if (Prefs::isHexColor(a)) return QColor(a);
+        return QColor(a == "violet" ? "#8B5CF6" : a == "green" ? "#00BF63" : a == "red" ? "#FF3131" : "#F5C542");
+    }
+    static QColor outOf(const QString &o, const QColor &ac) {
+        if (Prefs::isHexColor(o)) return QColor(o);
+        return o == "violet" ? QColor("#8B5CF6") : o == "green" ? QColor("#00BF63") : o == "blue" ? QColor("#4FA3F7") : o == "pink" ? QColor("#FF6B9D") : ac;
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRect r = rect().adjusted(2, 2, -2, -2);
+        QPainterPath clip;
+        clip.addRoundedRect(r, Theme::rad(12), Theme::rad(12));
+        p.setClipPath(clip);
+        if (!Theme::paintWallKey(p, r, t_.value("wall").toString("ghost"), 0)) Theme::paintGhostBg(p, r);
+        const QColor ac = accentOf(t_.value("accent").toString("gold"));
+        QColor ink = ac;
+        ink.setAlpha(70);
+        Theme::paintPatternKey(p, r, t_.value("pattern").toString("none"), ink);
+        const QColor c1 = outOf(t_.value("out").toString("accent"), ac);
+        const QString o2 = t_.value("out2").toString();
+        const QColor c2 = Prefs::isHexColor(o2) ? QColor(o2) : c1;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(255, 255, 255, 50));
+        p.drawRoundedRect(QRectF(r.left() + 10, r.top() + 12, 66, 18), Theme::rad(9), Theme::rad(9));
+        const QRectF out(r.right() - 82, r.top() + 38, 72, 18);
+        QLinearGradient g(out.topLeft(), out.bottomLeft());
+        g.setColorAt(0, c1);
+        g.setColorAt(1, c2);
+        p.setBrush(g);
+        p.drawRoundedRect(out, Theme::rad(9), Theme::rad(9));
+        p.setBrush(QColor(0, 0, 0, 120));
+        p.drawRect(QRect(r.left(), r.bottom() - 22, r.width(), 23));
+        p.setPen(Qt::white);
+        QFont f = font();
+        f.setPixelSize(12);
+        f.setBold(true);
+        p.setFont(f);
+        p.drawText(QRect(r.left() + 8, r.bottom() - 22, r.width() - 16, 22), Qt::AlignVCenter | Qt::AlignLeft, t_.value("name").toString());
+        p.setClipping(false);
+        p.setPen(QPen(QColor(255, 255, 255, 50), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), Theme::rad(13), Theme::rad(13));
+    }
+private:
+    QJsonObject t_;
+};
+
+// Свои темы: плитки, правый щелчок — удалить.
+class MyThemes : public QWidget {
+public:
+    explicit MyThemes(QWidget *parent = nullptr) : QWidget(parent) {
+        grid_ = new QGridLayout(this);
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(8);
+        connect(&Prefs::i(), &Prefs::themesChanged, this, [this] { rebuild(); });
+        rebuild();
+    }
+private:
+    QGridLayout *grid_;
+    void rebuild() {
+        while (QLayoutItem *it = grid_->takeAt(0)) { delete it->widget(); delete it; }
+        const QJsonArray a = Prefs::i().myThemes();
+        if (a.isEmpty()) {
+            auto *l = new QLabel("Пока нет своих тем. Настройте вид и нажмите «Сохранить текущий вид как тему…».");
+            l->setObjectName("muted");
+            l->setWordWrap(true);
+            grid_->addWidget(l, 0, 0);
+            return;
+        }
+        for (int i = 0; i < a.size(); ++i) {
+            const QJsonObject o = a[i].toObject();
+            auto *tile = new ThemeTile(o);
+            tile->setContextMenuPolicy(Qt::CustomContextMenu);
+            grid_->addWidget(tile, i / 3, i % 3);
+            QObject::connect(tile, &QAbstractButton::clicked, tile, [o] { Prefs::i().applyTheme(o); });
+            QObject::connect(tile, &QWidget::customContextMenuRequested, tile, [o, tile] {
+                QMenu m;
+                QAction *del = m.addAction("Удалить тему «" + o.value("name").toString() + "»");
+                if (m.exec(QCursor::pos()) == del) Prefs::i().deleteTheme(o.value("name").toString());
+            });
+        }
+    }
+};
+
+// Кнопка-образец цвета в «Редакторе цветов».
+class ColorBtn : public QPushButton {
+public:
+    ColorBtn(const QString &key, QWidget *parent = nullptr) : QPushButton(parent), key_(key) {
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(72, 30);
+        connect(&Prefs::i(), &Prefs::changed, this, [this] { refresh(); });
+        refresh();
+    }
+    QColor current() const {
+        if (key_ == "bg") return Theme::bg();
+        if (key_ == "panel") return Theme::panel();
+        if (key_ == "panel2") return Theme::panel2();
+        if (key_ == "line") return Theme::line();
+        if (key_ == "text") return Theme::text();
+        if (key_ == "muted") return Theme::muted();
+        const QString o = Prefs::i().color("reply");
+        return Prefs::isHexColor(o) ? QColor(o) : Theme::accent();
+    }
+    QString key() const { return key_; }
+private:
+    QString key_;
+    void refresh() { setStyleSheet(QString("QPushButton { background: %1; border: 2px solid rgba(255,255,255,0.35); border-radius: 9px; padding: 0; } QPushButton:hover { border-color: %2; }").arg(current().name(), Theme::accent().name())); }
+};
+
+// Кружок цвета своих сообщений (без цвета — «как акцент»).
+class OutDot : public QAbstractButton {
+public:
+    OutDot(const QString &key, const QColor &c, const QString &name, QWidget *parent = nullptr) : QAbstractButton(parent), key_(key), c_(c) {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(38, 38);
+        setToolTip(name);
+        connect(&Prefs::i(), &Prefs::changed, this, [this] { setChecked(Prefs::i().outColor() == key_); update(); });
+        setChecked(Prefs::i().outColor() == key_);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QColor c = c_.isValid() ? c_ : Theme::accent();
+        if (isChecked()) { p.setPen(QPen(c, 2)); p.setBrush(Qt::NoBrush); p.drawEllipse(QRectF(rect()).adjusted(2, 2, -2, -2)); }
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(QRectF(rect()).adjusted(7, 7, -7, -7));
+        if (!c_.isValid()) { p.setPen(QPen(Theme::onAccent(), 2)); p.drawText(rect(), Qt::AlignCenter, "A"); }
+    }
+private:
+    QString key_;
+    QColor c_;
+};
+
+// Плитка с образцом фона переписки.
+class WallTile : public QAbstractButton {
+public:
+    WallTile(const QString &key, const QString &name, QWidget *parent = nullptr) : QAbstractButton(parent), key_(key) {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(64, 44);
+        setToolTip(name);
+        connect(&Prefs::i(), &Prefs::changed, this, [this] { setChecked(Prefs::i().wall() == key_); update(); });
+        setChecked(Prefs::i().wall() == key_);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 10, 10);
+        p.setClipPath(path);
+        if (!Theme::paintWallKey(p, rect(), key_, 0)) Theme::paintGhostBg(p, rect());
+        p.setClipping(false);
+        p.setPen(QPen(isChecked() ? Theme::accent() : QColor(255, 255, 255, 46), isChecked() ? 2.5 : 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 11, 11);
+    }
+private:
+    QString key_;
+};
+
 // Кружок цвета акцента.
 class Swatch : public QAbstractButton {
 public:
@@ -97,11 +279,12 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         QPainterPath clip;
-        clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+        clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(14), Theme::rad(14));
         p.setClipPath(clip);
         const Prefs &P = Prefs::i();
         QPainter &q = p;
         if (P.light() || P.bg() == 1) q.fillRect(rect(), Theme::bg());
+        else if (P.wall() != "ghost") Theme::paintWall(q, rect());
         else {
             QLinearGradient g(0, 0, width() * 0.5, height());
             g.setColorAt(0.0, QColor("#3a1a78"));
@@ -109,7 +292,7 @@ protected:
             g.setColorAt(1.0, QColor("#0a0412"));
             q.fillRect(rect(), g);
         }
-        const QColor ac = Theme::accent();
+        const QColor ac = Theme::outTone();
         const int style = P.light() ? 1 : P.bubbles();
         QFont f = font();
         f.setPixelSize(Theme::fontPx());
@@ -124,7 +307,7 @@ protected:
             else { fill = out ? QColor(ac.red(), ac.green(), ac.blue(), 38) : QColor(255, 255, 255, 12); edge = Qt::transparent; }
             q.setPen(edge.alpha() ? QPen(edge, 1) : QPen(Qt::NoPen));
             q.setBrush(fill);
-            q.drawRoundedRect(r, 14, 14);
+            q.drawRoundedRect(r, Theme::rad(Prefs::i().radius()), Theme::rad(Prefs::i().radius()));
             q.setPen(Theme::text());
             q.drawText(r, Qt::AlignCenter, text);
         };
@@ -132,7 +315,7 @@ protected:
         bubble("Выглядит как надо ✓✓", true, 16 + fm.height() + 30);
         q.setPen(QPen(QColor(255, 255, 255, 30), 1));
         q.setBrush(Qt::NoBrush);
-        q.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+        q.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(14), Theme::rad(14));
     }
 };
 
@@ -166,9 +349,7 @@ QFrame *card(const QString &title, QVBoxLayout **inner) {
 // Строка «название, пояснение — справа элемент управления».
 QWidget *settingRow(const QString &title, const QString &desc, QWidget *control) {
     auto *w = new QWidget;
-    auto *h = new QHBoxLayout(w);
-    h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(14);
+    const bool wide = control->sizeHint().width() > 300;       // длинный ряд кнопок или плиток — под названием, а не сбоку
     auto *v = new QVBoxLayout;
     v->setSpacing(1);
     auto *t = new QLabel(title);
@@ -181,8 +362,19 @@ QWidget *settingRow(const QString &title, const QString &desc, QWidget *control)
         d->setStyleSheet("font-size: 12px;");
         v->addWidget(d);
     }
-    h->addLayout(v, 1);
-    h->addWidget(control, 0, Qt::AlignVCenter);
+    if (wide) {
+        auto *col = new QVBoxLayout(w);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(6);
+        col->addLayout(v);
+        col->addWidget(control, 0, Qt::AlignLeft);
+    } else {
+        auto *row = new QHBoxLayout(w);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(14);
+        row->addLayout(v, 1);
+        row->addWidget(control, 0, Qt::AlignVCenter);
+    }
     return w;
 }
 
@@ -650,9 +842,67 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     addPage("Чаты и вид", &v);
     {
         v->addWidget(new Preview);
+        v->addWidget(card("Темы", &in));
+        {
+            auto *grid = new QWidget;
+            auto *gl = new QGridLayout(grid);
+            gl->setContentsMargins(0, 0, 0, 0);
+            gl->setSpacing(8);
+            const QJsonArray bt = Theme::builtinThemes();
+            for (int i = 0; i < bt.size(); ++i) {
+                const QJsonObject o = bt[i].toObject();
+                auto *tile = new ThemeTile(o);
+                gl->addWidget(tile, i / 3, i % 3);
+                connect(tile, &QAbstractButton::clicked, this, [o] { Prefs::i().applyTheme(o); });
+            }
+            in->addWidget(settingRow("Готовые темы", "Фон, цвета, узор и пузыри одним нажатием — как «Выбрать тему» в Telegram", grid));
+            in->addWidget(settingRow("Мои темы", "Правый щелчок по плитке — удалить", new MyThemes));
+            auto *save = new QPushButton("Сохранить текущий вид как тему…");
+            save->setObjectName("seg");
+            connect(save, &QPushButton::clicked, this, [this] {
+                bool ok = false;
+                const QString n = QInputDialog::getText(this, "Новая тема", "Название темы:", QLineEdit::Normal, QString(), &ok).simplified();
+                if (ok && !n.isEmpty()) Prefs::i().saveTheme(n);
+            });
+            in->addWidget(save);
+            auto *pat = new QComboBox;
+            const QList<QPair<QString, QString>> pats = {{"none", "Без узора"}, {"dots", "Точки"}, {"stars", "Звёзды"}, {"hearts", "Сердечки"}, {"ghosts", "Призраки"}, {"grid", "Клетка"}, {"waves", "Волны"}};
+            for (const auto &pr : pats) pat->addItem(pr.second, pr.first);
+            pat->setCurrentIndex(qMax(0, pat->findData(P.pattern())));
+            connect(pat, qOverload<int>(&QComboBox::currentIndexChanged), this, [pat](int i) { Prefs::i().setPattern(pat->itemData(i).toString()); });
+            connect(&Prefs::i(), &Prefs::changed, pat, [pat] {
+                QSignalBlocker b(pat);
+                pat->setCurrentIndex(qMax(0, pat->findData(Prefs::i().pattern())));
+            });
+            in->addWidget(settingRow("Узор на фоне", "Рисунок поверх фона переписки, цвет — по акценту", pat));
+            auto *gr = new QWidget;
+            auto *grl = new QHBoxLayout(gr);
+            grl->setContentsMargins(0, 0, 0, 0);
+            grl->setSpacing(6);
+            auto *g2 = new QPushButton("Второй цвет…");
+            g2->setObjectName("seg");
+            connect(g2, &QPushButton::clicked, this, [this] {
+                const QColor c = QColorDialog::getColor(Theme::outTone2().isValid() ? Theme::outTone2() : Theme::outTone().darker(150), this, "Второй цвет градиента моих сообщений");
+                if (c.isValid()) Prefs::i().setOutColor2(c.name());
+            });
+            auto *g0 = new QPushButton("Без градиента");
+            g0->setObjectName("seg");
+            connect(g0, &QPushButton::clicked, this, [] { Prefs::i().setOutColor2(QString()); });
+            grl->addWidget(g2);
+            grl->addWidget(g0);
+            in->addWidget(settingRow("Градиент моих сообщений", "Пузыри плавно переходят из основного цвета во второй, как в темах Telegram", gr));
+        }
         v->addWidget(card("Отправка", &in));
         in->addWidget(settingRow("Отправлять сообщение", "Какой клавишей уходит набранный текст", segmented({"Enter", "Ctrl+Enter"}, P.sendByEnter() ? 0 : 1, [](int i) { Prefs::i().setSendByEnter(i == 0); })));
     v->addWidget(card("Оформление", &in));
+    {
+        auto *rd = new QSlider(Qt::Horizontal);
+        rd->setRange(0, 100);
+        rd->setValue(P.round());
+        rd->setMinimumWidth(190);
+        connect(rd, &QSlider::valueChanged, this, [](int v) { Prefs::i().setRound(v); });
+        in->addWidget(settingRow("Скругление интерфейса", "От квадратного (слева) до круглого (справа): аватарки, плашки, кнопки, панели", rd));
+    }
     {
         auto *sw = new QWidget;
         auto *h = new QHBoxLayout(sw);
@@ -668,7 +918,102 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
             const QString key = pr.first;
             connect(b, &QAbstractButton::clicked, this, [key] { Prefs::i().setAccent(key); });
         }
-        in->addWidget(settingRow("Цвет акцента", "Кнопки, подчёркивания, свои пузыри", sw));
+        auto *own = new QPushButton("Свой…");
+        own->setObjectName("seg");
+        connect(own, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(Theme::accent(), this, "Цвет акцента");
+            if (c.isValid()) Prefs::i().setAccent(c.name());
+        });
+        h->addWidget(own);
+        in->addWidget(settingRow("Цвет акцента", "Кнопки, подчёркивания, свои пузыри — любой цвет, как в Telegram", sw));
+    }
+    {   // цвет своих сообщений
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(6);
+        auto *grp = new QButtonGroup(w);
+        grp->setExclusive(true);
+        const struct { const char *key; QColor c; const char *name; } outs[] = {
+            {"accent", QColor(), "Как акцент"}, {"violet", QColor("#8B5CF6"), "Фиолетовый"}, {"green", QColor("#00BF63"), "Зелёный"},
+            {"blue", QColor("#4FA3F7"), "Синий"}, {"pink", QColor("#FF6B9D"), "Розовый"}};
+        for (const auto &o : outs) {
+            auto *d = new OutDot(o.key, o.c, o.name);
+            grp->addButton(d);
+            h->addWidget(d);
+            const QString key = o.key;
+            connect(d, &QAbstractButton::clicked, this, [key] { Prefs::i().setOutColor(key); });
+        }
+        auto *own = new QPushButton("Свой…");
+        own->setObjectName("seg");
+        connect(own, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(Theme::outTone(), this, "Цвет моих сообщений");
+            if (c.isValid()) Prefs::i().setOutColor(c.name());
+        });
+        h->addWidget(own);
+        in->addWidget(settingRow("Цвет моих сообщений", "Пузыри, которые отправляете вы", w));
+    }
+    {   // фон переписки: готовые, свой цвет, своя картинка
+        auto *tiles = new QWidget;
+        auto *th = new QHBoxLayout(tiles);
+        th->setContentsMargins(0, 0, 0, 0);
+        th->setSpacing(6);
+        auto *grp = new QButtonGroup(tiles);
+        grp->setExclusive(true);
+        const QPair<QString, QString> walls[] = {{"ghost", "Призрак"}, {"night", "Ночь"}, {"dusk", "Закат"}, {"forest", "Лес"}, {"ocean", "Океан"}, {"mono", "Ровный"}};
+        for (const auto &wl : walls) {
+            auto *b = new WallTile(wl.first, wl.second);
+            grp->addButton(b);
+            th->addWidget(b);
+            const QString key = wl.first;
+            connect(b, &QAbstractButton::clicked, this, [key] { Prefs::i().setWall(key); });
+        }
+        in->addWidget(settingRow("Фон переписки", "Готовые фоны; можно свой цвет или картинку", tiles));
+        auto *btns = new QWidget;
+        auto *bh = new QHBoxLayout(btns);
+        bh->setContentsMargins(0, 0, 0, 0);
+        bh->setSpacing(6);
+        auto *col = new QPushButton("Свой цвет…");
+        col->setObjectName("seg");
+        connect(col, &QPushButton::clicked, this, [this] {
+            const QColor c = QColorDialog::getColor(QColor("#2A1450"), this, "Цвет фона переписки");
+            if (c.isValid()) Prefs::i().setWall(c.name());
+        });
+        auto *img = new QPushButton("Картинка…");
+        img->setObjectName("seg");
+        connect(img, &QPushButton::clicked, this, [this] {
+            const QString f = QFileDialog::getOpenFileName(this, "Фон переписки", QString(), "Картинки (*.png *.jpg *.jpeg *.webp *.bmp)");
+            if (f.isEmpty()) return;
+            const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/wallpapers";
+            QDir().mkpath(dir);
+            for (const QFileInfo &old : QDir(dir).entryInfoList({"chat-*"}, QDir::Files)) QFile::remove(old.absoluteFilePath());
+            const QString dst = dir + "/chat-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "." + QFileInfo(f).suffix().toLower();
+            if (QFile::copy(f, dst)) Prefs::i().setWall("img:" + dst);
+        });
+        auto *gr = new QPushButton("Градиент…");
+        gr->setObjectName("seg");
+        connect(gr, &QPushButton::clicked, this, [this] {
+            const QColor a = QColorDialog::getColor(QColor("#3A1A78"), this, "Градиент: первый цвет (сверху слева)");
+            if (!a.isValid()) return;
+            const QColor b = QColorDialog::getColor(QColor("#12071F"), this, "Градиент: второй цвет (снизу справа)");
+            if (b.isValid()) Prefs::i().setWall("grad:" + a.name() + "," + b.name());
+        });
+        bh->addWidget(col);
+        bh->addWidget(gr);
+        bh->addWidget(img);
+        in->addWidget(settingRow("Свой фон", "Свой цвет, градиент из двух цветов или картинка из файла (копируется в папку программы)", btns));
+        auto *dim = new QSlider(Qt::Horizontal);
+        dim->setRange(0, 80);
+        dim->setValue(P.wallDim());
+        dim->setMinimumWidth(190);
+        connect(dim, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallDim(v); });
+        in->addWidget(settingRow("Затемнение фона", "Чтобы текст читался на ярких картинках", dim));
+        auto *blur = new QSlider(Qt::Horizontal);
+        blur->setRange(0, 100);
+        blur->setValue(P.wallBlur());
+        blur->setMinimumWidth(190);
+        connect(blur, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallBlur(v); });
+        in->addWidget(settingRow("Размытие картинки", "Как «Размыть фон» в Telegram: картинка остаётся, но не мешает читать", blur));
     }
     in->addWidget(settingRow("Пузыри сообщений", QString(), segmented({"Стекло", "Сплошные", "Плоские"}, P.bubbles(), [](int i) { Prefs::i().setBubbles(i); })));
     in->addWidget(settingRow("Размер текста", QString(), segmented({"Мелкий", "Обычный", "Крупный"}, P.fontSize(), [](int i) { Prefs::i().setFontSize(i); })));
@@ -701,6 +1046,31 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     }
     in->addWidget(settingRow("Фон", QString(), segmented({"Призрак", "Ровный", "С призраком"}, P.bg(), [](int i) { Prefs::i().setBg(i); })));
     in->addWidget(settingRow("Список чатов", QString(), segmented({"Свободно", "Плотно"}, P.density(), [](int i) { Prefs::i().setDensity(i); })));
+    v->addWidget(card("Редактор цветов", &in));
+    {
+        in->addWidget(note("Создайте свою тему: поменяйте любой цвет интерфейса, потом нажмите «Сохранить текущий вид как тему…» выше. Нажатие на цвет открывает выбор."));
+        const struct { const char *key, *title, *desc; } rows[] = {
+            {"bg", "Фон окна", "Самый тёмный слой под всем"},
+            {"panel", "Панели и меню", "Выпадающие меню, списки, карточки настроек"},
+            {"panel2", "Поля и кнопки", "Поля ввода, обычные кнопки, образцы"},
+            {"line", "Линии и рамки", "Тонкие границы и разделители"},
+            {"text", "Текст", "Основной цвет надписей"},
+            {"muted", "Приглушённый текст", "Подписи, время, подсказки"},
+            {"reply", "Ответы и ваше имя", "Планки и линии ответов; по умолчанию — акцент"}};
+        for (const auto &r : rows) {
+            auto *b = new ColorBtn(r.key);
+            const QString key = r.key;
+            connect(b, &QPushButton::clicked, this, [this, b, key] {
+                const QColor c = QColorDialog::getColor(b->current(), this, "Цвет");
+                if (c.isValid()) Prefs::i().setColor(key, c.name());
+            });
+            in->addWidget(settingRow(r.title, r.desc, b));
+        }
+        auto *reset = new QPushButton("Вернуть цвета по умолчанию");
+        reset->setObjectName("seg");
+        connect(reset, &QPushButton::clicked, this, [] { Prefs::i().resetColors(); });
+        in->addWidget(reset);
+    }
 
         v->addStretch(1);
     }

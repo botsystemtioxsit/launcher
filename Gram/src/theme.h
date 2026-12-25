@@ -1,5 +1,6 @@
 #pragma once
 #include <QColor>
+#include <QJsonArray>
 #include <QPainter>
 #include <QPixmap>
 #include <QWidget>
@@ -7,13 +8,21 @@
 
 // Фирменные цвета Ghost Shell (владелец): жёлтый #F5C542, фиолетовый #8B5CF6, тёмный #12071F.
 namespace Theme {
-inline QColor bg() { return QColor("#12071F"); }
-inline QColor panel() { return QColor("#1B0F2E"); }
-inline QColor panel2() { return QColor("#261640"); }
-inline QColor line() { return QColor("#3B2A5C"); }
-inline QColor text() { return QColor("#F7F2FF"); }
-inline QColor muted() { return QColor("#B8A8D8"); }
-QColor accent();                                // выбранный акцент: жёлтый, фиолетовый, зелёный или красный
+QColor bg();                                    // эти шесть цветов можно заменить в «Редакторе цветов» (Prefs::color)
+QColor panel();
+QColor panel2();
+QColor line();
+QColor text();
+QColor muted();
+QColor accent();                                // выбранный акцент: один из четырёх или свой цвет
+QColor outTone();                               // цвет своих сообщений (по умолчанию — акцент)
+QColor replyTone();                             // мягкий оттенок акцента: линии и планки «ответ на сообщение»
+QColor outTone2();                              // второй цвет градиента своих сообщений (невалидный — без градиента)
+QJsonArray builtinThemes();                     // готовые темы: name, wall, accent, out, out2, pattern
+void paintPatternKey(QPainter &p, const QRect &r, const QString &key, const QColor &ink);   // узор поверх фона (как рисунки в темах Telegram)
+void paintPattern(QPainter &p, const QRect &r); // узор из настроек
+bool paintWallKey(QPainter &p, const QRect &r, const QString &key, int dim);   // фон переписки по названию; false — «Призрак» (рисует сама страница)
+void paintWall(QPainter &p, const QRect &r);    // фон переписки из настроек
 QColor accentHover();
 QColor onAccent();                              // цвет текста на акценте
 int fontPx();
@@ -21,6 +30,9 @@ inline QColor purple() { return QColor("#8B5CF6"); }
 inline QColor outBubble() { return QColor("#3A2470"); }
 inline QColor red() { return QColor("#FF3131"); }
 inline QColor green() { return QColor("#00BF63"); }
+
+double roundK();                                // 0.0 (квадратный) … 1.0 (круглый)
+int rad(int base);                              // скругление base пикселей с учётом ползунка «Скругление интерфейса»
 
 QString styleSheet();
 QColor colorFor(qint64 id);                     // цвет аватарки/имени по номеру

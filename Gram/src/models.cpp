@@ -16,6 +16,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
     const ChatInfo c = all_.value(visible_[index.row()]);
     if (role == InfoRole) return QVariant::fromValue(c);
     if (role == TitleRole || role == Qt::DisplayRole) return c.title;
+    if (role == Qt::ToolTipRole) return c.title + (c.lastText.isEmpty() ? QString() : "\n" + (c.lastOut ? QString("Вы: ") : QString()) + c.lastText.left(120));
     return {};
 }
 

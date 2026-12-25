@@ -44,7 +44,10 @@ private:
     ChatFilter *proxy_;
     QLineEdit *search_;
     QPushButton *ghostBtn_, *readBtn_, *pinBtn_, *noteBtn_, *laterBtn_, *relockBtn_;
-    QLabel *callLabel_;
+    QPushButton *callLabel_;                    // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
+    QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой
+    QListView *searchPop_ = nullptr;            // результаты поиска с названиями
+    ChatFilter *searchProxy_ = nullptr;
     QPushButton *pinBar_;
     QTimer draftTimer_, callTick_;
     qint64 shownChat_ = 0;

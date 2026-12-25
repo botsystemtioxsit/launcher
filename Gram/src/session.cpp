@@ -602,6 +602,8 @@ MsgInfo Session::parseMessage(const QJsonObject &m) {
     r.failed = st == "messageSendingStateFailed";
     r.text = describe(m.value("content").toObject(), &r);
     r.reactions = reactionText(m.value("interaction_info").toObject());
+    r.replyTo = i64(m.value("reply_to").toObject().value("message_id"));       // новые версии TDLib
+    if (!r.replyTo) r.replyTo = i64(m.value("reply_to_message_id"));         // старые
     return r;
 }
 
