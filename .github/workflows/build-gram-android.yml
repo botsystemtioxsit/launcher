@@ -73,14 +73,15 @@ jobs:
           path: tdlib-android
           key: tdlib-android-arm64-${{ steps.tdver.outputs.sha }}-ndk${{ env.NDK_VERSION }}-v1
 
+      # Qt 6.8 для Android лежит в хранилище «all_os» (а не «linux»), поэтому ставим через aqt напрямую
       - name: Qt для Android
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: android
-          arch: android_arm64_v8a
-          cache: true
+        run: |
+          python3 -m pip install -q aqtinstall
+          python3 -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O "$HOME/Qt"
+          python3 -m aqt install-qt all_os android "$QT_VERSION" android_arm64_v8a -m qtimageformats -O "$HOME/Qt"
+          ls "$HOME/Qt/$QT_VERSION"
+          echo "QT_ANDROID_DIR=$HOME/Qt/$QT_VERSION/android_arm64_v8a" >> "$GITHUB_ENV"
+          echo "QT_HOST_DIR=$HOME/Qt/$QT_VERSION/gcc_64" >> "$GITHUB_ENV"
 
       - name: Сборка APK
         env:
@@ -88,8 +89,8 @@ jobs:
           GM_API_HASH: ${{ secrets.GM_API_HASH }}
         run: |
           set -e
-          QT_ANDROID="$QT_ROOT_DIR"
-          QT_HOST="$(dirname "$QT_ROOT_DIR")/gcc_64"
+          QT_ANDROID="$QT_ANDROID_DIR"
+          QT_HOST="$QT_HOST_DIR"
           ls "$QT_HOST/bin" | head -3
           CODE=$(( ${{ github.run_number }} ))
           "$QT_ANDROID/bin/qt-cmake" -S Gram -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
