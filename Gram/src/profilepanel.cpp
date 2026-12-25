@@ -5,6 +5,7 @@
 #include "theme.h"
 #include <algorithm>
 #include <QApplication>
+#include <QBitmap>
 #include <QTimer>
 #include <QCheckBox>
 #include <QDialog>
@@ -940,7 +941,25 @@ SideColumn::SideColumn(QWidget *parent) : QWidget(parent) {
 
 // Содержимое привязано к левому краю колонки: пока колонка растёт, оно «въезжает» справа, а не открывается шторкой.
 void SideColumn::layoutInner() {
-    if (content_) content_->setGeometry(1, 1, kSideFull - 2, qMax(120, height() - 2));   // окно при открытии растёт на ширину колонки (MainWindow::growFor)
+    if (content_) {
+        content_->setGeometry(1, 1, kSideFull - 2, qMax(120, height() - 2));
+        // Всё содержимое обрезается по скруглённой форме колонки (в том числе нижние углы, куда доходят списки и полосы прокрутки):
+        // иначе квадратные края вложенных виджетов торчат за дугой чёрными углами.
+        const QSize sz = content_->size();
+        if (sz != maskSize_ || maskRad_ != Theme::rad(30)) {
+            maskSize_ = sz;
+            maskRad_ = Theme::rad(30);
+            QBitmap bm(sz);
+            bm.fill(Qt::color0);
+            QPainter mp(&bm);
+            mp.setPen(Qt::NoPen);
+            mp.setBrush(Qt::color1);
+            const double r = qMax(0, maskRad_ - 1);
+            mp.drawRoundedRect(QRectF(0, 0, sz.width(), sz.height()), r, r);
+            mp.end();
+            content_->setMask(bm);
+        }
+    }   // окно при открытии растёт на ширину колонки (MainWindow::growFor)
     x_->move(kSideFull - 1 - x_->width() - 16, 1 + 16);
     x_->raise();
 }
