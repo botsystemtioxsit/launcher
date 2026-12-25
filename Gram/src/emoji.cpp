@@ -160,6 +160,23 @@ QPixmap Icons::pixmap(const QString &name, int px, const QColor &color) {
         g.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
     } else if (name == "more") {
         P d; d.addEllipse(QPointF(5.5, 12), 1.9, 1.9); d.addEllipse(QPointF(12, 12), 1.9, 1.9); d.addEllipse(QPointF(18.5, 12), 1.9, 1.9); fill(d);
+    } else if (name == "plus") {
+        g.drawLine(QPointF(12, 5), QPointF(12, 19));
+        g.drawLine(QPointF(5, 12), QPointF(19, 12));
+    } else if (name == "user") {
+        g.drawEllipse(QPointF(12, 8.5), 3.6, 3.6);
+        P b; b.moveTo(4.5, 20); b.cubicTo(4.5, 14.5, 8, 13, 12, 13); b.cubicTo(16, 13, 19.5, 14.5, 19.5, 20); g.drawPath(b);
+    } else if (name == "device") {
+        g.drawRoundedRect(QRectF(3.5, 5, 13, 9.5), 1.6, 1.6);
+        g.drawLine(QPointF(7, 18.5), QPointF(13, 18.5)); g.drawLine(QPointF(10, 14.5), QPointF(10, 18.5));
+        g.drawRoundedRect(QRectF(16.5, 9, 4.5, 9), 1.2, 1.2);
+    } else if (name == "data") {
+        g.drawEllipse(QPointF(12, 6.5), 7, 2.8);
+        P b; b.moveTo(5, 6.5); b.lineTo(5, 17.5); b.cubicTo(5, 19.2, 8.2, 20.3, 12, 20.3); b.cubicTo(15.8, 20.3, 19, 19.2, 19, 17.5); b.lineTo(19, 6.5); g.drawPath(b);
+        P c; c.moveTo(5, 12); c.cubicTo(5, 13.7, 8.2, 14.8, 12, 14.8); c.cubicTo(15.8, 14.8, 19, 13.7, 19, 12); g.drawPath(c);
+    } else if (name == "info") {
+        g.drawEllipse(QPointF(12, 12), 8, 8);
+        g.drawLine(QPointF(12, 11), QPointF(12, 16.5)); g.drawPoint(QPointF(12, 7.8));
     } else if (name == "camera") {
         P b; b.moveTo(4, 8); b.lineTo(8, 8); b.lineTo(9.5, 5.5); b.lineTo(14.5, 5.5); b.lineTo(16, 8); b.lineTo(20, 8); b.lineTo(20, 19); b.lineTo(4, 19); b.closeSubpath(); g.drawPath(b);
         g.drawEllipse(QPointF(12, 13), 3.4, 3.4);

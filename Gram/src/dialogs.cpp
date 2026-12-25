@@ -339,7 +339,7 @@ QFrame *card(const QString &title, QVBoxLayout **inner) {
     auto *l = new QVBoxLayout(f);
     l->setContentsMargins(18, 14, 18, 16);
     l->setSpacing(12);
-    auto *t = new QLabel("<span style='color:" + Theme::accent().name() + "'>/</span> " + title.toUpper());
+    auto *t = new QLabel("<span style='color:" + Theme::accent().name() + "'>/</span> " + title);
     t->setObjectName("cardTitle");
     l->addWidget(t);
     *inner = l;
@@ -526,8 +526,8 @@ QWidget *deviceRow(const QString &title, const QString &sub, const QString &lett
 
 SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     setWindowTitle("Настройки · Ghost Shell Gram");
-    setMinimumSize(760, 560);
-    resize(860, 740);
+    setMinimumSize(880, 560);
+    resize(960, 740);
     setAttribute(Qt::WA_StyledBackground, false);
     Prefs &P = Prefs::i();
     auto *outer = new QVBoxLayout(this);
@@ -539,8 +539,8 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     auto *mark = new QLabel;
     mark->setPixmap(QPixmap(":/logo.png").scaled(34, 34, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     head->addWidget(mark);
-    auto *ttl = new QLabel("<span style='color:" + Theme::accent().name() + "'>/</span> НАСТРОЙКИ");
-    ttl->setStyleSheet("font-size: 18px; font-weight: 800; letter-spacing: 2px;");
+    auto *ttl = new QLabel;
+    ttl->setStyleSheet("font-size: 22px; font-weight: 800;");
     head->addWidget(ttl, 1);
     outer->addLayout(head);
 
@@ -549,12 +549,48 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     mid->setSpacing(0);
     auto *nav = new QListWidget;
     nav_ = nav;
-    nav->setFixedWidth(196);
     nav->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     nav->setTextElideMode(Qt::ElideRight);
-    nav->setStyleSheet("QListWidget { background: rgba(0,0,0,0.18); } QListWidget::item { padding: 11px 12px; }");
+    nav->setIconSize(QSize(20, 20));
+    nav->setSpacing(2);
+    nav->setFocusPolicy(Qt::NoFocus);
+    nav->setStyleSheet(QString("QListWidget { background: transparent; border: none; outline: none; } "
+                               "QListWidget::item { padding: 11px 12px; border-radius: 14px; font-size: 14px; } "
+                               "QListWidget::item:hover { background: rgba(255,255,255,0.06); } "
+                               "QListWidget::item:selected { background: %1; color: %2; }").arg(Theme::accent().name(), Theme::onAccent().name()));
     auto *stack = new QStackedWidget;
-    mid->addWidget(nav);
+    auto *navCol = new QWidget;
+    navCol->setFixedWidth(272);
+    auto *nl = new QVBoxLayout(navCol);
+    nl->setContentsMargins(0, 0, 10, 0);
+    nl->setSpacing(8);
+    {   // мини-профиль над меню: аватар, имя — как в настройках Telegram
+        auto *pc = new QFrame;
+        pc->setObjectName("card");
+        auto *ph = new QHBoxLayout(pc);
+        ph->setContentsMargins(12, 10, 12, 10);
+        ph->setSpacing(10);
+        auto *av = new QLabel;
+        av->setFixedSize(48, 48);
+        QPixmap photo;
+        const QString pp = s->userPhoto(s->myId());
+        if (!pp.isEmpty()) photo.load(pp);
+        av->setPixmap(Theme::avatar(s->userName(s->myId()), s->myId(), 48, photo, false));
+        ph->addWidget(av);
+        auto *pt = new QVBoxLayout;
+        pt->setSpacing(0);
+        auto *pn = new QLabel(s->userName(s->myId()).isEmpty() ? QString("Мой аккаунт") : s->userName(s->myId()));
+        pn->setStyleSheet("font-weight: 800; font-size: 15px; background: transparent;");
+        auto *ps = new QLabel("Ghost Shell Gram");
+        ps->setObjectName("muted");
+        ps->setStyleSheet("background: transparent;");
+        pt->addWidget(pn);
+        pt->addWidget(ps);
+        ph->addLayout(pt, 1);
+        nl->addWidget(pc);
+    }
+    nl->addWidget(nav, 1);
+    mid->addWidget(navCol);
     mid->addWidget(stack, 1);
     outer->addLayout(mid, 1);
 
@@ -565,7 +601,18 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         return sw;
     };
     auto addPage = [&](const QString &name, QVBoxLayout **col) {
-        nav->addItem(name);
+        {
+            static const QHash<QString, QString> ic = {{"Профиль", "user"}, {"Уведомления", "bell"}, {"Конфиденциальность", "lock"}, {"Устройства", "device"},
+                {"Данные и память", "data"}, {"Чаты и вид", "chat"}, {"Ghost Shell · свои функции", "ghost"}, {"О программе", "info"}};
+            auto *it = new QListWidgetItem(name);
+            QIcon icn;
+            icn.addPixmap(Icons::pixmap(ic.value(name, "gear"), 20, Theme::text()), QIcon::Normal, QIcon::Off);
+            icn.addPixmap(Icons::pixmap(ic.value(name, "gear"), 20, Theme::onAccent()), QIcon::Selected, QIcon::Off);
+            icn.addPixmap(Icons::pixmap(ic.value(name, "gear"), 20, Theme::onAccent()), QIcon::Selected, QIcon::On);
+            it->setIcon(icn);
+            it->setSizeHint(QSize(0, 46));
+            nav->addItem(it);
+        }
         auto *pg = newPage(this, col);
         stack->addWidget(pg);
         return pg;
@@ -1389,6 +1436,9 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     }
 
     connect(nav, &QListWidget::currentRowChanged, stack, &QStackedWidget::setCurrentIndex);
+    connect(nav, &QListWidget::currentRowChanged, this, [ttl, nav](int r) {
+        ttl->setText(r >= 0 && nav->item(r) ? "<span style='color:" + Theme::accent().name() + "'>/</span> " + nav->item(r)->text() : QString());
+    });
     nav->setCurrentRow(0);
 
     auto *foot = new QHBoxLayout;

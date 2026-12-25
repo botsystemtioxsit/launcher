@@ -228,6 +228,8 @@ QLineEdit#bareEdit, QPlainTextEdit#bareEdit { background: transparent; border: n
 QLineEdit#bareEdit:focus, QPlainTextEdit#bareEdit:focus { border: none; }
 QPushButton#roundBtn { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px; padding: 0; font-size: 16px; }
 QPushButton#roundBtn:hover { border-color: %ACC%; }
+QPushButton#railPlus { background: rgba(255,255,255,0.05); border: 2px dashed rgba(255,255,255,0.28); border-radius: 27px; padding: 0; }
+QPushButton#railPlus:hover { border-color: %ACC%; background: rgba(255,255,255,0.10); }
 QPushButton#roundBtn[on="true"] { border-color: %ACC%; background: rgba(255,255,255,0.14); }
 QListView#searchPop { background: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 20px; padding: 6px; }
 QLabel#muted, QLabel[muted="true"] { color: #B8A8D8; }
@@ -264,7 +266,7 @@ QListWidget::item { padding: 8px 10px; }
 QListWidget::item:selected { background: #3B2A5C; }
 QFrame#card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; }
 QFrame#card QLabel { background: transparent; }
-QLabel#cardTitle { font-weight: 800; letter-spacing: 2px; font-size: 12px; }
+QLabel#cardTitle { font-weight: 800; font-size: 15px; }
 QPushButton#seg { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 6px 12px; }
 QPushButton#seg:hover { border-color: %ACC%; }
 QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }

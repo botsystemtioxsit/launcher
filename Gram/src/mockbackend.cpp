@@ -238,9 +238,12 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "getReceivedGifts") {
         auto stk = [](int fid) { return QJsonObject{{"@type", "sticker"}, {"format", QJsonObject{{"@type", "stickerFormatWebp"}}}, {"sticker", QJsonObject{{"@type", "file"}, {"id", fid}}}}; };
         auto nft = [&](const char *title, int num, int fid, int center, int edge, const char *rid) {
-            QJsonObject up{{"@type", "upgradedGift"}, {"title", title}, {"number", num}, {"model", QJsonObject{{"sticker", stk(fid)}}},
-                           {"backdrop", QJsonObject{{"colors", QJsonObject{{"center_color", center}, {"edge_color", edge}}}}}};
-            return QJsonObject{{"@type", "receivedGift"}, {"received_gift_id", rid}, {"is_saved", true}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", up}}}};
+            QJsonObject up{{"@type", "upgradedGift"}, {"title", title}, {"number", num}, {"model", QJsonObject{{"name", "Dream Orb"}, {"rarity_per_mille", 25}, {"sticker", stk(fid)}}},
+                           {"symbol", QJsonObject{{"name", "Sunflower"}, {"rarity_per_mille", 7}}},
+                           {"total_upgraded_count", 130151}, {"max_upgraded_count", 226713}, {"owner_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 100}}},
+                           {"backdrop", QJsonObject{{"name", "Sapphire"}, {"rarity_per_mille", 12}, {"colors", QJsonObject{{"center_color", center}, {"edge_color", edge}}}}}};
+            return QJsonObject{{"@type", "receivedGift"}, {"received_gift_id", rid}, {"is_saved", true}, {"date", 1764400000}, {"sender_id", QJsonObject{{"@type", "messageSenderUser"}, {"user_id", 2}}},
+                               {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", up}}}};
         };
         const QJsonObject nft1 = nft("Plush Pepe", 1204, 9001, 0x6AA4D8, 0x2F5F95, "g1");
         const QJsonObject nft2 = nft("Heart Locket", 88, 9002, 0xB06AD8, 0x5C2F95, "g2");

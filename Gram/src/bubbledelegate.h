@@ -12,6 +12,7 @@ public:
     void setGroup(bool g) { group_ = g; }
     std::function<QPixmap(const MsgInfo &, int)> avatarFor;      // аватарка автора на углу пузыря
     QRect bubbleRect(const QStyleOptionViewItem &opt, const QModelIndex &idx) const;   // где нарисован пузырь (для линий ответов)
+    QRect avatarRect(const QStyleOptionViewItem &opt, const QModelIndex &idx) const;   // где нарисована аватарка автора (нажатие открывает профиль)
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
     QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &idx) const override;
 private:
@@ -25,8 +26,14 @@ class MessageView : public QListView {
     Q_OBJECT
 public:
     using QListView::QListView;
+signals:
+    void avatarClicked(const MsgInfo &m);                     // нажали на аватарку автора сообщения
 protected:
     void paintEvent(QPaintEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+private:
+    bool avatarAt(const QPoint &pos, MsgInfo *out) const;
 };
 
 // Лента аватарок слева: только круглые аватарки, красная точка — непрочитанные.

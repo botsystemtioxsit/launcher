@@ -1,5 +1,6 @@
 #include "bubbledelegate.h"
 #include "emoji.h"
+#include <QMouseEvent>
 #include <QTextDocument>
 #include <QtMath>
 #include "models.h"
@@ -94,6 +95,14 @@ QRect BubbleDelegate::bubbleRect(const QStyleOptionViewItem &opt, const QModelIn
     const Layout L = layoutFor(opt, idx);
     const QRect r = opt.rect;
     return QRect(m.out ? r.right() - kSide - L.w : r.left() + kSide, r.top() + L.dayH + kTopPad, L.w, L.h);
+}
+
+QRect BubbleDelegate::avatarRect(const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
+    const MsgInfo m = idx.data(MessageModel::InfoRole).value<MsgInfo>();
+    const QRect bub = bubbleRect(opt, idx);
+    const QPointF c = m.out ? QPointF(bub.right() + 4, bub.top() - 4) : QPointF(bub.left() - 4, bub.top() - 4);
+    const qreal ar = kAv / 2.0 + 2.5;
+    return QRectF(c.x() - ar, c.y() - ar, 2 * ar, 2 * ar).toAlignedRect();
 }
 
 void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const {
@@ -232,6 +241,29 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
 }
 
 // ---------------------------------------------------------------------------
+
+bool MessageView::avatarAt(const QPoint &pos, MsgInfo *out) const {
+    auto *bd = qobject_cast<BubbleDelegate *>(itemDelegate());
+    const QModelIndex idx = indexAt(pos);
+    if (!bd || !idx.isValid()) return false;
+    QStyleOptionViewItem opt;
+    initViewItemOption(&opt);
+    opt.rect = visualRect(idx);
+    if (!bd->avatarRect(opt, idx).contains(pos)) return false;
+    if (out) *out = idx.data(MessageModel::InfoRole).value<MsgInfo>();
+    return true;
+}
+
+void MessageView::mouseReleaseEvent(QMouseEvent *e) {
+    MsgInfo m;
+    if (e->button() == Qt::LeftButton && avatarAt(e->pos(), &m)) { emit avatarClicked(m); e->accept(); return; }
+    QListView::mouseReleaseEvent(e);
+}
+
+void MessageView::mouseMoveEvent(QMouseEvent *e) {
+    viewport()->setCursor(avatarAt(e->pos(), nullptr) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    QListView::mouseMoveEvent(e);
+}
 
 void MessageView::paintEvent(QPaintEvent *e) {
     QListView::paintEvent(e);

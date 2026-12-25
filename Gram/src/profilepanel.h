@@ -26,7 +26,7 @@ public:
     // Чистые функции (проверяются в --selftest-logic).
     struct GiftSummary { int total = 0, nft = 0; QStringList names; };
     // Плитка подарка: NFT-подарок рисуется на своём цветном фоне (backdrop), обычный — на тёмном; картинка — стикер подарка.
-    struct Tile { QString title, receivedId; int number = 0, fileId = 0; bool nft = false, saved = true; QColor center, edge; QString path; };
+    struct Tile { QString title, receivedId; int number = 0, fileId = 0; bool nft = false, saved = true; QColor center, edge; QString path; QJsonObject raw; };   // raw — полный receivedGift (окно подарка)
     static QList<Tile> giftTiles(const QJsonObject &received, int limit = 60);
     static QColor rgbOf(const QJsonValue &v);                     // число 0xRRGGBB из Telegram → цвет (неверное → невалидный)
     static GiftSummary giftSummary(const QJsonObject &received);   // receivedGifts / userGifts → сколько всего, сколько NFT, названия

@@ -47,7 +47,7 @@ private:
     QPushButton *callLabel_ = nullptr;                  // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
     QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой (когда панель профиля скрыта)
     class SideColumn *side_ = nullptr;          // профиль чата/канала/бота/человека: выдвигается справа
-    QPushButton *clipBtn_ = nullptr, *replyX_ = nullptr, *newBtn_ = nullptr;
+    QPushButton *clipBtn_ = nullptr, *replyX_ = nullptr, *newBtn_ = nullptr, *railPlus_ = nullptr;
     int growFor(int w);                          // окно не развёрнуто — расширить его на ширину колонки (если есть место на экране), чтобы колонка не обрезалась
     void shrinkBy(int d);
     int leftGrown_ = 0, rightGrown_ = 0;

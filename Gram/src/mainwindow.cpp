@@ -65,6 +65,14 @@ protected:
 };
 
 // Ваш аватар в левом верхнем углу: нажатие — меню, шестерёнка на углу — настройки (макет владельца).
+// Лента кружков: высота — по числу чатов (но не больше места), чтобы «+» стоял сразу после последнего кружка, а в длинной ленте — внизу.
+class RailList : public QListView {
+public:
+    using QListView::QListView;
+    QSize sizeHint() const override { return QSize(QListView::sizeHint().width(), model() ? model()->rowCount() * 72 + 2 * frameWidth() : 0); }
+    QSize minimumSizeHint() const override { return QSize(0, 72); }
+};
+
 class SelfAvatar : public QWidget {
 public:
     std::function<void()> onAvatar, onGear;
@@ -258,7 +266,7 @@ void MainWindow::buildChats() {
     railLay->setContentsMargins(7, 10, 7, 10);
     proxy_ = new ChatFilter(this);
     proxy_->setSourceModel(&s_->chats);
-    chatList_ = new QListView;
+    chatList_ = new RailList;
     chatList_->setObjectName("chats");
     chatList_->setModel(proxy_);
     chatList_->setItemDelegate(new RailDelegate(this));
@@ -271,6 +279,19 @@ void MainWindow::buildChats() {
     chatList_->setStyleSheet("QListView { background: transparent; }");
     chatList_->viewport()->setAutoFillBackground(false);
     railLay->addWidget(chatList_);
+    // «+» в самом конце ленты: найти человека, бота, группу или канал, открыть контакты, создать группу
+    railPlus_ = new QPushButton;
+    railPlus_->setObjectName("railPlus");
+    railPlus_->setCursor(Qt::PointingHandCursor);
+    railPlus_->setToolTip("Добавить чат: найти по @имени или ссылке, контакты, новая группа, канал");
+    railPlus_->setFixedSize(54, 54);
+    connect(railPlus_, &QPushButton::clicked, this, [this] { newChatMenu(railPlus_); });
+    railLay->addWidget(railPlus_, 0, Qt::AlignHCenter);
+    railLay->addStretch(1);
+    for (auto sig : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+        connect(proxy_, sig, this, [this] { chatList_->updateGeometry(); });
+    connect(proxy_, &QAbstractItemModel::modelReset, this, [this] { chatList_->updateGeometry(); });
+    connect(proxy_, &QAbstractItemModel::layoutChanged, this, [this] { chatList_->updateGeometry(); });
     leftCol->addWidget(rail, 1);
     h->addLayout(leftCol);
 
@@ -453,7 +474,15 @@ void MainWindow::buildChats() {
     pinBar_->hide();
     pl->addWidget(pinBar_);
 
-    msgView_ = new MessageView;
+    auto *mv = new MessageView;
+    msgView_ = mv;
+    msgView_->setMouseTracking(true);
+    connect(mv, &MessageView::avatarClicked, this, [this](const MsgInfo &m) {
+        // аватарка автора: человек — его профиль (в чате любой группы, а не только из контактов), канал — профиль канала, своё — свой
+        const qint64 uid = m.out ? s_->myId() : m.senderUser;
+        if (uid) openProfile(0, uid);
+        else if (m.chatId) openProfile(m.chatId, 0);
+    });
     msgView_->setModel(&s_->msgs);
     bubbles_ = new BubbleDelegate(false, this);
     bubbles_->avatarFor = [this](const MsgInfo &m, int px) {       // аватарка автора на углу пузыря
@@ -810,6 +839,7 @@ void MainWindow::refreshButtonIcons() {
     };
     const QColor n = Theme::muted(), a = Theme::accent();
     set(newBtn_, "edit", 18, Theme::text(), a);
+    set(railPlus_, "plus", 26, n, a);
     set(ghostBtn_, "ghost", 20, Prefs::i().ghost() ? a : Theme::text(), a);
     set(pinBtn_, "pin", 20, n, a);
     set(noteBtn_, "note", 20, (s_->currentChat() && Prefs::i().hasNote(s_->currentChat())) ? a : n, a);
@@ -1157,7 +1187,22 @@ void MainWindow::runShots(const QString &dir) {
                         QTimer::singleShot(900, &w2, &QEventLoop::quit);
                         w2.exec();
                         for (QWidget *tw : QApplication::topLevelWidgets())
-                            if (tw != this && tw->isVisible() && tw->windowTitle() == "Подарки") { tw->grab().save(dir + "/6d-gifts-all.png"); printf("снимок 6d-gifts-all.png\n"); tw->close(); }
+                            if (tw != this && tw->isVisible() && tw->windowTitle() == "Подарки") {
+                                tw->grab().save(dir + "/6d-gifts-all.png");
+                                printf("снимок 6d-gifts-all.png\n");
+                                for (QWidget *c : tw->findChildren<QWidget *>())          // нажатие на первую плитку — окно подарка
+                                    if (c->size() == QSize(108, 108)) {
+                                        QMouseEvent rel(QEvent::MouseButtonRelease, QPointF(50, 50), QPointF(50, 50), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                                        QApplication::sendEvent(c, &rel);
+                                        break;
+                                    }
+                                QEventLoop w3;
+                                QTimer::singleShot(900, &w3, &QEventLoop::quit);
+                                w3.exec();
+                                for (QWidget *g : QApplication::topLevelWidgets())
+                                    if (g->isVisible() && g->windowTitle() == "Подарок") { g->grab().save(dir + "/6e-gift-detail.png"); printf("снимок 6e-gift-detail.png\n"); g->close(); }
+                                tw->close();
+                            }
                     }
                 }
                 toggleProfileDrawer(false);
