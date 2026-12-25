@@ -1,4 +1,7 @@
 #pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMap>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -45,6 +48,20 @@ public:
     void setLight(bool v);
     void setSaveTraffic(bool v);
     void setAccent(const QString &v);
+    // темы: узор, градиент своих сообщений, свои цвета интерфейса (как «Создать тему» в Telegram)
+    QString outColor2() const { return out2_; }        // второй цвет градиента своих сообщений («» — без градиента)
+    QString pattern() const { return pattern_; }       // none | dots | stars | hearts | ghosts | grid | waves
+    QString color(const QString &key) const { return colors_.value(key); }   // свой цвет: bg panel panel2 line text muted reply; «» — по умолчанию
+    void setOutColor2(const QString &v);
+    void setPattern(const QString &v);
+    void setColor(const QString &key, const QString &hex);
+    void resetColors();
+    QJsonObject snapshot() const;                      // всё оформление одним объектом (для «Сохранить тему»)
+    void applyTheme(const QJsonObject &t);             // применить тему целиком (одно обновление экрана)
+    QJsonArray myThemes() const;
+    void saveTheme(const QString &name);
+    void deleteTheme(const QString &name);
+    static bool validWall(const QString &v);
     void setWall(const QString &v);
     void setWallDim(int v);
     void setWallBlur(int v);
@@ -84,6 +101,7 @@ public:
 
 signals:
     void changed();
+    void themesChanged();
     void hiddenChanged();
 
 private:
@@ -91,7 +109,8 @@ private:
     static QString profile_;
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
     bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
-    QString accent_ = "gold", wall_ = "ghost", out_ = "accent";
+    QString accent_ = "gold", wall_ = "ghost", out_ = "accent", out2_, pattern_ = "none";
+    QMap<QString, QString> colors_;
     int wallDim_ = 0, wallBlur_ = 0, round_ = 100;
     int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0, textPx_ = 0, radius_ = 14;
     QSet<qint64> hidden_;

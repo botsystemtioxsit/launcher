@@ -56,6 +56,7 @@ protected:
             path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(32), Theme::rad(32));
             p.setClipPath(path);
             Theme::paintWall(p, rect());
+            Theme::paintPattern(p, rect());
         }
         QFrame::paintEvent(e);
     }
@@ -1034,6 +1035,7 @@ void MainWindow::runShots(const QString &dir) {
                 d.show();
                 for (int k = 0; k < d.pages(); ++k) {           // каждый раздел настроек; ответы «Telegram» приходят не сразу
                     d.openPage(k);
+                    d.resize(780, k == 5 ? 2900 : 1000);          // «Чаты и вид» длинная — снимаем целиком
                     QEventLoop wait;
                     QTimer::singleShot(700, &wait, &QEventLoop::quit);
                     wait.exec();
@@ -1113,9 +1115,17 @@ void MainWindow::runShots(const QString &dir) {
                 resize(1100, 720);
             }
             break;
-        case 13: shot("14-custom-look.png"); Prefs::i().setRound(0); Prefs::i().setAccent("gold"); Prefs::i().setWall("ghost"); Prefs::i().setOutColor("accent"); break;
-        case 14: shot("15-square.png"); Prefs::i().setRound(35); break;
-        case 15: shot("16-half-round.png"); t->stop(); QCoreApplication::quit(); break;
+        case 13: shot("14-custom-look.png");
+            Prefs::i().applyTheme(Theme::builtinThemes()[6].toObject());       // «Конфета»: градиент пузырей, узор-сердечки, свой фон
+            break;
+        case 14: shot("14b-theme-candy.png");
+            Prefs::i().applyTheme(Theme::builtinThemes()[1].toObject());       // «Ночь»
+            Prefs::i().setColor("bg", "#0B1020"); Prefs::i().setColor("panel", "#101A33"); Prefs::i().setColor("reply", "#7BE0B0");
+            break;
+        case 15: shot("14c-theme-night-custom-colors.png"); Prefs::i().resetColors(); Prefs::i().applyTheme(Theme::builtinThemes()[0].toObject());
+  Prefs::i().setRound(0); Prefs::i().setAccent("gold"); Prefs::i().setWall("ghost"); Prefs::i().setOutColor("accent"); break;
+        case 16: shot("15-square.png"); Prefs::i().setRound(35); break;
+        case 17: shot("16-half-round.png"); t->stop(); QCoreApplication::quit(); break;
         }
     });
     t->start();

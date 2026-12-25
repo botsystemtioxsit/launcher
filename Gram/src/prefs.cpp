@@ -1,5 +1,6 @@
 #include "prefs.h"
 #include <QColor>
+#include <QJsonDocument>
 #include <QCryptographicHash>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -35,6 +36,16 @@ Prefs::Prefs() {
     static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
     if (!walls.contains(wall_) && !isHexColor(wall_) && !wall_.startsWith("img:") && !isGradKey(wall_)) wall_ = "ghost";
     wallDim_ = qBound(0, st.value("wallDim", 0).toInt(), 80);
+    out2_ = st.value("outColor2", "").toString();
+    if (!out2_.isEmpty() && !isHexColor(out2_)) out2_.clear();
+    pattern_ = st.value("pattern", "none").toString();
+    static const QStringList pats = {"none", "dots", "stars", "hearts", "ghosts", "grid", "waves"};
+    if (!pats.contains(pattern_)) pattern_ = "none";
+    {
+        const QJsonObject co = QJsonDocument::fromJson(st.value("colors", "{}").toString().toUtf8()).object();
+        static const QStringList keys = {"bg", "panel", "panel2", "line", "text", "muted", "reply"};
+        for (const QString &k : keys) if (isHexColor(co.value(k).toString())) colors_[k] = co.value(k).toString();
+    }
     wallBlur_ = qBound(0, st.value("wallBlur", 0).toInt(), 100);
     out_ = st.value("outColor", "accent").toString();
     static const QStringList outs = {"accent", "violet", "green", "blue", "pink"};
@@ -63,6 +74,13 @@ void Prefs::save() {
     st.setValue("accent", accent_);
     st.setValue("wall", wall_);
     st.setValue("wallDim", wallDim_);
+    st.setValue("outColor2", out2_);
+    st.setValue("pattern", pattern_);
+    {
+        QJsonObject co;
+        for (auto it = colors_.begin(); it != colors_.end(); ++it) co[it.key()] = it.value();
+        st.setValue("colors", QString::fromUtf8(QJsonDocument(co).toJson(QJsonDocument::Compact)));
+    }
     st.setValue("wallBlur", wallBlur_);
     st.setValue("outColor", out_);
     st.setValue("bubbles", bubbles_);
@@ -117,9 +135,13 @@ void Prefs::setAccent(const QString &v) {
     emit changed();
 }
 
-void Prefs::setWall(const QString &v) {
+bool Prefs::validWall(const QString &v) {
     static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
-    if (v == wall_ || (!walls.contains(v) && !isHexColor(v) && !isGradKey(v) && !(v.startsWith("img:") && v.size() > 4))) return;
+    return walls.contains(v) || isHexColor(v) || isGradKey(v) || (v.startsWith("img:") && v.size() > 4);
+}
+
+void Prefs::setWall(const QString &v) {
+    if (v == wall_ || !validWall(v)) return;
     wall_ = v;
     save();
     emit changed();
@@ -213,4 +235,95 @@ void Prefs::setRevealed(bool v) {
     if (revealed_ == v) return;
     revealed_ = v;
     emit hiddenChanged();
+}
+
+void Prefs::setOutColor2(const QString &v) {
+    if (v == out2_ || (!v.isEmpty() && !isHexColor(v))) return;
+    out2_ = v;
+    save();
+    emit changed();
+}
+
+void Prefs::setPattern(const QString &v) {
+    static const QStringList pats = {"none", "dots", "stars", "hearts", "ghosts", "grid", "waves"};
+    if (v == pattern_ || !pats.contains(v)) return;
+    pattern_ = v;
+    save();
+    emit changed();
+}
+
+void Prefs::setColor(const QString &key, const QString &hex) {
+    static const QStringList keys = {"bg", "panel", "panel2", "line", "text", "muted", "reply"};
+    if (!keys.contains(key) || (!hex.isEmpty() && !isHexColor(hex)) || colors_.value(key) == hex) return;
+    if (hex.isEmpty()) colors_.remove(key); else colors_[key] = hex;
+    save();
+    emit changed();
+}
+
+void Prefs::resetColors() {
+    if (colors_.isEmpty()) return;
+    colors_.clear();
+    save();
+    emit changed();
+}
+
+QJsonObject Prefs::snapshot() const {
+    QJsonObject co;
+    for (auto it = colors_.begin(); it != colors_.end(); ++it) co[it.key()] = it.value();
+    return {{"wall", wall_}, {"wallDim", wallDim_}, {"wallBlur", wallBlur_}, {"accent", accent_}, {"out", out_}, {"out2", out2_},
+            {"pattern", pattern_}, {"bubbles", bubbles_}, {"colors", co}};
+}
+
+void Prefs::applyTheme(const QJsonObject &t) {
+    static const QStringList pats = {"none", "dots", "stars", "hearts", "ghosts", "grid", "waves"};
+    static const QStringList outs = {"accent", "violet", "green", "blue", "pink"};
+    static const QStringList keys = {"bg", "panel", "panel2", "line", "text", "muted", "reply"};
+    const QString w = t.value("wall").toString("ghost");
+    wall_ = validWall(w) ? w : "ghost";
+    wallDim_ = qBound(0, t.value("wallDim").toInt(0), 80);
+    wallBlur_ = qBound(0, t.value("wallBlur").toInt(0), 100);
+    const QString a = t.value("accent").toString("gold");
+    accent_ = (a == "gold" || a == "violet" || a == "green" || a == "red" || isHexColor(a)) ? a : "gold";
+    const QString o = t.value("out").toString("accent");
+    out_ = (outs.contains(o) || isHexColor(o)) ? o : "accent";
+    const QString o2 = t.value("out2").toString();
+    out2_ = isHexColor(o2) ? o2 : QString();
+    const QString pt = t.value("pattern").toString("none");
+    pattern_ = pats.contains(pt) ? pt : "none";
+    if (t.contains("bubbles")) bubbles_ = qBound(0, t.value("bubbles").toInt(0), 2);
+    colors_.clear();
+    const QJsonObject co = t.value("colors").toObject();
+    for (const QString &k : keys) if (isHexColor(co.value(k).toString())) colors_[k] = co.value(k).toString();
+    save();
+    emit changed();
+}
+
+QJsonArray Prefs::myThemes() const {
+    QSettings st;
+    st.beginGroup(group());
+    return QJsonDocument::fromJson(st.value("themes", "[]").toString().toUtf8()).array();
+}
+
+void Prefs::saveTheme(const QString &nameIn) {
+    const QString name = nameIn.simplified().left(30);
+    if (name.isEmpty()) return;
+    QJsonArray out;
+    for (const QJsonValue &v : myThemes()) if (v.toObject().value("name").toString() != name) out.append(v);
+    QJsonObject t = snapshot();
+    t["name"] = name;
+    out.prepend(t);
+    while (out.size() > 24) out.removeLast();
+    QSettings st;
+    st.beginGroup(group());
+    st.setValue("themes", QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+    emit themesChanged();
+}
+
+void Prefs::deleteTheme(const QString &name) {
+    QJsonArray out;
+    for (const QJsonValue &v : myThemes()) if (v.toObject().value("name").toString() != name) out.append(v);
+    QSettings st;
+    st.beginGroup(group());
+    st.setValue("themes", QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+    emit themesChanged();
 }

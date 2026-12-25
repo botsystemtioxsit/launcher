@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QPainterPath>
 #include <QPixmapCache>
 
@@ -137,8 +138,19 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         edge = Qt::transparent;
     }
     if (m.failed) { fill = QColor(255, 49, 49, 55); edge = QColor(255, 49, 49, 190); }
+    QBrush fillBrush(fill);
+    if (m.out && !m.failed && Theme::outTone2().isValid()) {      // градиент своих сообщений, как в темах Telegram
+        QColor c1 = ac, c2 = Theme::outTone2();
+        if (style == 0) { c1.setAlpha(64); c2.setAlpha(64); }
+        else if (style == 1) { c1 = c1.darker(300); c2 = c2.darker(300); }
+        else { c1.setAlpha(52); c2.setAlpha(52); }
+        QLinearGradient g(bub.topLeft(), bub.bottomLeft());
+        g.setColorAt(0, c1);
+        g.setColorAt(1, c2);
+        fillBrush = QBrush(g);
+    }
     p->setPen(edge.alpha() ? QPen(edge, 1) : QPen(Qt::NoPen));
-    p->setBrush(fill);
+    p->setBrush(fillBrush);
     p->drawPath(path);
     const QColor ink = Theme::text();
     int y = bub.top() + kPad - 2;
