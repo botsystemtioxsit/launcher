@@ -97,8 +97,10 @@ public:
     bool nft = false;
     QString number;
     QPixmap img;
-    GiftTile() { setFixedSize(108, 108); }
+    std::function<void()> onClick;
+    GiftTile() { setFixedSize(108, 108); setCursor(Qt::PointingHandCursor); }
 protected:
+    void mouseReleaseEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && rect().contains(e->pos()) && onClick) onClick(); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -205,6 +207,7 @@ QList<ProfilePanel::Tile> ProfilePanel::giftTiles(const QJsonObject &r, int limi
         const QJsonObject sg = rg.value("gift").toObject();
         const QJsonObject inner = sg.value("gift").isObject() ? sg.value("gift").toObject() : sg;
         Tile t;
+        t.raw = rg;
         t.nft = sg.value("@type").toString() == "sentGiftUpgraded" || sg.value("@type").toString() == "upgradedGift" || inner.contains("model") || inner.contains("number");
         t.title = S(inner.value("title")).isEmpty() ? S(inner.value("name")) : S(inner.value("title"));
         t.number = inner.value("number").toInt();
@@ -483,6 +486,147 @@ protected:
 }
 
 namespace {
+// Окно одного подарка, как в Telegram: крупная картинка на фоне подарка, название и номер, таблица (владелец, модель, узор, фон, тираж), кто и когда подарил.
+class GiftHero : public QWidget {
+public:
+    QColor center, edge;
+    QPixmap img;
+    GiftHero() { setFixedHeight(210); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        const int r = Theme::rad(18);
+        path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+        p.setClipPath(path);
+        if (center.isValid()) {
+            QRadialGradient g(QPointF(width() / 2.0, height() * 0.45), width() * 0.7);
+            g.setColorAt(0, center);
+            g.setColorAt(1, edge.isValid() ? edge : center.darker(150));
+            p.fillPath(path, g);
+        } else {
+            p.fillPath(path, Theme::panel().darker(120));
+        }
+        p.setClipping(false);
+        if (!img.isNull()) {
+            const QPixmap sc = img.scaled(QSize(150, 150) * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QPixmap dp = sc;
+            dp.setDevicePixelRatio(2);
+            p.drawPixmap(QPointF((width() - sc.width() / 2.0) / 2, (height() - sc.height() / 2.0) / 2), dp);
+        }
+    }
+};
+
+QString rarityText(const QJsonObject &o) {
+    double pm = o.contains("rarity_per_mille") ? o.value("rarity_per_mille").toDouble(-1) : o.value("rarity").toObject().value("per_mille").toDouble(-1);
+    if (pm < 0) return QString();
+    return QString::number(pm / 10.0, 'f', pm == int(pm / 10) * 10 ? 0 : 1) + "%";
+}
+
+void showGiftDetail(Session *s, QWidget *parent, const ProfilePanel::Tile &t) {
+    const QJsonObject rg = t.raw;
+    const QJsonObject sg = rg.value("gift").toObject();
+    const QJsonObject inner = sg.value("gift").isObject() ? sg.value("gift").toObject() : sg;
+    auto *d = new PanelDialog(parent);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Подарок");
+    d->resize(400, t.nft ? 640 : 480);
+    auto *lay = new QVBoxLayout(d);
+    lay->setContentsMargins(16, 16, 16, 16);
+    lay->setSpacing(10);
+    auto *hero = new GiftHero;
+    hero->center = t.center;
+    hero->edge = t.edge;
+    if (!t.path.isEmpty()) hero->img.load(t.path);
+    if (hero->img.isNull() && t.fileId > 0) {
+        QPointer<GiftHero> gh(hero);
+        s->ask({{"@type", "downloadFile"}, {"file_id", t.fileId}, {"priority", 8}, {"offset", 0}, {"limit", 0}, {"synchronous", true}}, [gh](const QJsonObject &f) {
+            if (!gh || isErr(f)) return;
+            const QJsonObject loc = f.value("local").toObject();
+            if (!loc.value("is_downloading_completed").toBool()) return;
+            gh->img.load(S(loc.value("path")));
+            gh->update();
+        });
+    }
+    lay->addWidget(hero);
+    auto *title = new QLabel;
+    title->setAlignment(Qt::AlignCenter);
+    const QString nm = t.title.isEmpty() ? (t.nft ? QString("NFT-подарок") : QString("Подарок")) : t.title;
+    title->setText(QString("<span style='font-size:20px;font-weight:800;'>%1</span>%2").arg(nm.toHtmlEscaped(), t.number ? QString(" <span style='color:%1;font-size:16px;'>#%2</span>").arg(Theme::muted().name()).arg(t.number) : QString()));
+    lay->addWidget(title);
+    auto addRow = [&](QGridLayout *g, int row, const QString &k, const QString &v) {
+        auto *kl = new QLabel(k);
+        kl->setStyleSheet("font-weight: 700; background: transparent;");
+        auto *vl = new QLabel(v);
+        vl->setTextFormat(Qt::RichText);
+        vl->setWordWrap(true);
+        vl->setStyleSheet("background: transparent;");
+        g->addWidget(kl, row, 0, Qt::AlignTop);
+        g->addWidget(vl, row, 1);
+    };
+    auto *box = new QFrame;
+    box->setObjectName("card");
+    auto *grid = new QGridLayout(box);
+    grid->setContentsMargins(16, 12, 16, 12);
+    grid->setHorizontalSpacing(18);
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(1, 1);
+    auto withRarity = [](const QJsonObject &o) {
+        const QString n = S(o.value("name")), r = rarityText(o);
+        return r.isEmpty() ? n.toHtmlEscaped() : QString("%1 <span style='color:%2;'>%3</span>").arg(n.toHtmlEscaped(), "#B8A8D8", r);
+    };
+    int row = 0;
+    if (t.nft) {
+        const QJsonObject own = inner.value("owner_id").toObject();
+        const qint64 oid = own.contains("user_id") ? qint64(own.value("user_id").toDouble()) : 0;
+        const QString on = oid ? s->userName(oid) : S(inner.value("owner_name"));
+        if (!on.isEmpty()) addRow(grid, row++, "Владелец", on.toHtmlEscaped());
+        const QJsonObject model = inner.value("model").toObject(), sym = inner.value("symbol").toObject(), bd = inner.value("backdrop").toObject();
+        if (!S(model.value("name")).isEmpty()) addRow(grid, row++, "Модель", withRarity(model));
+        if (!S(sym.value("name")).isEmpty()) addRow(grid, row++, "Узор", withRarity(sym));
+        if (!S(bd.value("name")).isEmpty()) addRow(grid, row++, "Фон", withRarity(bd));
+        const qint64 issued = qint64(inner.value("total_upgraded_count").toDouble()), maxc = qint64(inner.value("max_upgraded_count").toDouble());
+        if (issued || maxc) addRow(grid, row++, "Количество", QString("%1 / %2 выпущено").arg(QLocale(QLocale::Russian).toString(issued), QLocale(QLocale::Russian).toString(maxc)));
+    } else {
+        const int stars = inner.value("star_count").toInt();
+        if (stars) addRow(grid, row++, "Стоимость", QString("%1 ★").arg(stars));
+        const qint64 tot = qint64(inner.value("total_count").toDouble()), left = qint64(inner.value("remaining_count").toDouble());
+        if (tot) addRow(grid, row++, "Тираж", QString("осталось %1 из %2").arg(left).arg(tot));
+    }
+    lay->addWidget(box);
+    const QJsonObject snd = rg.value("sender_id").toObject();
+    const qint64 sid = snd.contains("user_id") ? qint64(snd.value("user_id").toDouble()) : 0;
+    const qint64 when = qint64(rg.value("date").toDouble());
+    QString who = sid ? s->userName(sid) : QString();
+    if (who.isEmpty() && rg.value("is_private").toBool()) who = "скрытый отправитель";
+    if (!who.isEmpty() || when) {
+        auto *from = new QLabel(QString("%1%2").arg(who.isEmpty() ? QString("Подарок") : QString("От: <b>%1</b>").arg(who.toHtmlEscaped()),
+                                                     when ? QString(", %1").arg(QLocale(QLocale::Russian).toString(QDateTime::fromSecsSinceEpoch(when), "d MMMM yyyy")) : QString()));
+        from->setTextFormat(Qt::RichText);
+        from->setObjectName("muted");
+        from->setWordWrap(true);
+        lay->addWidget(from);
+    }
+    if (!t.receivedId.isEmpty()) {
+        auto *vis = new QPushButton(t.saved ? "Подарок виден в вашем профиле — скрыть" : "Подарок скрыт — показать в профиле");
+        auto *state = new bool(t.saved);
+        QObject::connect(vis, &QPushButton::clicked, d, [s, vis, state, rid = t.receivedId] {
+            *state = !*state;
+            s->ask({{"@type", "toggleGiftIsSaved"}, {"received_gift_id", rid}, {"is_saved", *state}}, nullptr);
+            vis->setText(*state ? "Подарок виден в вашем профиле — скрыть" : "Подарок скрыт — показать в профиле");
+        });
+        QObject::connect(vis, &QObject::destroyed, [state] { delete state; });
+        lay->addWidget(vis);
+    }
+    lay->addStretch(1);
+    auto *ok = new QPushButton("OK");
+    ok->setObjectName("primary");
+    QObject::connect(ok, &QPushButton::clicked, d, &QDialog::accept);
+    lay->addWidget(ok);
+    d->open();
+}
+
 // Плитка подарка с картинкой (скачивается по мере надобности) — одна и для карточки, и для окна «все подарки».
 GiftTile *makeGiftTile(Session *s, const ProfilePanel::Tile &t) {
     auto *w = new GiftTile;
@@ -492,6 +636,7 @@ GiftTile *makeGiftTile(Session *s, const ProfilePanel::Tile &t) {
     w->number = t.number ? "#" + QString::number(t.number) : QString();
     w->setToolTip(t.title.isEmpty() ? (t.nft ? "NFT-подарок" : "Подарок") : t.title);
     if (!t.path.isEmpty()) w->img.load(t.path);
+    w->onClick = [s, t, w] { showGiftDetail(s, w->window(), t); };
     if (w->img.isNull() && t.fileId > 0) {
         QPointer<GiftTile> gw(w);
         s->ask({{"@type", "downloadFile"}, {"file_id", t.fileId}, {"priority", 6}, {"offset", 0}, {"limit", 0}, {"synchronous", true}}, [gw](const QJsonObject &f) {
