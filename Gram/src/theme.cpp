@@ -215,7 +215,7 @@ QWidget#replyBar { background: rgba(255,255,255,0.05); border-top: 1px solid rgb
 /* экран чата по макету владельца: круглая лента аватарок, крупные «пилюли», большая панель переписки */
 QFrame#rail { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.10); border-radius: 44px; }
 QFrame#mainPanel { background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09); border-radius: 32px; }
-QFrame#hdrPill { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 28px; }
+QFrame#hdrPill { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 24px; }   /* больше половины высоты (54) Qt молча считает «без скругления» — получался прямоугольник */
 QFrame#hdrPill QLabel { background: transparent; }
 QPushButton#callPill { background: %ACC%; border: none; border-radius: 28px; color: %ON%; font-weight: 700; padding: 0 24px; min-height: 56px; max-height: 56px; }
 QPushButton#callPill:hover { background: %ACCH%; }

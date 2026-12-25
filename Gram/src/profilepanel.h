@@ -42,7 +42,9 @@ private:
     Session *s_;
     qint64 reloaded_ = 0;
     Card *nick_ = nullptr, *channel_ = nullptr, *info_ = nullptr, *gifts_ = nullptr;
-    QLabel *nickName_ = nullptr, *nickSub_ = nullptr, *nickAvatar_ = nullptr;
+    QLabel *nickName_ = nullptr, *nickSub_ = nullptr, *nickAvatar_ = nullptr, *nickEmoji_ = nullptr;
+    qint64 statusEmoji_ = 0;                         // кастомный эмодзи-статус (Premium) — показывается рядом с именем
+    int profileColorId_ = -1;                        // номер цвета профиля; цвет подберётся, когда придёт updateProfileAccentColors
     QLabel *chTitle_ = nullptr, *chSub_ = nullptr, *chAvatar_ = nullptr;
     QVBoxLayout *infoLay_ = nullptr, *giftLay_ = nullptr;
     QLabel *giftHead_ = nullptr;
@@ -62,6 +64,8 @@ private:
     void editInfo();
     void editChannel();
     void editGifts();
+    void showAllGifts();                                 // окно «все подарки» (подгружает по 50)
+    void applyProfileColor();
     void setInfo(const QList<QPair<QString, QString>> &rows);
     void setGifts(const GiftSummary &g, bool known);
     QPushButton *pencil(const QString &tip);

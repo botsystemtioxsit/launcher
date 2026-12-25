@@ -32,10 +32,11 @@ signals:
 protected:
     void paintEvent(QPaintEvent *) override;
 public:
-    void setEmbedded() { embedded_ = true; if (area_) area_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff); }       // лежит в правой колонке: фон рисует колонка
+    void setEmbedded();       // лежит в правой колонке: фон рисует колонка, шапка доходит до её скруглённого края
 private:
     bool embedded_ = false;
     QScrollArea *area_ = nullptr;
+    QWidget *banner_ = nullptr;
     Session *s_;
     qint64 chatId_ = 0, userId_ = 0;
     bool self_ = false;

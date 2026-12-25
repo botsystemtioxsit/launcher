@@ -245,7 +245,12 @@ void MockBackend::send(const QJsonObject &req) {
         const QJsonObject nft1 = nft("Plush Pepe", 1204, 9001, 0x6AA4D8, 0x2F5F95, "g1");
         const QJsonObject nft2 = nft("Heart Locket", 88, 9002, 0xB06AD8, 0x5C2F95, "g2");
         const QJsonObject reg{{"@type", "receivedGift"}, {"received_gift_id", "g3"}, {"is_saved", true}, {"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"@type", "gift"}, {"id", "1"}, {"star_count", 50}, {"sticker", stk(9003)}}}}}};
-        reply(req, {{"@type", "receivedGifts"}, {"total_count", 5}, {"gifts", QJsonArray{nft1, nft2, reg}}});
+        // два листа по 8 подарков: проверка «Показать все» (подгрузка по next_offset)
+        const bool second = req.value("offset").toString() == "p2";
+        QJsonArray page;
+        for (int i = 0; i < 8; ++i) page.append(i % 3 == 0 ? nft1 : i % 3 == 1 ? nft2 : reg);
+        if (!second && req.value("limit").toInt() <= 12) { page = QJsonArray{nft1, nft2, reg, nft2, reg, nft1, reg, nft1}; }
+        reply(req, {{"@type", "receivedGifts"}, {"total_count", 16}, {"gifts", page}, {"next_offset", second ? "" : "p2"}});
     } else if (t == "getUser") {
         if (qint64(req.value("user_id").toDouble()) == 100) {
             reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", "Демо"}, {"phone_number", "490000000000"},

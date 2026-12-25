@@ -397,6 +397,7 @@ void MainWindow::buildChats() {
     auto *pill = new QFrame;
     pill->setObjectName("hdrPill");
     pill->setMinimumWidth(150);
+    pill->setMaximumWidth(380);                            // плашка с названием не растягивается на всю шапку
     pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *pillLay = new QHBoxLayout(pill);
     pillLay->setContentsMargins(10, 6, 22, 6);
@@ -418,6 +419,7 @@ void MainWindow::buildChats() {
     tl->addWidget(hdrSub_);
     pillLay->addLayout(tl, 1);
     hl->addWidget(pill, 1);
+    hl->addStretch(1);
     callLabel_ = new QPushButton("Войти в голосовой чат");
     callLabel_->setObjectName("callPill");
     callLabel_->setCursor(Qt::PointingHandCursor);
@@ -1146,6 +1148,18 @@ void MainWindow::runShots(const QString &dir) {
                     wait.exec();
                 }
                 shot("6c-profile-panel.png");
+                {   // «Показать все (N)» в карточке подарков открывает окно со всеми подарками
+                    QPushButton *more = nullptr;
+                    for (auto *b : drawer_->findChildren<QPushButton *>()) if (b->text().startsWith("Показать все")) more = b;
+                    if (more) {
+                        more->click();
+                        QEventLoop w2;
+                        QTimer::singleShot(900, &w2, &QEventLoop::quit);
+                        w2.exec();
+                        for (QWidget *tw : QApplication::topLevelWidgets())
+                            if (tw != this && tw->isVisible() && tw->windowTitle() == "Подарки") { tw->grab().save(dir + "/6d-gifts-all.png"); printf("снимок 6d-gifts-all.png\n"); tw->close(); }
+                    }
+                }
                 toggleProfileDrawer(false);
                 {
                     QEventLoop wait;

@@ -159,6 +159,7 @@ protected:
 class Banner : public QWidget {
 public:
     using QWidget::QWidget;
+    double radius = -1;                     // <0: обычное скругление; в колонке — ровно как у самой колонки
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -168,7 +169,7 @@ protected:
         QColor b = Theme::purple(); b.setAlpha(0);
         g.setColorAt(0, a); g.setColorAt(1, b);
         // верхние углы повторяют скругление колонки, а не торчат квадратом
-        const double r = Theme::rad(22);
+        const double r = radius >= 0 ? radius : Theme::rad(22);
         QPainterPath path;
         path.moveTo(0, height());
         path.lineTo(0, r);
@@ -216,6 +217,7 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     col->setContentsMargins(0, 0, 0, 18);
     col->setSpacing(10);
     auto *banner = new Banner;
+    banner_ = banner;
     auto *bl = new QVBoxLayout(banner);
     bl->setContentsMargins(24, 26, 24, 8);
     bl->setSpacing(6);
@@ -260,7 +262,7 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     mediaTabs_ = new QTabBar;
     mediaTabs_->setExpanding(false);
     mediaTabs_->setDrawBase(false);
-    mediaTabs_->setUsesScrollButtons(false);
+    mediaTabs_->setUsesScrollButtons(true);                  // без этого минимальная ширина = сумма всех вкладок, и вся страница шире колонки
     mediaTabs_->setElideMode(Qt::ElideNone);
     ml->addWidget(mediaTabs_);
     mediaList_ = new QListWidget;
@@ -336,12 +338,18 @@ void ProfileDialog::addInfo(const QString &title, const QString &value, bool cop
     info_->addWidget(box);
 }
 
+void ProfileDialog::setEmbedded() {
+    embedded_ = true;
+    if (area_) area_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    if (auto *b = dynamic_cast<Banner *>(banner_)) { b->radius = qMax(0, Theme::rad(30) - 1); b->update(); }   // верхние углы шапки совпадают с углами колонки
+}
+
 void ProfileDialog::addAction(const QString &text, std::function<void()> fn, const QString &icon) {
     auto *b = new QPushButton(text);
     if (!icon.isEmpty()) { b->setIcon(Icons::icon(icon, 18, Theme::text())); b->setIconSize(QSize(18, 18)); }
     connect(b, &QPushButton::clicked, this, [fn] { fn(); });
-    const int n = actions_->count();
-    actions_->addWidget(b, n / 3, n % 3);
+    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    actions_->addWidget(b, n / cols, n % cols);
 }
 
 void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &items) {
@@ -354,8 +362,8 @@ void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &
         menu->addAction(it.first, this, [fn] { fn(); });
     }
     b->setMenu(menu);
-    const int n = actions_->count();
-    actions_->addWidget(b, n / 3, n % 3);
+    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    actions_->addWidget(b, n / cols, n % cols);
 }
 
 void ProfileDialog::addCard(const QString &title, const QString &text, std::function<void()> fn, const QString &icon) {
@@ -380,8 +388,8 @@ void ProfileDialog::muteAction(qint64 chat, bool muted) {
         b->setIcon(Icons::icon(*state ? "bellOff" : "bell", 18, Theme::text()));
     });
     connect(b, &QObject::destroyed, [state] { delete state; });
-    const int n = actions_->count();
-    actions_->addWidget(b, n / 3, n % 3);
+    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    actions_->addWidget(b, n / cols, n % cols);
 }
 
 void ProfileDialog::resolve() {

@@ -1,7 +1,9 @@
 #pragma once
 #include "backend.h"
 #include "models.h"
+#include <QColor>
 #include <QHash>
+#include <QPair>
 #include <QSet>
 #include <QJsonObject>
 #include <QTimer>
@@ -29,6 +31,8 @@ public:
     struct FolderInfo { int id = 0; QString name; qint64 emojiId = 0; };   // emojiId — кастомный эмодзи в названии (рисуется значком вкладки)
     QVector<FolderInfo> folders;           // папки с чатами (обновляет Telegram)
     QString userName(qint64 id) const { return names_.value(id); }
+    void requestEmoji(const QVector<qint64> &ids) { wantCustomEmoji(ids); }
+    QPair<QColor, QColor> profileColors(int id) const { return profileColors_.value(id); }
     QString userPhoto(qint64 id) const { return userPhotoPath_.value(id); }   // скачанное фото профиля (маленькое) или пусто
     QString myName() const { return myName_; }
     bool isMock() const { return be_->isMock(); }
@@ -93,6 +97,7 @@ signals:
     void foldersChanged();
     void userPhotoChanged(qint64 userId);                        // фото профиля скачалось (аватарка у сообщений, своя аватарка)
     void emojiReady();                                           // картинка кастомного эмодзи скачалась
+    void profileColorsReady();                                   // пришёл список цветов профиля (updateProfileAccentColors)
     void openRequested(qint64 chat);                             // чат нашли или создали — показать
     void typingChanged(qint64 chat, const QString &text);        // «печатает…» (пусто — перестал)
     void incoming(qint64 chatId, const QString &title, const QString &text, bool muted);   // новое чужое сообщение
@@ -123,6 +128,7 @@ private:
     QString reactionText(const QJsonObject &info) const;
     void openFromChatObject(const QJsonObject &chat);
     void wantCustomEmoji(const QVector<qint64> &ids);       // скачать картинки кастомных эмодзи, которых ещё нет
+    QHash<int, QPair<QColor, QColor>> profileColors_;        // номер цвета профиля → два цвета шапки (тёмная тема)
     QSet<qint64> emojiAsked_;
     QHash<int, qint64> emojiFile_;                           // номер файла → номер эмодзи
     void pollCall();
