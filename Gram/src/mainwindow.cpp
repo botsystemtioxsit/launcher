@@ -72,12 +72,15 @@ public:
         setCursor(Qt::PointingHandCursor);
         setToolTip("Профиль и меню · шестерёнка — настройки");
     }
-    void setIdentity(const QString &name, qint64 id) {
-        if (name == name_ && id == id_ && rk_ == Prefs::i().round() && !pm_.isNull()) return;
+    void setIdentity(const QString &name, qint64 id, const QString &photo = QString()) {
+        if (name == name_ && id == id_ && photo == photo_ && rk_ == Prefs::i().round() && !pm_.isNull()) return;
         name_ = name;
         id_ = id;
+        photo_ = photo;
         rk_ = Prefs::i().round();
-        pm_ = Theme::avatar(name, id ? id : 7, 72);
+        QPixmap ph;
+        if (!photo.isEmpty()) ph.load(photo);
+        pm_ = Theme::avatar(name.isEmpty() ? QStringLiteral("…") : name, id ? id : 7, 72, ph, false);
         update();
     }
 protected:
@@ -96,7 +99,7 @@ protected:
     }
 private:
     QPixmap pm_;
-    QString name_;
+    QString name_, photo_;
     qint64 id_ = -1;
     int rk_ = -1;
 };
@@ -177,7 +180,8 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     connect(s_, &Session::pinnedBar, this, [this](qint64 id, const QString &t) {
         if (id != s_->currentChat()) return;
         pinBar_->setVisible(!t.isEmpty());
-        pinBar_->setText("📌  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
+        pinBar_->setIcon(Icons::icon("pin", 16, Theme::accent()));
+        pinBar_->setText("  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
     });
     connect(s_, &Session::infoMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 6000); });
     if (QSystemTrayIcon::isSystemTrayAvailable() && !s_->isMock()) {
@@ -189,6 +193,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
     connect(s_, &Session::foldersChanged, this, &MainWindow::rebuildFolderTabs);
+    connect(s_, &Session::userPhotoChanged, this, [this](qint64 id) { if (id == s_->myId()) refreshExtras(); });
     connect(folderBar_, &QTabBar::currentChanged, this, [this](int i) { proxy_->setFolder(i > 0 ? folderBar_->tabData(i).toInt() : 0); });
     hdrAvatar_->setCursor(Qt::PointingHandCursor);
     hdrTitle_->setCursor(Qt::PointingHandCursor);
@@ -284,11 +289,11 @@ void MainWindow::buildChats() {
     top->addWidget(searchBox);
     auto *newBtn = new QPushButton;
     newBtn->setObjectName("roundBtn");
-    newBtn->setIcon(Icons::icon("edit", 18, Theme::text()));
+    newBtn_ = newBtn;
     newBtn->setToolTip("Новый чат: найти по @имени, контакты, группа, канал, Избранное");
     connect(newBtn, &QPushButton::clicked, this, [this, newBtn] { newChatMenu(newBtn); });
     top->addWidget(newBtn);
-    ghostBtn_ = new QPushButton("👻");
+    ghostBtn_ = new QPushButton;
     ghostBtn_->setObjectName("roundBtn");
     ghostBtn_->setToolTip("Режим «Призрак»: читать, оставаясь невидимым");
     ghostBtn_->setProperty("on", Prefs::i().ghost());
@@ -299,7 +304,7 @@ void MainWindow::buildChats() {
     connLabel_->setObjectName("warn");
     connLabel_->hide();
     top->addWidget(connLabel_);
-    relockBtn_ = new QPushButton("🔒 Скрыть чаты снова");
+    relockBtn_ = new QPushButton("Скрыть чаты снова");
     relockBtn_->setObjectName("flat");
     relockBtn_->hide();
     connect(relockBtn_, &QPushButton::clicked, this, [] { Prefs::i().setRevealed(false); });
@@ -310,7 +315,7 @@ void MainWindow::buildChats() {
     folderBar_->setExpanding(false);
     folderBar_->setUsesScrollButtons(true);
     folderBar_->hide();
-    rightCol->addWidget(folderBar_, 0, Qt::AlignLeft);
+    rightCol->addWidget(folderBar_);
     // выпадающий список результатов поиска: названия чатов (лента слева показывает только аватарки)
     searchProxy_ = new ChatFilter(this);
     searchProxy_->setSourceModel(&s_->chats);
@@ -416,18 +421,18 @@ void MainWindow::buildChats() {
     hl->addWidget(callLabel_);
     if (callLabel_->parentWidget()) callLabel_->parentWidget()->installEventFilter(this);   // ширина шапки меняется — подпись кнопки подстраивается
     hl->addStretch(1);
-    readBtn_ = new QPushButton("✓ Прочитано");
+    readBtn_ = new QPushButton("Прочитано");
     readBtn_->setObjectName("chip");
     readBtn_->setToolTip("Отметить сообщения в этом чате прочитанными");
     readBtn_->hide();
     connect(readBtn_, &QPushButton::clicked, this, [this] { s_->markReadNow(); });
     hl->addWidget(readBtn_);
-    pinBtn_ = new QPushButton("📌");
+    pinBtn_ = new QPushButton;
     pinBtn_->setObjectName("icon");
     pinBtn_->setToolTip("Закреплённые сообщения");
     connect(pinBtn_, &QPushButton::clicked, this, &MainWindow::openPinned);
     hl->addWidget(pinBtn_);
-    noteBtn_ = new QPushButton("📝");
+    noteBtn_ = new QPushButton;
     noteBtn_->setObjectName("icon");
     noteBtn_->setToolTip("Личная заметка к чату");
     connect(noteBtn_, &QPushButton::clicked, this, &MainWindow::openNote);
@@ -448,6 +453,7 @@ void MainWindow::buildChats() {
         QPixmap photo;
         const ChatInfo *c = s_->chats.find(m.chatId);
         if (!m.out && c && c->kind == "user" && !c->photoPath.isEmpty()) photo.load(c->photoPath);
+        if (photo.isNull()) { const QString up = s_->userPhoto(uid); if (!up.isEmpty()) photo.load(up); }   // фото профиля автора (группы, каналы, свой)
         if (name.isEmpty() && c && !m.out) name = c->title;
         return Theme::avatar(name, uid ? uid : 7, px, photo);
     };
@@ -467,7 +473,8 @@ void MainWindow::buildChats() {
     bar->setAttribute(Qt::WA_StyledBackground, true);
     auto *bl = new QHBoxLayout(bar);
     bl->setContentsMargins(16, 6, 16, 16);
-    auto *clip = new QPushButton("📎");
+    auto *clip = new QPushButton;
+    clipBtn_ = clip;
     clip->setObjectName("icon");
     clip->setToolTip("Отправить файл или фото");
     input_ = new InputEdit;
@@ -481,14 +488,14 @@ void MainWindow::buildChats() {
     auto *cbl = new QHBoxLayout(composerBox);
     cbl->setContentsMargins(18, 7, 12, 7);
     cbl->addWidget(input_);
-    sendBtn_ = new QPushButton("➤");
+    sendBtn_ = new QPushButton;
     sendBtn_->setObjectName("sendSq");
     sendBtn_->setToolTip("Отправить (Enter)");
-    laterBtn_ = new QPushButton("⏰");
+    laterBtn_ = new QPushButton;
     laterBtn_->setObjectName("icon");
     laterBtn_->setToolTip("Отправить позже…");
-    bl->addWidget(clip);
     bl->addWidget(composerBox, 1);
+    bl->addWidget(clip);                 // скрепка — к остальным кнопкам справа от поля ввода
     bl->addWidget(laterBtn_);
     bl->addWidget(sendBtn_);
     replyBar_ = new QWidget;
@@ -498,7 +505,8 @@ void MainWindow::buildChats() {
     rl->setContentsMargins(16, 6, 12, 6);
     replyLbl_ = new QLabel;
     replyLbl_->setObjectName("muted");
-    auto *replyX = new QPushButton("✕");
+    auto *replyX = new QPushButton;
+    replyX_ = replyX;
     replyX->setObjectName("icon");
     replyX->setToolTip("Отменить (Esc)");
     connect(replyX, &QPushButton::clicked, this, &MainWindow::clearCompose);
@@ -721,6 +729,7 @@ void MainWindow::applyLook() {
     ghostBtn_->setProperty("on", Prefs::i().ghost());
     ghostBtn_->style()->unpolish(ghostBtn_);
     ghostBtn_->style()->polish(ghostBtn_);
+    refreshButtonIcons();
     msgView_->doItemsLayout();
     chatList_->doItemsLayout();
     msgView_->viewport()->update();
@@ -738,7 +747,8 @@ void MainWindow::refreshExtras() {
     noteBtn_->setProperty("on", inChat && Prefs::i().hasNote(s_->currentChat()));
     noteBtn_->style()->unpolish(noteBtn_);
     noteBtn_->style()->polish(noteBtn_);
-    static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId());
+    refreshButtonIcons();
+    static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId(), s_->userPhoto(s_->myId()));
     updateCallLabel();
 }
 
@@ -747,6 +757,29 @@ void MainWindow::toggleProfileDrawer(bool open) {
     if (!drawer_) return;
     if (selfAv_) selfAv_->setVisible(!open);      // в панели уже есть тот же аватар — второй раз не показываем
     drawer_->setOpen(open);
+}
+
+// Значки кнопок рисуются кодом (а не смайликами системного шрифта): одного цвета с темой, при наведении — цвет акцента.
+void MainWindow::refreshButtonIcons() {
+    auto set = [](QPushButton *b, const QString &name, int px, const QColor &normal, const QColor &hover) {
+        if (!b) return;
+        QIcon ic;
+        ic.addPixmap(Icons::pixmap(name, px, normal), QIcon::Normal);
+        ic.addPixmap(Icons::pixmap(name, px, hover), QIcon::Active);
+        b->setIcon(ic);
+        b->setIconSize(QSize(px, px));
+    };
+    const QColor n = Theme::muted(), a = Theme::accent();
+    set(newBtn_, "edit", 18, Theme::text(), a);
+    set(ghostBtn_, "ghost", 20, Prefs::i().ghost() ? a : Theme::text(), a);
+    set(pinBtn_, "pin", 20, n, a);
+    set(noteBtn_, "note", 20, (s_->currentChat() && Prefs::i().hasNote(s_->currentChat())) ? a : n, a);
+    set(clipBtn_, "attach", 21, n, a);
+    set(laterBtn_, "clock", 21, n, a);
+    set(replyX_, "close", 16, n, a);
+    set(readBtn_, "check", 14, Theme::text(), a);
+    set(relockBtn_, "lock", 14, Theme::text(), a);
+    if (sendBtn_) { sendBtn_->setIcon(Icons::icon("send", 22, Theme::onAccent())); sendBtn_->setIconSize(QSize(22, 22)); }
 }
 
 void MainWindow::updateCallLabel() {
@@ -775,6 +808,7 @@ void MainWindow::updateCallLabel() {
 
 void MainWindow::toggleGhost() {
     Prefs::i().setGhost(!Prefs::i().ghost());
+    refreshButtonIcons();
     statusBar()->showMessage(Prefs::i().ghost() ? "Режим «Призрак» включён: вас не видно «в сети», сообщения не отмечаются прочитанными"
                                                 : "Режим «Призрак» выключен", 6000);
 }

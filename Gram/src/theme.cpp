@@ -269,11 +269,17 @@ QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }
 QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
 QListView { background: transparent; border: none; outline: none; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
-QScrollBar::handle:vertical { background: #3B2A5C; border-radius: 4px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: #8B5CF6; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar:horizontal { height: 0; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 1px 2px 1px; border: none; }
+QScrollBar::handle:vertical { background: rgba(255,255,255,0.16); border-radius: 4px; min-height: 36px; margin: 0 1px; }
+QScrollBar::handle:vertical:hover { background: %ACC%; }
+QScrollBar::handle:vertical:pressed { background: %ACCH%; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: none; border: none; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; border: none; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 1px 2px; border: none; }
+QScrollBar::handle:horizontal { background: rgba(255,255,255,0.16); border-radius: 4px; min-width: 36px; margin: 1px 0; }
+QScrollBar::handle:horizontal:hover { background: %ACC%; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: none; border: none; }
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; border: none; }
 QMenu { background: #1B0F2E; border: 1px solid #3B2A5C; padding: 4px; }
 QMenu::item { padding: 7px 22px; border-radius: 4px; }
 QMenu::item:selected { background: #3B2A5C; }
@@ -282,7 +288,7 @@ QComboBox QAbstractItemView { background: #1B0F2E; border: 1px solid #3B2A5C; se
 QTabBar::tab { background: rgba(255,255,255,0.06); color: #B8A8D8; padding: 5px 13px; margin: 3px 2px; border-radius: 11px; }
 QTabBar::tab:hover { color: #F7F2FF; }
 QTabBar::tab:selected { background: %ACC%; color: %ON%; font-weight: 600; }
-QTabBar QToolButton { background: transparent; border: none; color: #B8A8D8; }
+QTabBar QToolButton { background: transparent; border: none; width: 0; height: 0; padding: 0; margin: 0; }
 QToolTip { background: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; }
 /* Окна выбора файла Qt (отправить файл и т. п.): без этого списки белые, а текст светлый — не видно ничего */
 QFileDialog, QFileDialog QWidget { background: #12071F; color: #F7F2FF; }
