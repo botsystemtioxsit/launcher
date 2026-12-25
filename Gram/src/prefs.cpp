@@ -29,6 +29,7 @@ Prefs::Prefs() {
     ghost_ = st.value("ghost", false).toBool();
     defer_ = st.value("defer", false).toBool();
     light_ = st.value("light", false).toBool();
+    profPanel_ = st.value("profilePanel", true).toBool();
     save_ = st.value("saveTraffic", false).toBool();
     accent_ = st.value("accent", "gold").toString();
     if (accent_ != "gold" && accent_ != "violet" && accent_ != "green" && accent_ != "red" && !isHexColor(accent_)) accent_ = "gold";
@@ -70,6 +71,7 @@ void Prefs::save() {
     st.setValue("ghost", ghost_);
     st.setValue("defer", defer_);
     st.setValue("light", light_);
+    st.setValue("profilePanel", profPanel_);
     st.setValue("saveTraffic", save_);
     st.setValue("accent", accent_);
     st.setValue("wall", wall_);
@@ -104,6 +106,7 @@ void Prefs::save() {
 SETTER(setGhost, ghost_, bool)
 SETTER(setDeferRead, defer_, bool)
 SETTER(setLight, light_, bool)
+SETTER(setProfilePanel, profPanel_, bool)
 SETTER(setSaveTraffic, save_, bool)
 SETTER(setBubbles, bubbles_, int)
 SETTER(setTextPx, textPx_, int)

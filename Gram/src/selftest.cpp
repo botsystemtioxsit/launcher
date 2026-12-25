@@ -1,5 +1,6 @@
 #include "mockbackend.h"
 #include "prefs.h"
+#include "profilepanel.h"
 #include "session.h"
 #include "theme.h"
 #include <QCoreApplication>
@@ -229,6 +230,34 @@ int runLogicSelfTest() {
         for (const QJsonValue &v : P.myThemes()) found = found || v.toObject().value("name").toString() == "Моя проверка";
         check(!found, "свою тему можно удалить");
         P.applyTheme(before);
+    }
+
+    // --- левая панель профиля: подарки, день рождения, запросы к Telegram
+    {
+        const QJsonObject sample{{"total_count", 7}, {"gifts", QJsonArray{
+            QJsonObject{{"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"title", "Plush Pepe"}, {"number", 12}}}}}},
+            QJsonObject{{"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"id", "5"}}}}}},
+            QJsonObject{{"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"name", "SnowGlobe"}}}}}}}}};
+        const ProfilePanel::GiftSummary g = ProfilePanel::giftSummary(sample);
+        check(g.total == 7 && g.nft == 2, "подарки: всего 7, из них 2 NFT");
+        check(g.names.size() == 3 && g.names[0] == "◆ Plush Pepe #12" && g.names[1] == "• Подарок" && g.names[2] == "◆ SnowGlobe", "подарки: названия и пометка NFT");
+        check(ProfilePanel::giftSummary(QJsonObject()).total == 0, "подарки: пустой ответ не ломает");
+        check(ProfilePanel::giftSummary(QJsonObject{{"gifts", QJsonArray{QJsonObject()}}}).total == 1, "подарки: без total_count считаем по списку");
+        const QString b = ProfilePanel::birthdayLine(QJsonObject{{"day", 1}, {"month", 1}, {"year", 1990}});
+        check(b.startsWith("1.01.1990 (") && (b.endsWith(" год)") || b.endsWith(" года)") || b.endsWith(" лет)")), "день рождения с возрастом");
+        check(ProfilePanel::birthdayLine(QJsonObject{{"day", 1}, {"month", 2}}) == "1.02", "день рождения без года");
+        check(ProfilePanel::birthdayLine(QJsonObject()).isEmpty(), "нет дня рождения — пусто");
+        const int before = count(be, "getReceivedGifts");
+        ProfilePanel panel(&s);
+        panel.reload(true);
+        wait(700);
+        check(count(be, "getReceivedGifts") == before + 1, "панель профиля просит подарки");
+        const int again = count(be, "getUserFullInfo");
+        panel.reload(false);
+        wait(200);
+        check(count(be, "getUserFullInfo") == again, "панель профиля не обновляется чаще раза в минуту");
+        QJsonObject gi = last(be, "getReceivedGifts");
+        check(gi.value("owner_id").toObject().value("@type").toString() == "messageSenderUser" && qint64(gi.value("owner_id").toObject().value("user_id").toDouble()) == s.myId(), "подарки: запрос про вас");
     }
 
     be.deleteLater();

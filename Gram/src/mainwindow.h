@@ -31,6 +31,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
 private:
     class ChatFilter;
@@ -45,7 +46,9 @@ private:
     QLineEdit *search_;
     QPushButton *ghostBtn_, *readBtn_, *pinBtn_, *noteBtn_, *laterBtn_, *relockBtn_;
     QPushButton *callLabel_;                    // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
-    QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой
+    QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой (когда панель профиля скрыта)
+    class ProfilePanel *profPanel_ = nullptr;   // левая панель профиля (макет владельца)
+    void syncProfilePanel();
     QListView *searchPop_ = nullptr;            // результаты поиска с названиями
     ChatFilter *searchProxy_ = nullptr;
     QPushButton *pinBar_;
