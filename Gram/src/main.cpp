@@ -9,6 +9,7 @@
 #include <QTemporaryDir>
 #include <QFont>
 #include <QTimer>
+#include <thread>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <QWinEventNotifier>
@@ -29,7 +30,7 @@ int main(int argc, char **argv) {
     app.setOrganizationName("GhostShell");
     app.setApplicationName("GhostShellGram");
     app.setApplicationVersion(GSG_VERSION);
-    bool mock = false, selftestTd = false, selftestLogic = false;
+    bool mock = false, selftestTd = false, selftestLogic = false, embed = false;
     QString shots;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
@@ -37,6 +38,7 @@ int main(int argc, char **argv) {
         if (args[i] == "--selftest-logic") selftestLogic = true;
         if (args[i] == "--version") { printf("%s\n", GSG_VERSION); return 0; }
         if (args[i] == "--mock") mock = true;
+        if (args[i] == "--embed") embed = true;
         if (args[i] == "--selftest-td") selftestTd = true;
         if (args[i] == "--shots" && i + 1 < args.size()) { shots = args[++i]; mock = true; }
     }
@@ -75,7 +77,18 @@ int main(int argc, char **argv) {
     }
     Session *session = new Session(be ? be : static_cast<Backend *>(new MockBackend));
     MainWindow w(session, be ? QString() : err);
+    if (embed) w.setEmbedded();
     w.show();
+    if (embed) {   // этот Gram — вкладка другого окна: сообщаем номер своего окна и ждём команды закрыться (или конца ввода, если главное окно пропало)
+        printf("GSG_WID %llu\n", static_cast<unsigned long long>(w.winId()));
+        fflush(stdout);
+        std::thread([&w] {
+            int c;
+            while ((c = fgetc(stdin)) != EOF) if (c == 'q') break;
+            QMetaObject::invokeMethod(&w, [&w] { w.close(); QCoreApplication::quit(); }, Qt::QueuedConnection);
+        }).detach();
+    }
+    if (const QByteArray et = qgetenv("GSG_EMBED_TEST"); !et.isEmpty() && !embed) w.runEmbedTest(QString::fromUtf8(et));
 #ifdef Q_OS_WIN
     // Лаунчер просит программу выйти перед обновлением: событие «GhostShell.Plugin.Quit.<номер>» (так же делают остальные программы Ghost Shell)
     if (Prefs::profile() == "main") {

@@ -158,6 +158,13 @@ QPixmap Icons::pixmap(const QString &name, int px, const QColor &color) {
     } else if (name == "close") {
         g.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5));
         g.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
+    } else if (name == "winmin") {
+        g.drawLine(QPointF(6, 12.5), QPointF(18, 12.5));
+    } else if (name == "winmax") {
+        rr(p, 6.5, 6.5, 11, 11, 1.5); g.drawPath(p);
+    } else if (name == "winrestore") {
+        rr(p, 6.5, 8.5, 9, 9, 1.5); g.drawPath(p);
+        P q; q.moveTo(9, 8.5); q.lineTo(9, 7); q.quadTo(9, 6, 10, 6); q.lineTo(16.5, 6); q.quadTo(17.5, 6, 17.5, 7); q.lineTo(17.5, 13.5); q.quadTo(17.5, 14.5, 16.5, 14.5); q.lineTo(15.5, 14.5); g.drawPath(q);
     } else if (name == "more") {
         P d; d.addEllipse(QPointF(5.5, 12), 1.9, 1.9); d.addEllipse(QPointF(12, 12), 1.9, 1.9); d.addEllipse(QPointF(18.5, 12), 1.9, 1.9); fill(d);
     } else if (name == "plus") {

@@ -895,7 +895,7 @@ void ProfilePanel::editInfo() {
         s_->ask(lr, [g](const QJsonObject &) { if (g) g->reload(true); });
         d->accept();
     });
-    d->open();
+    presentPanel(d, d->windowTitle().isEmpty() ? QString("Редактор") : d->windowTitle());
 }
 
 // Карандаш у «Канала»: выбрать канал для профиля из тех, что подходят.
@@ -942,7 +942,7 @@ void ProfilePanel::editChannel() {
         if (it && it->data(Qt::UserRole).isValid()) apply(qint64(it->data(Qt::UserRole).toDouble()));
     });
     connect(none, &QPushButton::clicked, d, [apply] { apply(0); });
-    d->open();
+    presentPanel(d, d->windowTitle().isEmpty() ? QString("Редактор") : d->windowTitle());
 }
 
 // Карандаш у подарков: отметить, какие показывать в профиле.
@@ -984,7 +984,7 @@ void ProfilePanel::editGifts() {
         QTimer::singleShot(800, this, [g] { if (g) g->reload(true); });
         d->accept();
     });
-    d->open();
+    presentPanel(d, d->windowTitle().isEmpty() ? QString("Редактор") : d->windowTitle());
 }
 
 // ---------------------------------------------------------------------------------------------------------------- ProfileDrawer

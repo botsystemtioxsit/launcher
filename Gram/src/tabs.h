@@ -28,11 +28,48 @@ protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dragMoveEvent(QDragMoveEvent *e) override;
     void dropEvent(QDropEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
+    void leaveEvent(QEvent *e) override;
     QSize tabSizeHint(int index) const override;
 private:
     void addCloseButton(int index);
     void refreshIcons();
     bool pressed_ = false;
+    int hover_ = -1;
+};
+
+// Своя рамка окна вместо системной синей: вкладки слева, название и кнопки окна справа (как в Chrome и Проводнике).
+class TitleBar : public QWidget {
+    Q_OBJECT
+public:
+    TitleBar(QWidget *window, TabStrip *tabs);
+    void setTitle(const QString &title);
+    void syncState();                  // значок «развернуть/вернуть» и цвета
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+private:
+    void toggleMax();
+    QWidget *win_;
+    class QLabel *title_, *badge_;
+    class QToolButton *min_, *max_, *close_;
+};
+
+// Корень окна: по краю полоска для растягивания мышью (у окна без системной рамки её нет) и тонкая обводка.
+class FrameShell : public QWidget {
+    Q_OBJECT
+public:
+    explicit FrameShell(QWidget *window);
+    void setMaximizedLook(bool on);
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+private:
+    Qt::Edges edgesAt(const QPoint &p) const;
+    QWidget *win_;
+    bool max_ = false;
 };
 
 // Окно, которое открылось вкладкой, можно открыть из любого места: если вкладки есть — окно ляжет во вкладку, иначе откроется как диалог.
