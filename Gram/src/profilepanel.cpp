@@ -1,4 +1,5 @@
 #include "profilepanel.h"
+#include "tabs.h"
 #include "emoji.h"
 #include "prefs.h"
 #include "session.h"
@@ -624,7 +625,7 @@ void showGiftDetail(Session *s, QWidget *parent, const ProfilePanel::Tile &t) {
     ok->setObjectName("primary");
     QObject::connect(ok, &QPushButton::clicked, d, &QDialog::accept);
     lay->addWidget(ok);
-    d->open();
+    presentPanel(d, "Подарок");
 }
 
 // Плитка подарка с картинкой (скачивается по мере надобности) — одна и для карточки, и для окна «все подарки».
@@ -735,7 +736,7 @@ void ProfilePanel::showAllGifts() {
         });
     };
     (*page)(QString(), 0);
-    d->open();
+    presentPanel(d, "Подарки");
 }
 
 void ProfilePanel::reload(bool force) {
