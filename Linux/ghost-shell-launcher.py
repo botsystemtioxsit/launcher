@@ -1855,15 +1855,17 @@ def find_account_by_email(email):
     e = email.strip()
     try:
         code, text = _web("POST", GATEWAY + "/email/lookup", {"email": e})
-        if code == 429:
-            raise LauncherError("Слишком много попыток. Подождите минуту.")
-        if code == 200:
-            tid = json.loads(text).get("telegramId")
-            return tid if isinstance(tid, str) and _SAFE_RE.match(tid) else None
-    except LauncherError:
-        raise
     except Exception:
-        pass
+        code, text = 0, ""
+    if code == 429:
+        raise LauncherError("Слишком много попыток. Подождите минуту.")
+    if code == 200:
+        try:
+            tid = json.loads(text).get("telegramId")
+        except Exception:
+            tid = False
+        if tid is not False:
+            return tid if isinstance(tid, str) and _SAFE_RE.match(tid) else None
     raise LauncherError("Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.")
 
 
