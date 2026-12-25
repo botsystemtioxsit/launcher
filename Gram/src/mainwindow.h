@@ -44,8 +44,10 @@ private:
     ChatFilter *proxy_;
     QLineEdit *search_;
     QPushButton *ghostBtn_, *readBtn_, *pinBtn_, *noteBtn_, *laterBtn_, *relockBtn_;
-    QPushButton *callLabel_;                    // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
+    QPushButton *callLabel_ = nullptr;                  // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
     QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой (когда панель профиля скрыта)
+    class SideColumn *side_ = nullptr;          // профиль чата/канала/бота/человека: выдвигается справа
+    QWidget *selfAv_ = nullptr;                 // аватар с шестерёнкой слева: прячется, пока открыта панель профиля
     class ProfileDrawer *drawer_ = nullptr;     // панель профиля: колонка, выезжает слева по нажатию на аватар (макет владельца)
     void toggleProfileDrawer(bool open);
     QListView *searchPop_ = nullptr;            // результаты поиска с названиями
@@ -54,8 +56,8 @@ private:
     QTimer draftTimer_, callTick_;
     qint64 shownChat_ = 0;
     BubbleDelegate *bubbles_;
-    QStackedWidget *right_;
-    QLabel *hdrAvatar_, *hdrTitle_, *hdrSub_, *connLabel_;
+    QStackedWidget *right_ = nullptr;
+    QLabel *hdrAvatar_ = nullptr, *hdrTitle_ = nullptr, *hdrSub_ = nullptr, *connLabel_ = nullptr;
     InputEdit *input_;
     class QTabBar *folderBar_ = nullptr;
     QWidget *replyBar_ = nullptr;

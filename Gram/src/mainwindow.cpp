@@ -232,6 +232,7 @@ void MainWindow::buildChats() {
     self->onAvatar = [this] { toggleProfileDrawer(!drawer_->isOpen()); };
     self->onGear = [this] { openSettings(); };
     leftCol->addWidget(self, 0, Qt::AlignHCenter);
+    selfAv_ = self;
 
     // панель профиля выезжает слева по нажатию на аватар и сдвигает остальной экран: ник на градиенте, канал, информация, подарки
     drawer_ = new ProfileDrawer(s_);
@@ -239,6 +240,7 @@ void MainWindow::buildChats() {
     ProfilePanel *pp = drawer_->panel();
     pp->onProfile = [this] { openProfile(0, s_->myId()); };
     pp->onSettings = [this] { openSettings(); };
+    pp->onClose = [this] { toggleProfileDrawer(false); };
     pp->onMenu = [menu](QWidget *w) { menu->exec(w->mapToGlobal(QPoint(0, w->height()))); };
     pp->onOpenChat = [this](qint64 id) { openChatId(id); };
     auto *rail = new QFrame;
@@ -347,11 +349,14 @@ void MainWindow::buildChats() {
     panelLay->setSpacing(0);
     rightCol->addWidget(mainPanel, 1);
     h->addLayout(rightCol, 1);
+    side_ = new SideColumn;                          // справа от переписки; пока закрыта — скрыта и места не занимает
+    h->addWidget(side_);
     chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
 
     // ---- справа: переписка
     right_ = new QStackedWidget;
+    right_->installEventFilter(this);
     auto *empty = new QWidget;
     auto *el = new QVBoxLayout(empty);
     el->addStretch(1);
@@ -409,6 +414,7 @@ void MainWindow::buildChats() {
         statusBar()->showMessage("Видеочат идёт. Gram пока не умеет входить в голосовой чат сам — откройте его в обычном Telegram.", 9000);
     });
     hl->addWidget(callLabel_);
+    if (callLabel_->parentWidget()) callLabel_->parentWidget()->installEventFilter(this);   // ширина шапки меняется — подпись кнопки подстраивается
     hl->addStretch(1);
     readBtn_ = new QPushButton("✓ Прочитано");
     readBtn_->setObjectName("chip");
@@ -557,6 +563,7 @@ void MainWindow::buildChats() {
 }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if (callLabel_ && (o == right_ || o == callLabel_->parentWidget()) && e->type() == QEvent::Resize) updateCallLabel();      // места стало больше/меньше — подпись кнопки «голосовой чат» короче/длиннее
     if ((o == search_ || o == input_) && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) {      // рамка «пилюли» светится акцентом, пока в ней печатают
         if (auto *box = qobject_cast<QWidget *>(o->parent())) {
             box->setProperty("focus", e->type() == QEvent::FocusIn);
@@ -577,11 +584,13 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
 }
 
 void MainWindow::openProfile(qint64 chatId, qint64 userId) {
-    auto *d = new ProfileDialog(s_, chatId, userId, this);
+    // профиль выезжает справа колонкой (как панель своего профиля слева) — чат остаётся рабочим
+    auto *d = new ProfileDialog(s_, chatId, userId);
+    d->setEmbedded();
     connect(d, &ProfileDialog::writeTo, this, [this](qint64 uid) { s_->openUser(uid); });
     connect(d, &ProfileDialog::openChat, this, &MainWindow::openChatId);
     connect(d, &ProfileDialog::openSettings, this, &MainWindow::openSettings);
-    d->show();
+    side_->showContent(d);
 }
 
 void MainWindow::rebuildFolderTabs() {
@@ -733,19 +742,33 @@ void MainWindow::refreshExtras() {
     updateCallLabel();
 }
 
-// Панель профиля выезжает слева по нажатию на аватар (и убирается тем же нажатием); остальной экран сдвигается, всё остаётся рабочим.
+// Панель профиля выезжает слева по нажатию на аватар, убирается кнопкой «✕» на карточке ника; пока она открыта, аватар с шестерёнкой спрятан (в панели он уже есть); остальной экран сдвигается, всё остаётся рабочим.
 void MainWindow::toggleProfileDrawer(bool open) {
-    if (drawer_) drawer_->setOpen(open);
+    if (!drawer_) return;
+    if (selfAv_) selfAv_->setVisible(!open);      // в панели уже есть тот же аватар — второй раз не показываем
+    drawer_->setOpen(open);
 }
 
 void MainWindow::updateCallLabel() {
+    if (!callLabel_ || !hdrTitle_ || !hdrSub_) return;
     const Session::CallInfo c = s_->call();
     if (!s_->currentChat() || c.chatId != s_->currentChat() || !c.active) { callLabel_->hide(); return; }
-    QString t = QString("Войти в голосовой чат  ·  %1").arg(c.people);
+    // надпись короче, когда места мало (открыты панели слева и справа, узкое окно): иначе кнопка обрезается по краю
+    QWidget *hdr = callLabel_->parentWidget();
+    const int title = qMax(hdrTitle_->sizeHint().width(), hdrSub_->sizeHint().width());
+    const int avail = (hdr ? hdr->width() : 900) - 56 - title - 150;      // шапка минус аватар, название и кнопки справа
+    QString rec;
     if (c.recording) {
         const qint64 sec = QDateTime::currentSecsSinceEpoch() - c.recSince;
-        t += QString("  ·  запись %1:%2:%3").arg(sec / 3600).arg((sec / 60) % 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
+        rec = QString("%1:%2:%3").arg(sec / 3600).arg((sec / 60) % 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
     }
+    const QString opts[] = {
+        QString("Войти в голосовой чат  ·  %1").arg(c.people) + (rec.isEmpty() ? QString() : "  ·  запись " + rec),
+        QString("Голосовой чат  ·  %1").arg(c.people) + (rec.isEmpty() ? QString() : "  ·  " + rec),
+        QString("Голос  ·  %1").arg(c.people)};
+    QString t = opts[2];
+    for (const QString &o : opts)
+        if (callLabel_->fontMetrics().horizontalAdvance(o) + 56 <= avail) { t = o; break; }
     callLabel_->setText(t);
     callLabel_->show();
 }
@@ -1101,6 +1124,15 @@ void MainWindow::runShots(const QString &dir) {
                     printf("снимок %s\n", q.file);
                     dlg->close();
                 }
+            }
+            {   // правая колонка: профиль группы выезжает справа, чат рядом остаётся
+                resize(1100, 720);
+                openProfile(1, 0);
+                QEventLoop w4; QTimer::singleShot(900, &w4, &QEventLoop::quit); w4.exec();
+                grab().save(dir + "/9g-profile-side.png");
+                printf("снимок 9g-profile-side.png\n");
+                side_->closeColumn(false);
+                QApplication::processEvents();
             }
             {   // окно выбора файла (раньше было белым с белым текстом)
                 QFileDialog fd(this, "Отправить файл или фото");
