@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "mobile.h"
 #include "tabs.h"
 #include <QDrag>
 #include <QMimeData>
@@ -158,11 +159,7 @@ void InputEdit::keyPressEvent(QKeyEvent *e) {
 MainWindow::MainWindow(Session *session, const QString &startError) : s_(session) {
     setWindowTitle(baseTitle());
     setWindowIcon(QIcon(":/logo.png"));
-#ifdef Q_OS_ANDROID
-    mobile_ = true;
-#else
-    mobile_ = qEnvironmentVariableIntValue("GSG_MOBILE") == 1;    // на компьютере — только для проверки вида телефона
-#endif
+    mobile_ = uiMobile();                                     // на компьютере — только для проверки вида телефона (GSG_MOBILE=1)
     if (mobile_) resize(390, 844);
     else {
         resize(1100, 720);
@@ -538,7 +535,7 @@ void MainWindow::buildChats() {
     tl->addWidget(hdrSub_);
     pillLay->addLayout(tl, 1);
     hl->addWidget(pill, 1);
-    hl->addStretch(1);
+    if (!mobile_) hl->addStretch(1);
     callLabel_ = new QPushButton("Войти в голосовой чат");
     callLabel_->setObjectName("callPill");
     callLabel_->setCursor(Qt::PointingHandCursor);
@@ -1554,11 +1551,23 @@ void MainWindow::runShots(const QString &dir) {
         case 6: break;
         case 7: shot("7-sent.png"); {
                 SettingsDialog d(s_, this);
-                d.resize(780, 1000);
+                d.resize(mobile_ ? 390 : 780, 1000);
+                if (mobile_) d.resize(390, 844);
                 d.show();
+                if (mobile_) {                                        // телефон: список разделов, потом раздел; проверяем, что ничего не шире экрана
+                    QApplication::processEvents();
+                    d.grab().save(dir + "/m-settings-list.png");
+                    printf("настройки на телефоне: ширина окна %d, нужная ширина %d\n", d.width(), d.minimumSizeHint().width());
+                    d.openPage(0);
+                    QEventLoop w0; QTimer::singleShot(500, &w0, &QEventLoop::quit); w0.exec();
+                    d.grab().save(dir + "/m-settings-page.png");
+                    d.openPage(5);
+                    QEventLoop w1; QTimer::singleShot(500, &w1, &QEventLoop::quit); w1.exec();
+                    d.grab().save(dir + "/m-settings-look.png");
+                }
                 for (int k = 0; k < d.pages(); ++k) {           // каждый раздел настроек; ответы «Telegram» приходят не сразу
                     d.openPage(k);
-                    d.resize(780, k == 5 ? 2900 : 1000);          // «Чаты и вид» длинная — снимаем целиком
+                    d.resize(mobile_ ? 390 : 780, mobile_ ? 844 : (k == 5 ? 2900 : 1000));          // «Чаты и вид» длинная — снимаем целиком
                     QEventLoop wait;
                     QTimer::singleShot(700, &wait, &QEventLoop::quit);
                     wait.exec();
@@ -1589,7 +1598,9 @@ void MainWindow::runShots(const QString &dir) {
                 const struct { qint64 chat, user; const char *file; } pr[] = {{1, 0, "9d-profile-group.png"}, {2, 0, "9e-profile-user.png"}, {0, s_->myId(), "9f-profile-self.png"}};
                 for (const auto &q : pr) {
                     auto *dlg = new ProfileDialog(s_, q.chat, q.user, this);
+                    if (mobile_) dlg->resize(390, 844);
                     dlg->show();
+                    if (mobile_) printf("профиль на телефоне: окно %d, нужная ширина %d\n", dlg->width(), dlg->minimumSizeHint().width());
                     QEventLoop w3; QTimer::singleShot(700, &w3, &QEventLoop::quit); w3.exec();
                     dlg->grab().save(dir + "/" + q.file);
                     printf("снимок %s\n", q.file);

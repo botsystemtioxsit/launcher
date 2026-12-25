@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "mobile.h"
 #include "tabs.h"
 #include "emoji.h"
 #include "prefs.h"
@@ -349,7 +350,7 @@ void ProfileDialog::addAction(const QString &text, std::function<void()> fn, con
     auto *b = new QPushButton(text);
     if (!icon.isEmpty()) { b->setIcon(Icons::icon(icon, 18, Theme::text())); b->setIconSize(QSize(18, 18)); }
     connect(b, &QPushButton::clicked, this, [fn] { fn(); });
-    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    const int n = actions_->count(), cols = (embedded_ || uiMobile()) ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
     actions_->addWidget(b, n / cols, n % cols);
 }
 
@@ -363,7 +364,7 @@ void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &
         menu->addAction(it.first, this, [fn] { fn(); });
     }
     b->setMenu(menu);
-    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    const int n = actions_->count(), cols = (embedded_ || uiMobile()) ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
     actions_->addWidget(b, n / cols, n % cols);
 }
 
@@ -389,7 +390,7 @@ void ProfileDialog::muteAction(qint64 chat, bool muted) {
         b->setIcon(Icons::icon(*state ? "bellOff" : "bell", 18, Theme::text()));
     });
     connect(b, &QObject::destroyed, [state] { delete state; });
-    const int n = actions_->count(), cols = embedded_ ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
+    const int n = actions_->count(), cols = (embedded_ || uiMobile()) ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
     actions_->addWidget(b, n / cols, n % cols);
 }
 

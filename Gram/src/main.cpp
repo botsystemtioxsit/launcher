@@ -4,6 +4,7 @@
 #include "tdbackend.h"
 #include "theme.h"
 #include <QApplication>
+#include "mobile.h"
 #include <QDir>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -51,6 +52,7 @@ int main(int argc, char **argv) {
         return rc;
     }
     app.setStyleSheet(Theme::styleSheet());
+    if (uiMobile()) { QApplication::setStartDragDistance(24); installTouchFilter(); }      // палец дрожит: короткий сдвиг — нажатие, а не перетаскивание
     Theme::installMenuStyle(&app);
     QString err;
     if (selftestTd) {   // проверка сборки: tdjson находится, открывается и TDLib доходит до «введите номер» (сеть не нужна)

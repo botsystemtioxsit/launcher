@@ -1,4 +1,5 @@
 #include "dialogs.h"
+#include "mobile.h"
 #include <QMenu>
 #include <QGridLayout>
 #include <QColorDialog>
@@ -151,7 +152,7 @@ private:
             const QJsonObject o = a[i].toObject();
             auto *tile = new ThemeTile(o);
             tile->setContextMenuPolicy(Qt::CustomContextMenu);
-            grid_->addWidget(tile, i / 3, i % 3);
+            grid_->addWidget(tile, i / (uiMobile() ? 2 : 3), i % (uiMobile() ? 2 : 3));
             QObject::connect(tile, &QAbstractButton::clicked, tile, [o] { Prefs::i().applyTheme(o); });
             QObject::connect(tile, &QWidget::customContextMenuRequested, tile, [o, tile] {
                 QMenu m;
@@ -349,7 +350,22 @@ QFrame *card(const QString &title, QVBoxLayout **inner) {
 // Строка «название, пояснение — справа элемент управления».
 QWidget *settingRow(const QString &title, const QString &desc, QWidget *control) {
     auto *w = new QWidget;
-    const bool wide = control->sizeHint().width() > 300;       // длинный ряд кнопок или плиток — под названием, а не сбоку
+    if (uiMobile() && control->sizeHint().width() > 300) {
+        // Телефон: длинный ряд кнопок или цветов не помещается в экран — листается пальцем вбок, а не раздвигает страницу
+        auto *sa = new QScrollArea;
+        sa->setFrameShape(QFrame::NoFrame);
+        sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        sa->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        sa->setWidgetResizable(false);
+        sa->setWidget(control);
+        control->resize(control->sizeHint());
+        sa->setFixedHeight(control->sizeHint().height() + 4);
+        sa->setStyleSheet("QScrollArea { background: transparent; }");
+        sa->viewport()->setAutoFillBackground(false);
+        sa->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        control = sa;
+    }
+    const bool wide = uiMobile() || control->sizeHint().width() > 300;       // длинный ряд кнопок или плиток — под названием, а не сбоку
     auto *v = new QVBoxLayout;
     v->setSpacing(1);
     auto *t = new QLabel(title);
@@ -526,8 +542,7 @@ QWidget *deviceRow(const QString &title, const QString &sub, const QString &lett
 
 SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     setWindowTitle("Настройки · Ghost Shell Gram");
-    setMinimumSize(880, 560);
-    resize(960, 740);
+    if (!uiMobile()) { setMinimumSize(880, 560); resize(960, 740); }
     setAttribute(Qt::WA_StyledBackground, false);
     Prefs &P = Prefs::i();
     auto *outer = new QVBoxLayout(this);
@@ -560,7 +575,7 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
                                "QListWidget::item:selected { background: %1; color: %2; }").arg(Theme::accent().name(), Theme::onAccent().name()));
     auto *stack = new QStackedWidget;
     auto *navCol = new QWidget;
-    navCol->setFixedWidth(272);
+    if (!uiMobile()) navCol->setFixedWidth(272);
     auto *nl = new QVBoxLayout(navCol);
     nl->setContentsMargins(0, 0, 10, 0);
     nl->setSpacing(8);
@@ -590,8 +605,29 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         nl->addWidget(pc);
     }
     nl->addWidget(nav, 1);
-    mid->addWidget(navCol);
-    mid->addWidget(stack, 1);
+    if (uiMobile()) {
+        // Телефон: сначала список разделов на весь экран, по нажатию — сам раздел со стрелкой «назад» (рядом двум колонкам места нет)
+        mid->setContentsMargins(0, 0, 0, 0);
+        mobile_ = new QStackedWidget;
+        navCol->layout()->setContentsMargins(12, 0, 12, 0);
+        mobile_->addWidget(navCol);
+        auto *pageWrap = new QWidget;
+        auto *pwl = new QVBoxLayout(pageWrap);
+        pwl->setContentsMargins(0, 0, 0, 0);
+        pwl->setSpacing(4);
+        auto *back = new QPushButton("‹  Разделы");
+        back->setObjectName("flat");
+        back->setStyleSheet("text-align: left; font-size: 15px; padding: 8px 16px;");
+        connect(back, &QPushButton::clicked, this, [this] { if (mobile_) mobile_->setCurrentIndex(0); });
+        pwl->addWidget(back, 0, Qt::AlignLeft);
+        pwl->addWidget(stack, 1);
+        mobile_->addWidget(pageWrap);
+        mid->addWidget(mobile_, 1);
+        connect(nav, &QListWidget::itemClicked, this, [this](QListWidgetItem *) { if (mobile_) mobile_->setCurrentIndex(1); });
+    } else {
+        mid->addWidget(navCol);
+        mid->addWidget(stack, 1);
+    }
     outer->addLayout(mid, 1);
 
     auto addSwitch = [&](QVBoxLayout *l, const QString &title, const QString &desc, bool on, std::function<void(bool)> set) {
@@ -1132,7 +1168,7 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
             for (int i = 0; i < bt.size(); ++i) {
                 const QJsonObject o = bt[i].toObject();
                 auto *tile = new ThemeTile(o);
-                gl->addWidget(tile, i / 3, i % 3);
+                gl->addWidget(tile, i / (uiMobile() ? 2 : 3), i % (uiMobile() ? 2 : 3));
                 connect(tile, &QAbstractButton::clicked, this, [o] { Prefs::i().applyTheme(o); });
             }
             in->addWidget(settingRow("Готовые темы", "Фон, цвета, узор и пузыри одним нажатием — как «Выбрать тему» в Telegram", grid));
@@ -1451,10 +1487,25 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     foot->addWidget(close);
     outer->addLayout(foot);
+    if (uiMobile()) {                  // длинные подписи переносятся по словам, а не раздвигают страницу шире экрана
+        ttl->setWordWrap(true);
+        ttl->setStyleSheet("font-size: 19px; font-weight: 800;");
+        for (auto *l : findChildren<QLabel *>())
+            if (l->pixmap(Qt::ReturnByValue).isNull() && l->text().size() > 12) l->setWordWrap(true);
+    }
 }
 
 int SettingsDialog::pages() const { return nav_ ? nav_->count() : 0; }
-void SettingsDialog::openPage(int i) { if (nav_) nav_->setCurrentRow(i); }
+void SettingsDialog::openPage(int i) { if (nav_) nav_->setCurrentRow(i); if (mobile_) mobile_->setCurrentIndex(1); }
+
+// Кнопка «Назад» на телефоне: из раздела — к списку разделов, из списка — закрыть настройки.
+void SettingsDialog::keyPressEvent(QKeyEvent *e) {
+    if (mobile_ && (e->key() == Qt::Key_Back || e->key() == Qt::Key_Escape)) {
+        if (mobile_->currentIndex() == 1) mobile_->setCurrentIndex(0); else reject();
+        return;
+    }
+    QDialog::keyPressEvent(e);
+}
 
 void SettingsDialog::paintEvent(QPaintEvent *) { Theme::paintGhostBg(this); }
 
