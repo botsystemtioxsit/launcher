@@ -72,7 +72,7 @@ def default_script():
                      'from': 9, 'to': 23, 'tz': 3, 'image': ''},
             'replies': [],
             'record': {'enabled': False, 'target': '', 'video': False, 'title': '', 'waitMin': 30,
-                       'manage': False, 'restartMin': 180, 'timer': False, 'bioVersion': True, 'vcmd': True, 'owners': [], 'audioRec': False, 'watch': False, 'v28': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
+                       'manage': False, 'restartMin': 180, 'timer': False, 'bioVersion': True, 'vcmd': True, 'owners': [], 'prefs': [], 'audioRec': False, 'watch': False, 'v28': True, 'tz': 3, 'quietFrom': '', 'quietTo': '', 'reloadCmd': True, 'join': True, 'picture': '', 'picMode': 'camera',
                        'board': False, 'boardMode': 'screen', 'voiceTime': True}}
 
 
@@ -149,6 +149,7 @@ def validate(raw):
                        'bioVersion': bool(rec.get('bioVersion', True)),
                        'vcmd': bool(rec.get('vcmd', True)),
                        'owners': _owner_ids(rec.get('owners')),
+                       'prefs': _owner_ids(rec.get('prefs')),          # «префы»: без полномочий, но их нельзя заглушить командой /mute
                        'audioRec': bool(rec.get('audioRec', False)) and bool(rec.get('v28')),
                        'watch': bool(rec.get('watch', False)),
                        'v28': True,
@@ -564,7 +565,7 @@ def simplify(script):
     rec = script.get('record')
     if isinstance(rec, dict):
         rec['timer'] = False; rec['vcmd'] = False; rec['reloadCmd'] = False
-        rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []
+        rec['quietFrom'] = ''; rec['quietTo'] = ''; rec['bioVersion'] = False; rec['owners'] = []; rec['prefs'] = []
     return script
 
 
