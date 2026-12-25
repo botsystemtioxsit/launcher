@@ -6,6 +6,8 @@
 #include <QListWidget>
 
 class QLineEdit;
+class QKeyEvent;
+class QStackedWidget;
 class QPlainTextEdit;
 class QDateTimeEdit;
 
@@ -18,8 +20,10 @@ public:
     void openPage(int i);
 protected:
     void paintEvent(QPaintEvent *) override;
+    void keyPressEvent(QKeyEvent *e) override;
 private:
     QListWidget *nav_ = nullptr;
+    QStackedWidget *mobile_ = nullptr;      // телефон: список разделов ↔ раздел
 };
 
 // Ctrl+K: быстрый переход по чатам.

@@ -16,7 +16,8 @@ LoginWidget::LoginWidget(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->addStretch(1);
     auto *card = new QWidget;
-    card->setFixedWidth(380);
+    card->setMaximumWidth(380);
+    card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);          // на телефоне уже 380 — занимает всю ширину
     auto *cl = new QVBoxLayout(card);
     cl->setSpacing(10);
     auto *logo = new QLabel;
@@ -123,7 +124,7 @@ LoginWidget::LoginWidget(QWidget *parent) : QWidget(parent) {
     }
     auto *row = new QHBoxLayout;
     row->addStretch(1);
-    row->addWidget(card);
+    row->addWidget(card, 100);
     row->addStretch(1);
     outer->addLayout(row);
     auto *proxy = new QPushButton("Прокси…"); proxy->setObjectName("flat");

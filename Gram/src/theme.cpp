@@ -1,4 +1,5 @@
 #include "theme.h"
+#include "mobile.h"
 #include "prefs.h"
 #include <cmath>
 #include <QHash>
@@ -357,6 +358,18 @@ QDialog QTreeView, QDialog QTableView { background: #1B0F2E; color: #F7F2FF; alt
             last = m.capturedEnd();
         }
         css = out + css.mid(last);
+    }
+    if (uiMobile()) {
+        // На телефоне первым ставим системный шрифт: иначе Qt берёт первый найденный из списка (на Android это «Noto Sans Symbols»):
+        // цифры и пробелы становятся огромными, а буквы из красивых шрифтов — квадратиками.
+        css.replace("font-family: \"Segoe UI Variable\"", "font-family: \"Roboto\", \"Noto Sans\", \"Segoe UI Variable\"");
+        css += R"(
+QPushButton { min-height: 40px; }
+QPushButton#icon, QPushButton#roundBtn { min-width: 44px; min-height: 44px; }
+QComboBox { min-height: 40px; }
+QLineEdit { min-height: 36px; }
+QListWidget::item, QListView::item { min-height: 44px; }
+)";
     }
     return css;
 }
