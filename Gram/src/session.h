@@ -29,6 +29,7 @@ public:
     struct FolderInfo { int id = 0; QString name; };
     QVector<FolderInfo> folders;           // папки с чатами (обновляет Telegram)
     QString userName(qint64 id) const { return names_.value(id); }
+    QString userPhoto(qint64 id) const { return userPhotoPath_.value(id); }   // скачанное фото профиля (маленькое) или пусто
     QString myName() const { return myName_; }
     bool isMock() const { return be_->isMock(); }
 
@@ -90,6 +91,7 @@ signals:
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
     void foldersChanged();
+    void userPhotoChanged(qint64 userId);                        // фото профиля скачалось (аватарка у сообщений, своя аватарка)
     void emojiReady();                                           // картинка кастомного эмодзи скачалась
     void openRequested(qint64 chat);                             // чат нашли или создали — показать
     void typingChanged(qint64 chat, const QString &text);        // «печатает…» (пусто — перестал)
@@ -100,6 +102,10 @@ private:
     Auth auth_ = Starting;
     qint64 current_ = 0;
     qint64 myId_ = 0;
+    QHash<qint64, QString> userPhotoPath_;
+    QHash<int, qint64> userPhotoFile_;       // номер файла фото → чей он
+    QSet<int> folderLoaded_;                  // папки, чаты которых уже запрошены
+    void loadChatList(const QJsonObject &list, int round = 0);
     QString myName_;
     bool active_ = true;
     bool loadingOlder_ = false;

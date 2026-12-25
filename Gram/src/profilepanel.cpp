@@ -130,19 +130,18 @@ QString ProfilePanel::birthdayLine(const QJsonObject &bd) {
 }
 
 ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) {
-    setFixedWidth(262);
     setObjectName("profilePanel");
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
+    root->setContentsMargins(6, 0, 6, 8);      // поля одинаковые слева и справа: карточки по центру
     root->setSpacing(10);
 
     // ---- «Никнейм»: аватар, имя, @имя на градиенте; нажатие — профиль, ⚙ — настройки, ⋯ — меню
     nick_ = new Card;
     nick_->gradient = true;
-    nick_->setFixedHeight(98);
+    nick_->setFixedHeight(116);
     nick_->onClick = [this] { if (onProfile) onProfile(); };
     auto *nl = new QHBoxLayout(nick_);
-    nl->setContentsMargins(14, 12, 10, 12);
+    nl->setContentsMargins(14, 12, 12, 12);
     nl->setSpacing(10);
     nickAvatar_ = new QLabel;
     nickAvatar_->setFixedSize(64, 64);
@@ -161,15 +160,15 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     tl->addStretch();
     nl->addLayout(tl, 1);
     auto *bl = new QVBoxLayout;
-    bl->setSpacing(2);
+    bl->setSpacing(4);
     auto mk = [](const char *icon, const QString &tip) {
         auto *b = new QPushButton;
-        b->setFixedSize(30, 30);
+        b->setFixedSize(26, 26);
         b->setFlat(true);
         b->setCursor(Qt::PointingHandCursor);
         b->setToolTip(tip);
         b->setProperty("gsIcon", icon);
-        b->setStyleSheet("QPushButton { background: rgba(0,0,0,0.18); border: none; border-radius: 15px; } QPushButton:hover { background: rgba(0,0,0,0.34); }");
+        b->setStyleSheet("QPushButton { background: rgba(0,0,0,0.18); border: none; border-radius: 13px; } QPushButton:hover { background: rgba(0,0,0,0.34); }");
         return b;
     };
     auto *gear = mk("gear", "Настройки");

@@ -123,6 +123,38 @@ QPixmap Icons::pixmap(const QString &name, int px, const QColor &color) {
         P b; b.moveTo(3, 20); b.quadTo(3, 14, 9.5, 14); b.quadTo(14.5, 14, 15.5, 17.5); g.drawPath(b);
         g.drawLine(QPointF(16.5, 14), QPointF(22, 14));
         if (name == "userAdd") g.drawLine(QPointF(19.25, 11.25), QPointF(19.25, 16.75));
+    } else if (name == "attach") {                    // скрепка
+        auto arc = [&](P &q, double cx, double cy, double r, double start, double sweep) { q.arcTo(QRectF(cx - r, cy - r, 2 * r, 2 * r), start, sweep); };
+        P c;
+        c.moveTo(21.44, 11.05); c.lineTo(12.25, 20.24); arc(c, 8.005, 15.995, 6, -45, -180);
+        c.lineTo(12.95, 2.56); arc(c, 15.78, 5.39, 4, 135, -180);
+        c.lineTo(9.41, 17.41); arc(c, 7.995, 15.995, 2, -45, -180);
+        c.lineTo(15.07, 6.1);
+        g.drawPath(c);
+    } else if (name == "clock") {                     // отправить позже
+        g.drawEllipse(QPointF(12, 12), 8.5, 8.5);
+        P h; h.moveTo(12, 7); h.lineTo(12, 12); h.lineTo(15.5, 14.2); g.drawPath(h);
+    } else if (name == "pin") {                       // закреплённые
+        g.save(); g.translate(12, 12); g.rotate(40);
+        P b; rr(b, -3.2, -9.5, 6.4, 8.2, 1.6); g.drawPath(b);
+        g.drawLine(QPointF(-5.6, -1.3), QPointF(5.6, -1.3));
+        g.drawLine(QPointF(0, -1.3), QPointF(0, 9));
+        g.restore();
+    } else if (name == "note") {                      // личная заметка
+        rr(p, 4.5, 3.5, 15, 17, 3); g.drawPath(p);
+        g.drawLine(QPointF(8.5, 9), QPointF(15.5, 9)); g.drawLine(QPointF(8.5, 12.5), QPointF(15.5, 12.5)); g.drawLine(QPointF(8.5, 16), QPointF(12.5, 16));
+    } else if (name == "ghost") {                     // режим «Призрак»
+        P gh;
+        gh.moveTo(5.5, 20.5); gh.lineTo(5.5, 10.5); gh.arcTo(QRectF(5.5, 3.5, 13, 14), 180, -180);
+        gh.lineTo(18.5, 20.5); gh.lineTo(16.2, 18.2); gh.lineTo(14.1, 20.5); gh.lineTo(12, 18.2); gh.lineTo(9.9, 20.5); gh.lineTo(7.8, 18.2); gh.closeSubpath();
+        g.drawPath(gh);
+        P e; e.addEllipse(QPointF(9.6, 10.8), 1.2, 1.2); e.addEllipse(QPointF(14.4, 10.8), 1.2, 1.2); fill(e);
+    } else if (name == "send") {                      // бумажный самолётик
+        P s; s.moveTo(3.5, 11.2); s.lineTo(20.5, 3.6); s.lineTo(14.8, 20.4); s.lineTo(11.4, 13.6); s.closeSubpath(); g.drawPath(s);
+        g.drawLine(QPointF(11.4, 13.6), QPointF(20.5, 3.6));
+    } else if (name == "lock") {
+        rr(p, 5.5, 10.5, 13, 9.5, 2.5); g.drawPath(p);
+        P sh; sh.moveTo(8.5, 10.5); sh.lineTo(8.5, 8.2); sh.arcTo(QRectF(8.5, 4.2, 7, 7.2), 180, -180); sh.lineTo(15.5, 10.5); g.drawPath(sh);
     } else if (name == "close") {
         g.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5));
         g.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));

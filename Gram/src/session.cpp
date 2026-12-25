@@ -222,6 +222,11 @@ void Session::handle(const QJsonObject &o) {
             folders.push_back(fi);
         }
         emit foldersChanged();
+        for (const FolderInfo &fi : folders)
+            if (!folderLoaded_.contains(fi.id)) {
+                folderLoaded_.insert(fi.id);
+                loadChatList(QJsonObject{{"@type", "chatListFolder"}, {"chat_folder_id", fi.id}});
+            }
     } else if (t == "updateMessageInteractionInfo") {
         if (i64(o.value("chat_id")) == current_)
             msgs.setReactions(i64(o.value("message_id")), reactionText(o.value("interaction_info").toObject()));
@@ -374,11 +379,21 @@ void Session::afterReady() {
         myId_ = i64(r.value("id"));
         myName_ = names_.value(myId_);
     });
-    request({{"@type", "loadChats"}, {"chat_list", QJsonObject{{"@type", "chatListMain"}}}, {"limit", 100}});
+    loadChatList(QJsonObject{{"@type", "chatListMain"}});
     applyOnline();
 }
 
 // ---------------------------------------------------------------- чаты и сообщения
+
+// Telegram отдаёт чаты порциями: запрашиваем следующую, пока не придёт ошибка 404 («всё загружено»).
+// Раньше брали только первые 100 главного списка — чаты из папок, которых там нет, не появлялись.
+void Session::loadChatList(const QJsonObject &list, int round) {
+    if (round > 40) return;
+    request({{"@type", "loadChats"}, {"chat_list", list}, {"limit", 100}}, [this, list, round](const QJsonObject &r) {
+        if (r.value("@type").toString() == "error") return;      // 404 — больше нет
+        loadChatList(list, round + 1);
+    });
+}
 
 void Session::learnUser(const QJsonObject &u) {
     if (u.isEmpty()) return;
@@ -392,6 +407,19 @@ void Session::learnUser(const QJsonObject &u) {
     if (names_.value(id) != name) {
         names_[id] = name;
         msgs.namesChanged();
+    }
+    // маленькое фото профиля — для аватарки у сообщений (и своей аватарки слева)
+    const QJsonObject small = u.value("profile_photo").toObject().value("small").toObject();
+    if (!small.isEmpty() && !Prefs::i().light()) {
+        int fid = 0;
+        QString path;
+        wantFile(small, &fid, &path, true);
+        if (fid) userPhotoFile_[fid] = id;
+        if (!path.isEmpty() && userPhotoPath_.value(id) != path) {
+            userPhotoPath_[id] = path;
+            msgs.namesChanged();
+            emit userPhotoChanged(id);
+        }
     }
 }
 
@@ -459,6 +487,12 @@ void Session::fileUpdated(const QJsonObject &file) {
     filePaths_[id] = path;
     downloading_.remove(id);
     if (emojiFile_.contains(id)) { EmojiCache::set(emojiFile_.take(id), path); emit emojiReady(); return; }
+    if (userPhotoFile_.contains(id)) {
+        const qint64 uid = userPhotoFile_.value(id);
+        userPhotoPath_[uid] = path;
+        msgs.namesChanged();
+        emit userPhotoChanged(uid);
+    }
     chats.photoReady(id, path);
     msgs.photoReady(id, path);
 }
