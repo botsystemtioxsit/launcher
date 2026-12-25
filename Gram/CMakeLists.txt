@@ -11,6 +11,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 # Ключи приложения с my.telegram.org (у каждого клиента свои). Подставляются при сборке; можно и позже — файлом api.json рядом с программой.
 set(GSG_API_ID "" CACHE STRING "Telegram api_id")
 set(GSG_API_HASH "" CACHE STRING "Telegram api_hash")
+set(GSG_ANDROID_VERSION_CODE 1 CACHE STRING "Номер сборки для Android (растёт с каждой версией)")
 
 set(SRC
   src/backend.h src/main.cpp src/theme.cpp src/session.cpp src/models.cpp src/tdbackend.cpp src/mockbackend.cpp
@@ -21,7 +22,23 @@ if(WIN32)
   list(APPEND SRC res/app.rc)
 endif()
 
-add_executable(GhostShellGram WIN32 ${SRC})
+if(ANDROID)
+  # Телефон: Qt собирает программу как библиотеку, а APK делает цель «apk» (androiddeployqt).
+  qt_add_executable(GhostShellGram ${SRC})
+  # Библиотека Telegram (libtdjson.so для Android) кладётся в APK рядом с программой.
+  set(GSG_TDJSON "" CACHE FILEPATH "Путь к libtdjson.so для Android (arm64-v8a)")
+  set_target_properties(GhostShellGram PROPERTIES
+    QT_ANDROID_PACKAGE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/android
+    QT_ANDROID_VERSION_NAME ${PROJECT_VERSION}
+    QT_ANDROID_VERSION_CODE ${GSG_ANDROID_VERSION_CODE}
+    QT_ANDROID_MIN_SDK_VERSION 24
+    QT_ANDROID_TARGET_SDK_VERSION 34)
+  if(GSG_TDJSON)
+    set_property(TARGET GhostShellGram APPEND PROPERTY QT_ANDROID_EXTRA_LIBS ${GSG_TDJSON})
+  endif()
+else()
+  add_executable(GhostShellGram WIN32 ${SRC})
+endif()
 target_link_libraries(GhostShellGram PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
 target_compile_definitions(GhostShellGram PRIVATE
   GSG_VERSION="${PROJECT_VERSION}" GSG_API_ID_BUILD="${GSG_API_ID}" GSG_API_HASH_BUILD="${GSG_API_HASH}")

@@ -41,7 +41,9 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStatusBar>
+#ifndef Q_OS_ANDROID
 #include <QSystemTrayIcon>
+#endif
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -156,27 +158,44 @@ void InputEdit::keyPressEvent(QKeyEvent *e) {
 MainWindow::MainWindow(Session *session, const QString &startError) : s_(session) {
     setWindowTitle(baseTitle());
     setWindowIcon(QIcon(":/logo.png"));
-    resize(1100, 720);
-    setMinimumSize(760, 480);
+#ifdef Q_OS_ANDROID
+    mobile_ = true;
+#endif
+    if (!mobile_) {
+        resize(1100, 720);
+        setMinimumSize(760, 480);
+    }
     root_ = new QStackedWidget;
     {   // вверху вкладки, как в браузере; под ними — главный экран (0) и окна из вкладок
-        setWindowFlag(Qt::FramelessWindowHint);            // системной (синей) рамки нет: вкладки и кнопки окна рисуем сами, в цветах Gram
-        shell_ = new FrameShell(this);
-        auto *shell = shell_;
-        auto *sl = static_cast<QVBoxLayout *>(shell_->layout());
-        tabs_ = new TabStrip;
+        QWidget *shell = nullptr;
+        QVBoxLayout *sl = nullptr;
+        if (mobile_) {                                      // телефон: окно и так на весь экран, вкладок и рамки нет
+            shell = new QWidget;
+            sl = new QVBoxLayout(shell);
+            sl->setContentsMargins(0, 0, 0, 0);
+            sl->setSpacing(0);
+            tabs_ = new TabStrip(shell);
+        } else {
+            setWindowFlag(Qt::FramelessWindowHint);        // системной (синей) рамки нет: вкладки и кнопки окна рисуем сами, в цветах Gram
+            shell_ = new FrameShell(this);
+            shell = shell_;
+            sl = static_cast<QVBoxLayout *>(shell_->layout());
+            tabs_ = new TabStrip;
+        }
         tabs_->addTab(Icons::icon("chat", 14, Theme::muted()), "Чаты");
         tabs_->setTabToolTip(0, "Главный экран. Перетащите кружок чата вверх, на вкладки, чтобы закрепить чат вкладкой");
         tabs_->hide();
-        titleBar_ = new TitleBar(this, tabs_);
-        sl->addWidget(titleBar_);
-        connect(this, &QWidget::windowTitleChanged, titleBar_, &TitleBar::setTitle);
-        titleBar_->setTitle(windowTitle());
+        if (!mobile_) {
+            titleBar_ = new TitleBar(this, tabs_);
+            sl->addWidget(titleBar_);
+            connect(this, &QWidget::windowTitleChanged, titleBar_, &TitleBar::setTitle);
+            titleBar_->setTitle(windowTitle());
+        }
         pages_ = new QStackedWidget;
         pages_->addWidget(root_);
         sl->addWidget(pages_, 1);
         setCentralWidget(shell);
-        g_openTab = [this](QWidget *w, const QString &t) { openInTab(w, t); };
+        if (!mobile_) g_openTab = [this](QWidget *w, const QString &t) { openInTab(w, t); };    // на телефоне окна открываются поверх, как обычные диалоги
         connect(tabs_, &QTabBar::currentChanged, this, [this](int i) {
             if (i < 0) return;
             const QVariant d = tabs_->tabData(i);
@@ -187,7 +206,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         connect(tabs_, &TabStrip::closeRequested, this, [this](int i) { closeTabAt(i); });
         connect(tabs_, &TabStrip::tearOff, this, [this](int i, const QPoint &p) { tearOffTab(i, p); });
         connect(tabs_, &TabStrip::chatDropped, this, [this](qint64 id) { openChatTab(id); });
-        connect(root_, &QStackedWidget::currentChanged, this, [this] { tabs_->setVisible(root_->currentWidget() == chatsPage_); });
+        connect(root_, &QStackedWidget::currentChanged, this, [this] { if (!mobile_) tabs_->setVisible(root_->currentWidget() == chatsPage_); });
     }
     login_ = new LoginWidget;
     root_->addWidget(login_);
@@ -230,12 +249,14 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         pinBar_->setText("  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
     });
     connect(s_, &Session::infoMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 6000); });
+#ifndef Q_OS_ANDROID
     if (QSystemTrayIcon::isSystemTrayAvailable() && !s_->isMock()) {
         tray_ = new QSystemTrayIcon(QIcon(":/logo.png"), this);
         tray_->setToolTip("Ghost Shell Gram");
         connect(tray_, &QSystemTrayIcon::messageClicked, this, [this] { showNormal(); raise(); activateWindow(); });
         tray_->show();
     }
+#endif
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
     connect(s_, &Session::foldersChanged, this, &MainWindow::rebuildFolderTabs);
@@ -1044,10 +1065,14 @@ void MainWindow::onIncoming(qint64 chat, const QString &title, const QString &te
     if (isActiveWindow() && chat == s_->currentChat()) return;
     const bool secret = P.isHidden(chat) && !P.revealed();     // скрытый чат: ни названия, ни текста
     if (P.notifySound()) QApplication::beep();
+#ifndef Q_OS_ANDROID
     if (!tray_) return;
     const QString head = secret ? QString("Ghost Shell Gram") : (title.isEmpty() ? QString("Новое сообщение") : title);
     const QString body = (secret || !P.notifyText() || text.isEmpty()) ? QString("Новое сообщение") : text.left(160);
     tray_->showMessage(head, body, QSystemTrayIcon::NoIcon, 6000);
+#else
+    Q_UNUSED(secret);
+#endif
 }
 
 void MainWindow::setEmbedded() {

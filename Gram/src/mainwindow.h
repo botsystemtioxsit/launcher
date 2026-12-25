@@ -109,6 +109,7 @@ private:
     class FrameShell *shell_ = nullptr;
     class TitleBar *titleBar_ = nullptr;
     bool embedded_ = false;
+    bool mobile_ = false;                       // телефон: на весь экран, без своей рамки и вкладок
     void openChatId(qint64 id);
     void openProfile(qint64 chatId, qint64 userId);
     void rebuildFolderTabs();
