@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.81.3"
+VERSION = "1.81.4"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1851,24 +1851,22 @@ def valid_email(email):
 
 
 def find_account_by_email(email):
-    """Номер аккаунта по почте. Почты в базе лежат зашифрованными: сперва спрашиваем Worker, не ответил — по-старому, напрямую."""
+    """Номер аккаунта по почте. Почты лежат в «сейфе» Worker'а (напрямую через базу они не читаются, правила закрыты): спрашиваем только Worker."""
     e = email.strip()
     try:
         code, text = _web("POST", GATEWAY + "/email/lookup", {"email": e})
-        if code == 429:
-            raise LauncherError("Слишком много попыток. Подождите минуту.")
-        if code == 200:
-            tid = json.loads(text).get("telegramId")
-            return tid if isinstance(tid, str) and _SAFE_RE.match(tid) else None
-    except LauncherError:
-        raise
     except Exception:
-        pass
-    key = urllib.parse.quote(e.lower().replace(".", ","), safe=",@-_")
-    code, text = _web("GET", "%s/emailLogins/%s.json" % (DB_URL, key))
-    v = json.loads(text) if code == 200 and text.strip() else None
-    v = str(v) if isinstance(v, (str, int)) and not isinstance(v, bool) else None
-    return v if v and _SAFE_RE.match(v) else None
+        code, text = 0, ""
+    if code == 429:
+        raise LauncherError("Слишком много попыток. Подождите минуту.")
+    if code == 200:
+        try:
+            tid = json.loads(text).get("telegramId")
+        except Exception:
+            tid = False
+        if tid is not False:
+            return tid if isinstance(tid, str) and _SAFE_RE.match(tid) else None
+    raise LauncherError("Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.")
 
 
 def create_login_request(tid):

@@ -548,6 +548,19 @@ class T(unittest.TestCase):
             self.m.login_by_email("owner@example.com", poll=0.05)
         self.assertIn("Слишком много", str(c.exception))
 
+    def test_email_lookup_server_down_is_error_not_direct_db(self):
+        # сервер не отвечает: напрямую через базу почты больше не читаются (правила закрыты) — понятная ошибка
+        self._login_env()
+        Fake.db["emailLogins/owner@example,com"] = "777"                              # даже если бы запись была — в базу не лезем
+        saved = self.m.GATEWAY
+        self.m.GATEWAY = "http://127.0.0.1:9/nowhere"
+        try:
+            with self.assertRaises(self.m.LauncherError) as c:
+                self.m.find_account_by_email("owner@example.com")
+        finally:
+            self.m.GATEWAY = saved
+        self.assertIn("связаться с сервером", str(c.exception))
+
     def test_login_by_token_and_refresh(self):
         Fake.db["accessTokens/tok123"] = {"label": "Помощник", "expiresAt": int(time.time() * 1000) + 100000}
         acc = self.m.login_by_token("tok123")
