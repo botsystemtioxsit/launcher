@@ -181,6 +181,19 @@ void Session::handle(const QJsonObject &o) {
         }
     } else if (t == "updateUser") {
         learnUser(o.value("user").toObject());
+    } else if (t == "updateProfileAccentColors") {
+        // цвета шапки профиля Premium: TDLib присылает их обновлением (запроса «дай список» у него нет)
+        auto colorOf = [](const QJsonValue &v) { const qint64 n = v.isString() ? v.toString().toLongLong() : qint64(v.toDouble(-1)); return n < 0 ? QColor() : QColor::fromRgb(int(n & 0xFFFFFF)); };
+        for (const QJsonValue &v : o.value("colors").toArray().isEmpty() ? o.value("profile_accent_colors").toArray() : o.value("colors").toArray()) {
+            const QJsonObject c = v.toObject();
+            const QJsonObject th = c.value("dark_theme_colors").toObject();
+            QJsonArray bg = th.value("background_colors").toArray();
+            if (bg.isEmpty()) bg = th.value("palette_colors").toArray();
+            if (bg.isEmpty()) continue;
+            const QColor a = colorOf(bg.at(0)), b = bg.size() > 1 ? colorOf(bg.at(1)) : QColor();
+            if (a.isValid()) profileColors_.insert(c.value("id").toInt(-1), {a, b.isValid() ? b : a.darker(130)});
+        }
+        emit profileColorsReady();
     } else if (t == "updateNewMessage") {
         const QJsonObject m = o.value("message").toObject();
         const MsgInfo mi = parseMessage(m);

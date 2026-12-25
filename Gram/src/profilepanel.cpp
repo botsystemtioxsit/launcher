@@ -36,7 +36,7 @@
 namespace {
 QString S(const QJsonValue &v) { return v.toString(); }
 bool isErr(const QJsonObject &o) { return o.value("@type").toString() == "error"; }
-qint64 I(const QJsonValue &v) { return qint64(v.toDouble()); }
+qint64 I(const QJsonValue &v) { return v.isString() ? v.toString().toLongLong() : qint64(v.toDouble()); }
 
 QString yearsWord(int n) {
     const int a = n % 100, b = n % 10;
@@ -269,7 +269,16 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     nickSub_ = new QLabel;
     nickSub_->setAttribute(Qt::WA_TransparentForMouseEvents);
     tl->addStretch();
-    tl->addWidget(nickName_);
+    nickEmoji_ = new QLabel;
+    nickEmoji_->setFixedSize(24, 24);
+    nickEmoji_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    nickEmoji_->hide();
+    auto *nameRow = new QHBoxLayout;
+    nameRow->setSpacing(4);
+    nameRow->addWidget(nickName_, 0, Qt::AlignVCenter);
+    nameRow->addWidget(nickEmoji_, 0, Qt::AlignVCenter);
+    nameRow->addStretch(1);
+    tl->addLayout(nameRow);
     tl->addWidget(nickSub_);
     tl->addStretch();
     nl->addLayout(tl, 1);
@@ -332,6 +341,7 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     ct->addWidget(chSub_);
     ct->addStretch();
     cl->addLayout(ct, 1);
+    connect(s_, &Session::emojiReady, this, [this] { if (statusEmoji_) paintNickText(); });
     channel_->onClick = [this] { if (channelId_ && onOpenChat) onOpenChat(channelId_); else if (onProfile) onProfile(); };
     root->addWidget(channel_);
 
@@ -410,7 +420,9 @@ void ProfilePanel::refreshLook() {
 
 void ProfilePanel::paintNickText() {
     nickName_->setTextFormat(Qt::RichText);
-    if (!name_.isEmpty()) nickName_->setText(name_.toHtmlEscaped() + (premium_ ? QStringLiteral("  <span style='color:#F5C542;'>&#9733;</span>") : QString()));
+    const QPixmap st = statusEmoji_ ? EmojiCache::pixmap(statusEmoji_, 22) : QPixmap();
+    if (!st.isNull()) { nickEmoji_->setPixmap(st); nickEmoji_->show(); } else nickEmoji_->hide();
+    if (!name_.isEmpty()) nickName_->setText(name_.toHtmlEscaped() + (premium_ && st.isNull() ? QStringLiteral("  <span style='color:#F5C542;'>&#9733;</span>") : QString()));
     nickSub_->setText(username_.isEmpty() ? "в сети" : "@" + username_);
     const QColor a = Theme::outTone(), b = Theme::outTone2().isValid() ? Theme::outTone2() : Theme::purple();
     (void)b;
@@ -460,6 +472,39 @@ void ProfilePanel::setInfo(const QList<QPair<QString, QString>> &rows) {
     }
 }
 
+namespace {
+class PanelDialog : public QDialog {
+public:
+    using QDialog::QDialog;
+protected:
+    void paintEvent(QPaintEvent *) override { Theme::paintGhostBg(this); }
+};
+}
+
+namespace {
+// Плитка подарка с картинкой (скачивается по мере надобности) — одна и для карточки, и для окна «все подарки».
+GiftTile *makeGiftTile(Session *s, const ProfilePanel::Tile &t) {
+    auto *w = new GiftTile;
+    w->nft = t.nft;
+    w->center = t.center;
+    w->edge = t.edge;
+    w->number = t.number ? "#" + QString::number(t.number) : QString();
+    w->setToolTip(t.title.isEmpty() ? (t.nft ? "NFT-подарок" : "Подарок") : t.title);
+    if (!t.path.isEmpty()) w->img.load(t.path);
+    if (w->img.isNull() && t.fileId > 0) {
+        QPointer<GiftTile> gw(w);
+        s->ask({{"@type", "downloadFile"}, {"file_id", t.fileId}, {"priority", 6}, {"offset", 0}, {"limit", 0}, {"synchronous", true}}, [gw](const QJsonObject &f) {
+            if (!gw || isErr(f)) return;
+            const QJsonObject loc = f.value("local").toObject();
+            if (!loc.value("is_downloading_completed").toBool()) return;
+            gw->img.load(S(loc.value("path")));
+            gw->update();
+        });
+    }
+    return w;
+}
+}
+
 void ProfilePanel::setGifts(const GiftSummary &g, bool known) {
     while (giftLay_->count() > 1) {
         QLayoutItem *it = giftLay_->takeAt(1);
@@ -486,29 +531,65 @@ void ProfilePanel::setGifts(const GiftSummary &g, bool known) {
     grid->setContentsMargins(0, 2, 0, 2);
     grid->setSpacing(6);
     const int shown = qMin(6, int(tiles_.size()));
-    for (int i = 0; i < shown; ++i) {
-        const Tile &t = tiles_.at(i);
-        auto *w = new GiftTile;
-        w->nft = t.nft;
-        w->center = t.center;
-        w->edge = t.edge;
-        w->number = t.number ? "#" + QString::number(t.number) : QString();
-        w->setToolTip(t.title.isEmpty() ? (t.nft ? "NFT-подарок" : "Подарок") : t.title);
-        if (!t.path.isEmpty()) w->img.load(t.path);
-        grid->addWidget(w, i / 2, i % 2);
-        if (w->img.isNull() && t.fileId > 0) {
-            QPointer<GiftTile> gw(w);
-            s_->ask({{"@type", "downloadFile"}, {"file_id", t.fileId}, {"priority", 6}, {"offset", 0}, {"limit", 0}, {"synchronous", true}}, [gw](const QJsonObject &f) {
-                if (!gw || isErr(f)) return;
-                const QJsonObject loc = f.value("local").toObject();
-                if (!loc.value("is_downloading_completed").toBool()) return;
-                gw->img.load(S(loc.value("path")));
-                gw->update();
-            });
-        }
-    }
+    for (int i = 0; i < shown; ++i) grid->addWidget(makeGiftTile(s_, tiles_.at(i)), i / 2, i % 2);
     giftLay_->addWidget(tileHost_);
-    if (g.total > shown) line(QString("…и ещё %1").arg(g.total - shown), true);
+    if (g.total > shown) {
+        auto *more = new QPushButton(QString("Показать все (%1)").arg(g.total));
+        more->setCursor(Qt::PointingHandCursor);
+        connect(more, &QPushButton::clicked, this, [this] { showAllGifts(); });
+        giftLay_->addWidget(more);
+    }
+}
+
+// Окно «все подарки»: страницы по 50 подгружаются, пока Telegram их отдаёт (до 600).
+void ProfilePanel::showAllGifts() {
+    auto *d = new PanelDialog(window());
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Подарки");
+    d->resize(400, 620);
+    auto *lay = new QVBoxLayout(d);
+    auto *head = new QLabel("Загрузка…");
+    head->setObjectName("muted");
+    lay->addWidget(head);
+    auto *area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->viewport()->setAutoFillBackground(false);
+    area->setStyleSheet("QScrollArea { background: transparent; }");
+    auto *host = new QWidget;
+    host->setStyleSheet("background: transparent;");
+    auto *grid = new QGridLayout(host);
+    grid->setSpacing(6);
+    grid->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    area->setWidget(host);
+    lay->addWidget(area, 1);
+    auto *count = new int(0);
+    auto page = std::make_shared<std::function<void(QString, int)>>();
+    QPointer<QDialog> dg(d);
+    Session *ses = s_;
+    const qint64 me = s_->myId();
+    *page = [=](QString offset, int round) {
+        const QJsonObject owner{{"@type", "messageSenderUser"}, {"user_id", double(me)}};
+        auto got = [=](const QJsonObject &r) {
+            if (!dg) { delete count; *page = nullptr; return; }
+            if (isErr(r)) { head->setText(*count ? QString("Показано: %1").arg(*count) : QString("Не удалось загрузить подарки.")); *page = nullptr; return; }
+            for (const Tile &t : giftTiles(r, 60)) {
+                grid->addWidget(makeGiftTile(ses, t), *count / 3, *count % 3);
+                ++*count;
+            }
+            const QString next = S(r.value("next_offset"));
+            head->setText(QString("Показано: %1").arg(*count));
+            if (next.isEmpty() || round > 12) { delete count; *page = nullptr; return; }
+            (*page)(next, round + 1);
+        };
+        ses->ask({{"@type", "getReceivedGifts"}, {"owner_id", owner}, {"offset", offset}, {"limit", 50}}, [=](const QJsonObject &r) {
+            if (isErr(r) && round == 0) { ses->ask({{"@type", "getUserGifts"}, {"user_id", double(me)}, {"offset", offset}, {"limit", 50}}, got); return; }
+            got(r);
+        });
+    };
+    (*page)(QString(), 0);
+    d->open();
 }
 
 void ProfilePanel::reload(bool force) {
@@ -578,30 +659,39 @@ void ProfilePanel::reload(bool force) {
 }
 
 // Цвет шапки как в Telegram: если у человека статус из NFT-подарка — его фон, иначе цвет профиля (Premium), иначе фон первого NFT-подарка.
+// Заодно запоминается эмодзи-статус (Premium): он рисуется рядом с именем вместо обычной звезды.
 void ProfilePanel::applyUserColors(const QJsonObject &u) {
     headFromUser_ = false;
-    const QJsonObject st = u.value("emoji_status").toObject().value("type").toObject();
+    const QJsonObject es = u.value("emoji_status").toObject();
+    const QJsonObject st = es.value("type").toObject();
+    qint64 eid = I(st.value("custom_emoji_id"));                       // обычный эмодзи-статус
+    if (!eid) eid = I(st.value("model_custom_emoji_id"));              // статус из NFT-подарка: рисуем модель подарка
+    if (!eid) eid = I(es.value("custom_emoji_id"));                    // старые версии TDLib
+    statusEmoji_ = eid;
+    if (eid) {
+        if (!EmojiCache::has(eid)) s_->requestEmoji({eid});
+        paintNickText();
+    }
     if (st.value("@type").toString() == "emojiStatusTypeUpgradedGift") {
         const QJsonObject c = st.value("backdrop_colors").toObject();
         const QColor a = rgbOf(c.value("center_color")), b = rgbOf(c.value("edge_color"));
         if (a.isValid()) { headFromUser_ = true; setHeadColors(a, b.isValid() ? b : a.darker(140)); return; }
     }
-    const int pid = u.contains("profile_accent_color_id") ? u.value("profile_accent_color_id").toInt(-1) : -1;
-    if (pid < 0) return;
+    profileColorId_ = u.contains("profile_accent_color_id") ? u.value("profile_accent_color_id").toInt(-1) : -1;
+    applyProfileColor();
+}
+
+// Цвет профиля Premium: список цветов приходит от TDLib отдельным обновлением, поэтому берём из памяти сессии и,
+// если его ещё нет, ждём его (один раз).
+void ProfilePanel::applyProfileColor() {
+    if (profileColorId_ < 0 || headFromUser_) return;
+    const auto c = s_->profileColors(profileColorId_);
+    if (c.first.isValid()) { headFromUser_ = true; setHeadColors(c.first, c.second); return; }
     QPointer<ProfilePanel> g(this);
-    s_->ask({{"@type", "getProfileAccentColors"}}, [g, this, pid](const QJsonObject &r) {
-        if (!g || isErr(r)) return;
-        for (const QJsonValue &v : r.value("colors").toArray()) {
-            const QJsonObject o = v.toObject();
-            if (o.value("id").toInt(-1) != pid) continue;
-            const QJsonObject th = o.value("dark_theme_colors").toObject();
-            QJsonArray bg = th.value("background_colors").toArray();
-            if (bg.isEmpty()) bg = th.value("palette_colors").toArray();
-            if (bg.isEmpty()) return;
-            const QColor a = rgbOf(bg.at(0)), b = bg.size() > 1 ? rgbOf(bg.at(1)) : QColor();
-            if (a.isValid()) { headFromUser_ = true; setHeadColors(a, b.isValid() ? b : a.darker(130)); }
-            return;
-        }
+    auto *conn = new QMetaObject::Connection;
+    *conn = connect(s_, &Session::profileColorsReady, this, [g, conn, this] {
+        if (!g) return;
+        if (s_->profileColors(profileColorId_).first.isValid()) { disconnect(*conn); delete conn; applyProfileColor(); }
     });
 }
 
@@ -611,14 +701,6 @@ void ProfilePanel::gotGiftColors() {
         if (t.nft && t.center.isValid()) { setHeadColors(t.center, t.edge.isValid() ? t.edge : t.center.darker(140)); return; }
 }
 
-namespace {
-class PanelDialog : public QDialog {
-public:
-    using QDialog::QDialog;
-protected:
-    void paintEvent(QPaintEvent *) override { Theme::paintGhostBg(this); }
-};
-}
 
 // Карандаш у «Информации»: день рождения, адрес, «о себе».
 void ProfilePanel::editInfo() {
@@ -858,8 +940,8 @@ SideColumn::SideColumn(QWidget *parent) : QWidget(parent) {
 
 // Содержимое привязано к левому краю колонки: пока колонка растёт, оно «въезжает» справа, а не открывается шторкой.
 void SideColumn::layoutInner() {
-    if (content_) content_->setGeometry(kSidePad, kSidePad, kSideInner, qMax(120, height() - 2 * kSidePad));   // окно при открытии растёт на ширину колонки (MainWindow::growFor)
-    x_->move(kSidePad + kSideInner - x_->width() - 12, kSidePad + 12);
+    if (content_) content_->setGeometry(1, 1, kSideFull - 2, qMax(120, height() - 2));   // окно при открытии растёт на ширину колонки (MainWindow::growFor)
+    x_->move(kSideFull - 1 - x_->width() - 16, 1 + 16);
     x_->raise();
 }
 
