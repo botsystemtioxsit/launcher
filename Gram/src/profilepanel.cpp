@@ -14,7 +14,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QKeyEvent>
+#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QVariantAnimation>
 #include <QToolTip>
 #include <QVBoxLayout>
 
@@ -365,4 +369,90 @@ void ProfilePanel::reload(bool force) {
             setGifts(isErr(r2) ? GiftSummary() : giftSummary(r2), true);
         });
     });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- ProfileDrawer
+namespace {
+constexpr int kPanelW = 262, kScrollW = 274, kMargin = 16;
+}
+
+ProfileDrawer::ProfileDrawer(Session *s, QWidget *page) : QWidget(page) {
+    setFocusPolicy(Qt::StrongFocus);
+    hide();
+    panel_ = new ProfilePanel(s);
+    scroll_ = new QScrollArea(this);
+    scroll_->setWidget(panel_);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll_->setStyleSheet("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }");
+    scroll_->viewport()->setAutoFillBackground(false);
+    scroll_->setFixedWidth(kScrollW);
+    anim_ = new QVariantAnimation(this);
+    anim_->setDuration(230);
+    anim_->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { t_ = v.toDouble(); apply(); });
+    connect(anim_, &QVariantAnimation::finished, this, [this] {
+        if (!open_) { hide(); emit closed(); }
+    });
+}
+
+void ProfileDrawer::relayout() {
+    if (!parentWidget()) return;
+    setGeometry(parentWidget()->rect());
+    apply();
+}
+
+void ProfileDrawer::apply() {
+    const int h = qMax(120, height() - 2 * kMargin);
+    const int x = int(-(kScrollW + kMargin) + t_ * (kScrollW + 2 * kMargin));      // от «спрятана за краем» до отступа от края
+    scroll_->setFixedHeight(h);
+    scroll_->move(x, kMargin);
+    update();
+}
+
+void ProfileDrawer::setOpen(bool on, bool animate) {
+    if (on == open_ && (on == (t_ > 0.99) || anim_->state() == QAbstractAnimation::Running)) return;
+    open_ = on;
+    anim_->stop();
+    if (on) {
+        relayout();
+        show();
+        raise();
+        setFocus();
+        panel_->reload();
+    }
+    if (!animate || Prefs::i().light()) {
+        t_ = on ? 1 : 0;
+        apply();
+        if (!on) { hide(); emit closed(); }
+        return;
+    }
+    anim_->setStartValue(t_);
+    anim_->setEndValue(on ? 1.0 : 0.0);
+    anim_->start();
+}
+
+void ProfileDrawer::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillRect(rect(), QColor(0, 0, 0, int(120 * t_)));                  // затемнение за панелью
+    QRectF r = QRectF(scroll_->geometry()).adjusted(-8, -8, 8, 8);
+    QPainterPath path;
+    path.addRoundedRect(r, Theme::rad(30), Theme::rad(30));
+    QColor bg = Theme::panel();
+    bg.setAlpha(Prefs::i().light() ? 255 : 235);
+    p.fillPath(path, bg);
+    p.setPen(QPen(Theme::line(), 1));
+    p.drawPath(path);
+}
+
+void ProfileDrawer::mousePressEvent(QMouseEvent *e) {
+    const QRect box = scroll_->geometry().adjusted(-8, -8, 8, 8);
+    if (!box.contains(e->position().toPoint())) setOpen(false);
+}
+
+void ProfileDrawer::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Escape) setOpen(false);
+    else QWidget::keyPressEvent(e);
 }

@@ -11,6 +11,9 @@ class QVBoxLayout;
 
 // Левая панель профиля (макет владельца): карточка с ником на градиенте, канал, информация, подарки.
 // Данные берутся из Telegram (getUser, getUserFullInfo, getChat, getReceivedGifts); пока их нет — карточки пустые.
+class QScrollArea;
+class QVariantAnimation;
+
 class ProfilePanel : public QFrame {
     Q_OBJECT
 public:
@@ -42,4 +45,29 @@ private:
     void setInfo(const QList<QPair<QString, QString>> &rows);
     void setGifts(const GiftSummary &g, bool known);
     void paintNickText();
+};
+
+// Выезжающая слева панель: ProfilePanel в прокручиваемой плашке поверх чатов; закрывается щелчком мимо, Esc или повторным
+// нажатием на аватар. Родитель — страница чатов; размер по родителю задаёт MainWindow (событие Resize).
+class ProfileDrawer : public QWidget {
+    Q_OBJECT
+public:
+    ProfileDrawer(Session *s, QWidget *page);
+    ProfilePanel *panel() const { return panel_; }
+    bool isOpen() const { return open_; }
+    void setOpen(bool on, bool animate = true);
+    void relayout();                                // после смены размера страницы
+signals:
+    void closed();
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
+private:
+    ProfilePanel *panel_;
+    QScrollArea *scroll_;
+    QVariantAnimation *anim_;
+    bool open_ = false;
+    double t_ = 0;                                  // 0 — спрятана, 1 — выехала
+    void apply();
 };
