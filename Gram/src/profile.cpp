@@ -199,11 +199,13 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *area = new QScrollArea;
+    area_ = area;
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
     area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     area->viewport()->setAutoFillBackground(false);
-    area->setStyleSheet("QScrollArea { background: transparent; }");
+    // полоса прокрутки не упирается в скруглённые углы колонки (иначе торчит квадратным краем)
+    area->setStyleSheet("QScrollArea { background: transparent; } QScrollBar:vertical { margin: 24px 1px 24px 1px; }");
     outer->addWidget(area);
     auto *page = new QWidget;
     area->setWidget(page);
