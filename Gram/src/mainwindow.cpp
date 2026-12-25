@@ -160,8 +160,11 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     setWindowIcon(QIcon(":/logo.png"));
 #ifdef Q_OS_ANDROID
     mobile_ = true;
+#else
+    mobile_ = qEnvironmentVariableIntValue("GSG_MOBILE") == 1;    // на компьютере — только для проверки вида телефона
 #endif
-    if (!mobile_) {
+    if (mobile_) resize(390, 844);
+    else {
         resize(1100, 720);
         setMinimumSize(760, 480);
     }
@@ -246,7 +249,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         if (id != s_->currentChat()) return;
         pinBar_->setVisible(!t.isEmpty());
         pinBar_->setIcon(Icons::icon("pin", 16, Theme::accent()));
-        pinBar_->setText("  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, 640));
+        pinBar_->setText("  " + QFontMetrics(pinBar_->font()).elidedText(t, Qt::ElideRight, mobile_ ? 300 : 640));
     });
     connect(s_, &Session::infoMessage, this, [this](const QString &t) { statusBar()->showMessage(t, 6000); });
 #ifndef Q_OS_ANDROID
@@ -283,6 +286,7 @@ void MainWindow::buildChats() {
     auto *h = new QHBoxLayout(chatsPage_);
     h->setContentsMargins(16, 14, 16, 14);
     h->setSpacing(14);
+    if (mobile_) { h->setContentsMargins(6, 6, 6, 6); h->setSpacing(6); }
 
     // ---- слева: ваш аватар с шестерёнкой и лента круглых аватарок чатов (макет владельца)
     auto *leftCol = new QVBoxLayout;
@@ -352,6 +356,7 @@ void MainWindow::buildChats() {
     connect(proxy_, &QAbstractItemModel::layoutChanged, this, [this] { chatList_->updateGeometry(); });
     leftCol->addWidget(rail, 1);
     h->addLayout(leftCol);
+    if (mobile_) { self->hide(); rail->hide(); }        // на телефоне список чатов — обычный, с названиями (ниже)
 
     // ---- справа: поиск и папки сверху, под ними большая панель с перепиской
     auto *rightCol = new QVBoxLayout;
@@ -360,7 +365,8 @@ void MainWindow::buildChats() {
     top->setSpacing(8);
     auto *searchBox = new QFrame;      // «пилюля» с полем внутри: у самого поля Qt не умеет большое скругление
     searchBox->setObjectName("pillBox");
-    searchBox->setFixedSize(300, 40);
+    if (mobile_) { searchBox->setFixedHeight(40); searchBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); }
+    else searchBox->setFixedSize(300, 40);
     auto *sbl = new QHBoxLayout(searchBox);
     sbl->setContentsMargins(18, 0, 14, 0);
     search_ = new QLineEdit;
@@ -368,7 +374,14 @@ void MainWindow::buildChats() {
     search_->setPlaceholderText("/ поиск");
     search_->installEventFilter(this);
     sbl->addWidget(search_);
-    top->addWidget(searchBox);
+    if (mobile_) {                                   // меню (папки, настройки, профиль…) — кнопкой слева от поиска
+        menuBtn_ = new QPushButton;
+        menuBtn_->setObjectName("roundBtn");
+        menuBtn_->setIcon(Icons::icon("more", 20, Theme::text()));
+        connect(menuBtn_, &QPushButton::clicked, this, [this, menu] { menu->exec(menuBtn_->mapToGlobal(QPoint(0, menuBtn_->height()))); });
+        top->addWidget(menuBtn_);
+    }
+    top->addWidget(searchBox, 1);
     auto *newBtn = new QPushButton;
     newBtn->setObjectName("roundBtn");
     newBtn_ = newBtn;
@@ -434,13 +447,31 @@ void MainWindow::buildChats() {
     auto *panelLay = new QVBoxLayout(mainPanel);
     panelLay->setContentsMargins(0, 0, 0, 0);
     panelLay->setSpacing(0);
-    rightCol->addWidget(mainPanel, 1);
+    if (mobile_) {
+        mobPages_ = new QStackedWidget;
+        phoneList_ = new QListView;
+        phoneList_->setObjectName("phoneList");
+        phoneList_->setModel(proxy_);
+        phoneList_->setItemDelegate(new ChatDelegate(this));
+        phoneList_->setFrameShape(QFrame::NoFrame);
+        phoneList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        phoneList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        phoneList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        phoneList_->setStyleSheet("QListView { background: transparent; }");
+        phoneList_->viewport()->setAutoFillBackground(false);
+        phoneList_->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(phoneList_, &QListView::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
+        mobPages_->addWidget(phoneList_);
+        mobPages_->addWidget(mainPanel);
+        rightCol->addWidget(mobPages_, 1);
+    } else rightCol->addWidget(mainPanel, 1);
     h->addLayout(rightCol, 1);
     side_ = new SideColumn;                          // справа от переписки; пока закрыта — скрыта и места не занимает
     h->addWidget(side_);
     connect(side_, &SideColumn::closedColumn, this, [this] { shrinkBy(rightGrown_); rightGrown_ = 0; });
     chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
+    if (phoneList_) connect(phoneList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
     chatList_->viewport()->installEventFilter(this);
 
     // ---- справа: переписка
@@ -470,14 +501,22 @@ void MainWindow::buildChats() {
     auto *hdr = new QWidget;
     hdr->setObjectName("chatHeader");
     hdr->setAttribute(Qt::WA_StyledBackground, true);
-    hdr->setFixedHeight(80);
+    hdr->setFixedHeight(mobile_ ? 64 : 80);
     auto *hl = new QHBoxLayout(hdr);
-    hl->setContentsMargins(16, 14, 16, 8);
-    hl->setSpacing(10);
+    hl->setContentsMargins(mobile_ ? 8 : 16, mobile_ ? 8 : 14, mobile_ ? 8 : 16, 8);
+    hl->setSpacing(mobile_ ? 6 : 10);
+    if (mobile_) {                                   // «назад» к списку чатов
+        backBtn_ = new QPushButton;
+        backBtn_->setObjectName("icon");
+        backBtn_->setIcon(Icons::icon("back", 22, Theme::text()));
+        backBtn_->setIconSize(QSize(22, 22));
+        connect(backBtn_, &QPushButton::clicked, this, &MainWindow::mobileBack);
+        hl->addWidget(backBtn_);
+    }
     auto *pill = new QFrame;
     pill->setObjectName("hdrPill");
-    pill->setMinimumWidth(150);
-    pill->setMaximumWidth(380);                            // плашка с названием не растягивается на всю шапку
+    pill->setMinimumWidth(mobile_ ? 80 : 150);
+    pill->setMaximumWidth(mobile_ ? 16777215 : 380);                            // плашка с названием не растягивается на всю шапку
     pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *pillLay = new QHBoxLayout(pill);
     pillLay->setContentsMargins(10, 6, 22, 6);
@@ -530,6 +569,7 @@ void MainWindow::buildChats() {
     pinBar_ = new QPushButton;
     pinBar_->setObjectName("pinbar");
     pinBar_->setCursor(Qt::PointingHandCursor);
+    if (mobile_) pinBar_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     pinBar_->hide();
     pl->addWidget(pinBar_);
 
@@ -569,7 +609,7 @@ void MainWindow::buildChats() {
     bar->setObjectName("inputBar");
     bar->setAttribute(Qt::WA_StyledBackground, true);
     auto *bl = new QHBoxLayout(bar);
-    bl->setContentsMargins(16, 6, 16, 16);
+    bl->setContentsMargins(mobile_ ? 8 : 16, 6, mobile_ ? 8 : 16, mobile_ ? 8 : 16);
     auto *clip = new QPushButton;
     clipBtn_ = clip;
     clip->setObjectName("icon");
@@ -614,6 +654,7 @@ void MainWindow::buildChats() {
     pl->addWidget(bar);
     right_->addWidget(panel);
     panelLay->addWidget(right_);
+    if (mobile_) connect(right_, &QStackedWidget::currentChanged, this, [this](int i) { mobPages_->setCurrentIndex(i == 1 ? 1 : 0); });
 
     // ---- связи
     connect(chatList_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &cur) {
@@ -712,6 +753,19 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     return QMainWindow::eventFilter(o, e);
 }
 
+void MainWindow::mobileBack() {
+    if (!mobile_ || right_->currentIndex() == 0) return;
+    saveDraft();
+    s_->closeChat();
+    shownChat_ = 0;
+    right_->setCurrentIndex(0);
+}
+
+void MainWindow::keyPressEvent(QKeyEvent *e) {
+    if (mobile_ && (e->key() == Qt::Key_Back || e->key() == Qt::Key_Escape) && right_ && right_->currentIndex() == 1) { mobileBack(); return; }
+    QMainWindow::keyPressEvent(e);
+}
+
 int MainWindow::growFor(int w) {
     if (isMaximized() || isFullScreen()) return 0;
     const QRect av = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
@@ -733,6 +787,14 @@ void MainWindow::shrinkBy(int d) {
 void MainWindow::openProfile(qint64 chatId, qint64 userId) {
     // профиль выезжает справа колонкой (как панель своего профиля слева) — чат остаётся рабочим
     auto *d = new ProfileDialog(s_, chatId, userId);
+    if (mobile_) {
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        connect(d, &ProfileDialog::writeTo, this, [this, d](qint64 uid) { d->close(); s_->openUser(uid); });
+        connect(d, &ProfileDialog::openChat, this, [this, d](qint64 id) { d->close(); openChatId(id); });
+        connect(d, &ProfileDialog::openSettings, this, [this, d] { d->close(); openSettings(); });
+        d->showMaximized();
+        return;
+    }
     d->setEmbedded();
     connect(d, &ProfileDialog::writeTo, this, [this](qint64 uid) { s_->openUser(uid); });
     connect(d, &ProfileDialog::openChat, this, &MainWindow::openChatId);
@@ -1025,6 +1087,7 @@ void MainWindow::refreshButtonIcons() {
 
 void MainWindow::updateCallLabel() {
     if (!callLabel_ || !hdrTitle_ || !hdrSub_) return;
+    if (mobile_) { callLabel_->hide(); return; }
     const Session::CallInfo c = s_->call();
     if (!s_->currentChat() || c.chatId != s_->currentChat() || !c.active) { callLabel_->hide(); return; }
     // надпись короче, когда места мало (открыты панели слева и справа, узкое окно): иначе кнопка обрезается по краю
@@ -1216,7 +1279,8 @@ void MainWindow::runEmbedTest(const QString &dir) {
 }
 
 void MainWindow::chatMenu(const QPoint &pos) {
-    const QModelIndex i = chatList_->indexAt(pos);
+    auto *lv = qobject_cast<QListView *>(sender());
+    const QModelIndex i = (lv ? lv : chatList_)->indexAt(pos);
     if (!i.isValid()) return;
     const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
     QMenu menu;

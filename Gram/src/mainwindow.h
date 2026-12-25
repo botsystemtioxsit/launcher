@@ -33,7 +33,12 @@ protected:
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
     bool eventFilter(QObject *o, QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
 private:
+    QStackedWidget *mobPages_ = nullptr;         // телефон: страница 0 — список чатов, страница 1 — переписка
+    QListView *phoneList_ = nullptr;
+    QPushButton *backBtn_ = nullptr, *menuBtn_ = nullptr;
+    void mobileBack();
     class ChatFilter;
     Session *s_;
     class QSystemTrayIcon *tray_ = nullptr;     // всплывающие уведомления о новых сообщениях
