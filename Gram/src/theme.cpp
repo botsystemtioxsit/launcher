@@ -4,6 +4,8 @@
 #include <QHash>
 #include <QDateTime>
 #include <QFont>
+#include <QMenu>
+#include <QApplication>
 #include <QLocale>
 #include <QLinearGradient>
 #include <QPainter>
@@ -204,7 +206,7 @@ int Theme::fontPx() {
 
 QString Theme::styleSheet() {
     QString css = QString(R"(
-* { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; font-size: %FS%px; color: #F7F2FF; }
+* { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", "Segoe UI Symbol", "Cambria Math", "Segoe UI Emoji", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Color Emoji", sans-serif; font-size: %FS%px; color: #F7F2FF; }
 QMainWindow, QDialog { background: #12071F; }
 QWidget#side { background: rgba(255,255,255,0.04); border-right: 1px solid rgba(255,255,255,0.08); }
 QWidget#chatHeader { background: transparent; border: none; }
@@ -280,9 +282,15 @@ QScrollBar::handle:horizontal { background: rgba(255,255,255,0.16); border-radiu
 QScrollBar::handle:horizontal:hover { background: %ACC%; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: none; border: none; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; border: none; }
-QMenu { background: #1B0F2E; border: 1px solid #3B2A5C; padding: 4px; }
-QMenu::item { padding: 7px 22px; border-radius: 4px; }
-QMenu::item:selected { background: #3B2A5C; }
+QMenu { background: rgba(27,15,46,245); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 8px; }
+QMenu::item { padding: 8px 20px 8px 14px; margin: 1px 2px; border-radius: 10px; }
+QMenu::item:selected { background: rgba(255,255,255,0.12); }
+QMenu::item:disabled { color: #7C6BA0; }
+QMenu::icon { padding-left: 8px; }
+QMenu::separator { height: 1px; background: rgba(255,255,255,0.10); margin: 6px 10px; }
+QMessageBox, QInputDialog { background: #1B0F2E; }
+QMessageBox QLabel, QInputDialog QLabel { background: transparent; }
+QToolTip { background: #261640; color: #F7F2FF; border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 5px 8px; }
 QComboBox { background: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 6px 10px; }
 QComboBox QAbstractItemView { background: #1B0F2E; border: 1px solid #3B2A5C; selection-background-color: #3B2A5C; }
 QTabBar::tab { background: rgba(255,255,255,0.06); color: #B8A8D8; padding: 5px 13px; margin: 3px 2px; border-radius: 11px; }
@@ -430,3 +438,24 @@ void Theme::paintGhostBg(QPainter &p, const QRect &r) {
         p.setOpacity(1.0);
     }
 }
+
+// Меню (правый щелчок, «⋯», «Новый чат») — скруглённые, полупрозрачные, как остальной интерфейс: нужно убрать системную рамку и тень.
+namespace {
+class MenuStyler : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::Polish) {
+            if (auto *m = qobject_cast<QMenu *>(o)) {
+                if (!m->testAttribute(Qt::WA_TranslucentBackground)) {
+                    m->setWindowFlag(Qt::FramelessWindowHint, true);
+                    m->setWindowFlag(Qt::NoDropShadowWindowHint, true);
+                    m->setAttribute(Qt::WA_TranslucentBackground, true);
+                }
+            }
+        }
+        return false;
+    }
+};
+}
+void Theme::installMenuStyle(QApplication *app) { app->installEventFilter(new MenuStyler(app)); }

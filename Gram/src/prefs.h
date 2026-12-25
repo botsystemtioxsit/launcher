@@ -47,6 +47,8 @@ public:
     void setDeferRead(bool v);
     void setLight(bool v);
     void setSaveTraffic(bool v);
+    QString photoDir() const { return photoDir_; }         // куда копировать фото из переписки («» — не копировать)
+    void setPhotoDir(QString v);
     void setAccent(const QString &v);
     // темы: узор, градиент своих сообщений, свои цвета интерфейса (как «Создать тему» в Telegram)
     QString outColor2() const { return out2_; }        // второй цвет градиента своих сообщений («» — без градиента)
@@ -107,6 +109,7 @@ signals:
 private:
     explicit Prefs();
     static QString profile_;
+    QString photoDir_;
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
     bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
     QString accent_ = "gold", wall_ = "ghost", out_ = "accent", out2_, pattern_ = "none";

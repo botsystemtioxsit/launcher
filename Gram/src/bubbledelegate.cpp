@@ -56,7 +56,8 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
     L.senderH = (group_ && !m.out && !m.senderName.isEmpty()) ? QFontMetrics(nf).height() + 2 : 0;
     if (m.photoId) {
         const int pw = qMax(60, m.photoW), ph = qMax(60, m.photoH);
-        const double k = qMin(1.0, double(kMaxPhoto) / qMax(pw, ph));
+        const int availW = qMax(120, opt.rect.width() - 2 * kSide - 2 * kPad);      // узкое окно: картинка не шире поля переписки
+        const double k = qMin(qMin(1.0, double(kMaxPhoto) / qMax(pw, ph)), double(availW) / pw);
         L.imgW = int(pw * k);
         L.imgH = int(ph * k);
     }
@@ -78,7 +79,7 @@ BubbleDelegate::Layout BubbleDelegate::layoutFor(const QStyleOptionViewItem &opt
     const int timeW = fm.horizontalAdvance(tm) + 4;
     const int reactW = m.reactions.isEmpty() ? 0 : fm.horizontalAdvance(m.reactions) + 14;
     int w = qMax(qMax(tr.width(), L.imgW), qMax(timeW + reactW, L.senderH ? QFontMetrics(nf).horizontalAdvance(m.senderName) : 0));
-    L.w = w + 2 * kPad;
+    L.w = qMin(w + 2 * kPad, qMax(160, opt.rect.width() - 2 * kSide));
     L.h = L.senderH + (L.imgH ? L.imgH + kGap : 0) + (L.textH ? L.textH + kGap : 0) + fm.height() - 2 + 2 * kPad - 4;
     return L;
 }

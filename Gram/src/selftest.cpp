@@ -242,6 +242,17 @@ int runLogicSelfTest() {
         check(g.total == 7 && g.nft == 2, "подарки: всего 7, из них 2 NFT");
         check(g.names.size() == 3 && g.names[0] == "◆ Plush Pepe #12" && g.names[1] == "• Подарок" && g.names[2] == "◆ SnowGlobe", "подарки: названия и пометка NFT");
         check(ProfilePanel::giftSummary(QJsonObject()).total == 0, "подарки: пустой ответ не ломает");
+        {
+            const QJsonObject up{{"title", "Plush Pepe"}, {"number", 5}, {"model", QJsonObject{{"sticker", QJsonObject{{"format", QJsonObject{{"@type", "stickerFormatWebp"}}}, {"sticker", QJsonObject{{"id", 77}}}}}}},
+                                 {"backdrop", QJsonObject{{"colors", QJsonObject{{"center_color", 0x112233}, {"edge_color", 0x445566}}}}}};
+            const QJsonObject sampleT{{"gifts", QJsonArray{
+                QJsonObject{{"received_gift_id", "a"}, {"is_saved", false}, {"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"sticker", QJsonObject{{"format", QJsonObject{{"@type", "stickerFormatWebp"}}}, {"sticker", QJsonObject{{"id", 5}}}}}}}}}},
+                QJsonObject{{"received_gift_id", "b"}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", up}}}}}}};
+            const auto tl = ProfilePanel::giftTiles(sampleT);
+            check(tl.size() == 2 && tl[0].nft && tl[0].number == 5 && tl[0].fileId == 77 && tl[0].center == QColor(0x11, 0x22, 0x33), "плитки подарков: NFT первым, цвет фона и картинка");
+            check(!tl[1].nft && tl[1].fileId == 5 && !tl[1].saved && tl[1].receivedId == "a", "плитки подарков: обычный подарок, скрытый в профиле");
+            check(!ProfilePanel::rgbOf(QJsonValue("x")).isValid() && ProfilePanel::rgbOf(QJsonValue(0xFF0000)) == QColor(255, 0, 0), "цвет из числа Telegram");
+        }
         check(ProfilePanel::giftSummary(QJsonObject{{"gifts", QJsonArray{QJsonObject()}}}).total == 1, "подарки: без total_count считаем по списку");
         const QString b = ProfilePanel::birthdayLine(QJsonObject{{"day", 1}, {"month", 1}, {"year", 1990}});
         check(b.startsWith("1.01.1990 (") && (b.endsWith(" год)") || b.endsWith(" года)") || b.endsWith(" лет)")), "день рождения с возрастом");

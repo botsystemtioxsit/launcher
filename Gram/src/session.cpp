@@ -219,6 +219,24 @@ void Session::handle(const QJsonObject &o) {
             const QJsonValue nm = f.value("name");
             fi.name = nm.isString() ? nm.toString() : nm.toObject().value("text").toObject().value("text").toString();
             if (fi.name.isEmpty()) fi.name = f.value("title").toString();
+            if (nm.isObject()) {                                   // эмодзи Premium в названии папки: берём картинку вместо знака
+                const QJsonObject ft = nm.toObject().value("text").toObject();
+                QVector<qint64> want;
+                for (const QJsonValue &ev : ft.value("entities").toArray()) {
+                    const QJsonObject eo = ev.toObject(), ty = eo.value("type").toObject();
+                    if (ty.value("@type").toString() != "textEntityTypeCustomEmoji") continue;
+                    const qint64 cid = i64(ty.value("custom_emoji_id"));
+                    if (!cid) continue;
+                    if (!fi.emojiId) {
+                        fi.emojiId = cid;
+                        QString cleaned = fi.name;
+                        cleaned.remove(eo.value("offset").toInt(), eo.value("length").toInt());
+                        fi.name = cleaned.trimmed();
+                    }
+                    want.append(cid);
+                }
+                if (!want.isEmpty()) wantCustomEmoji(want);
+            }
             folders.push_back(fi);
         }
         emit foldersChanged();
@@ -486,6 +504,14 @@ void Session::fileUpdated(const QJsonObject &file) {
     if (path.isEmpty()) return;
     filePaths_[id] = path;
     downloading_.remove(id);
+    if (msgPhotoFiles_.contains(id) && !Prefs::i().photoDir().isEmpty()) {          // копия в папку, выбранную в настройках
+        QDir dir(Prefs::i().photoDir());
+        if (dir.exists()) {
+            const QString ext = QFileInfo(path).suffix().isEmpty() ? QStringLiteral("jpg") : QFileInfo(path).suffix();
+            const QString dst = dir.filePath(QString("GhostShellGram-%1.%2").arg(id).arg(ext));
+            if (!QFile::exists(dst)) QFile::copy(path, dst);
+        }
+    }
     if (emojiFile_.contains(id)) { EmojiCache::set(emojiFile_.take(id), path); emit emojiReady(); return; }
     if (userPhotoFile_.contains(id)) {
         const qint64 uid = userPhotoFile_.value(id);
@@ -589,6 +615,7 @@ QString Session::describe(const QJsonObject &c, MsgInfo *into) {
             into->photoH = pick.value("height").toInt();
             const bool fetch = !Prefs::i().saveTraffic();
             wantFile(pick.value("photo").toObject(), &into->photoId, &into->photoPath, fetch);
+            if (into->photoId) msgPhotoFiles_.insert(into->photoId);
             into->photoManual = !fetch && into->photoPath.isEmpty();
         }
         return caption.isEmpty() ? QStringLiteral("🖼 Фото") : caption;

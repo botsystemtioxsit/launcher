@@ -30,6 +30,7 @@ Prefs::Prefs() {
     defer_ = st.value("defer", false).toBool();
     light_ = st.value("light", false).toBool();
     save_ = st.value("saveTraffic", false).toBool();
+    photoDir_ = st.value("photoDir", "").toString();
     accent_ = st.value("accent", "gold").toString();
     if (accent_ != "gold" && accent_ != "violet" && accent_ != "green" && accent_ != "red" && !isHexColor(accent_)) accent_ = "gold";
     wall_ = st.value("wall", "ghost").toString();
@@ -71,6 +72,7 @@ void Prefs::save() {
     st.setValue("defer", defer_);
     st.setValue("light", light_);
     st.setValue("saveTraffic", save_);
+    st.setValue("photoDir", photoDir_);
     st.setValue("accent", accent_);
     st.setValue("wall", wall_);
     st.setValue("wallDim", wallDim_);
@@ -105,6 +107,7 @@ SETTER(setGhost, ghost_, bool)
 SETTER(setDeferRead, defer_, bool)
 SETTER(setLight, light_, bool)
 SETTER(setSaveTraffic, save_, bool)
+SETTER(setPhotoDir, photoDir_, QString)
 SETTER(setBubbles, bubbles_, int)
 SETTER(setTextPx, textPx_, int)
 SETTER(setRadius, radius_, int)

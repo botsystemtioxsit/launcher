@@ -24,6 +24,7 @@ void paintPattern(QPainter &p, const QRect &r); // узор из настрое�
 bool paintWallKey(QPainter &p, const QRect &r, const QString &key, int dim);   // фон переписки по названию; false — «Призрак» (рисует сама страница)
 void paintWall(QPainter &p, const QRect &r);    // фон переписки из настроек
 QColor accentHover();
+void installMenuStyle(class QApplication *app);       // скруглённые меню без системной рамки
 QColor onAccent();                              // цвет текста на акценте
 int fontPx();
 inline QColor purple() { return QColor("#8B5CF6"); }

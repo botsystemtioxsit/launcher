@@ -48,6 +48,9 @@ private:
     QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой (когда панель профиля скрыта)
     class SideColumn *side_ = nullptr;          // профиль чата/канала/бота/человека: выдвигается справа
     QPushButton *clipBtn_ = nullptr, *replyX_ = nullptr, *newBtn_ = nullptr;
+    int growFor(int w);                          // окно не развёрнуто — расширить его на ширину колонки (если есть место на экране), чтобы колонка не обрезалась
+    void shrinkBy(int d);
+    int leftGrown_ = 0, rightGrown_ = 0;
     void refreshButtonIcons();                  // значки кнопок (вместо смайликов), перекрашиваются вместе с темой
     QWidget *selfAv_ = nullptr;                 // аватар с шестерёнкой слева: прячется, пока открыта панель профиля
     class ProfileDrawer *drawer_ = nullptr;     // панель профиля: колонка, выезжает слева по нажатию на аватар (макет владельца)
