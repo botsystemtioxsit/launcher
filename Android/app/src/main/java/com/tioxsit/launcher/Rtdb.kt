@@ -50,9 +50,15 @@ object Rtdb {
             if (status.isNullOrEmpty()) "active" else cut(status, 20), cut(pid, 24))
     }
 
+    // Почты лежат в «сейфе» Worker'а (напрямую через базу они не читаются — правила закрыты): спрашиваем только Worker.
     fun findAccountByEmail(email: String): String? {
-        val id = scalar("emailLogins/" + java.net.URLEncoder.encode(emailToKey(email), "UTF-8"))
-        return if (id != null && Net.SAFE_ID.matches(id)) id else null
+        val res = try {
+            JSONObject(Net.send("POST", "$GATEWAY/email/lookup", JSONObject().put("email", email.trim()).toString()))
+        } catch (e: Exception) {
+            throw IllegalStateException("Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.")
+        }
+        val id = if (res.isNull("telegramId")) null else res.optString("telegramId", "")
+        return if (!id.isNullOrEmpty() && Net.SAFE_ID.matches(id)) id else null
     }
 
     fun createLoginRequest(targetId: String): String {

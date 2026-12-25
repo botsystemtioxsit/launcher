@@ -93,8 +93,8 @@ static class Rtdb
             string.IsNullOrEmpty(status.Result) ? "active" : Cut(status.Result, 20), Cut(pid.Result, 24));
     }
 
-    // Поиск аккаунта по почте. Почты в базе лежат зашифрованными («сейф»), поэтому сначала спрашиваем Worker (/email/lookup);
-    // если он не ответил (сеть, сбой) — по-старому, напрямую через базу, чтобы вход не ломался.
+    // Поиск аккаунта по почте. Почты лежат в «сейфе» Worker'а (зашифрованы), напрямую через базу они больше не читаются
+    // (правила закрыты), поэтому спрашиваем только Worker (/email/lookup); не ответил — понятная ошибка.
     public static async Task<string?> FindAccountByEmail(string email, CancellationToken ct = default)
     {
         try
@@ -114,9 +114,8 @@ static class Rtdb
         }
         catch (InvalidOperationException) { throw; }
         catch (OperationCanceledException) { throw; }
-        catch { /* Worker недоступен — запасной путь ниже */ }
-        var id = await GetScalar($"emailLogins/{Uri.EscapeDataString(EmailToKey(email))}", ct);
-        return id != null && Net.SafeId.IsMatch(id) ? id : null;
+        catch { /* Worker недоступен — ошибка ниже */ }
+        throw new InvalidOperationException("Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз.");
     }
 
     public static async Task<string> CreateLoginRequest(string targetId, CancellationToken ct = default)
