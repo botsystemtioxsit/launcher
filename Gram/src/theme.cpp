@@ -42,14 +42,22 @@ bool Theme::paintWallKey(QPainter &p, const QRect &r, const QString &w, int dim)
     };
     if (w.startsWith("img:")) {
         QPixmap pm;
-        const QString key = "gwall:" + w + ":" + QString::number(r.width()) + "x" + QString::number(r.height());
+        const int blur = Prefs::i().wallBlur();
+        const QString key = "gwall:" + w + ":" + QString::number(r.width()) + "x" + QString::number(r.height()) + ":" + QString::number(blur);
         if (!QPixmapCache::find(key, &pm)) {
             const QPixmap src(w.mid(4));
             if (!src.isNull()) pm = src.scaled(r.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+            if (!pm.isNull() && blur > 0) {      // размытие: уменьшили и растянули обратно (дёшево и достаточно похоже)
+                const double f = qMax(0.03, 1.0 - blur / 100.0 * 0.97);
+                pm = pm.scaled(pm.size() * f, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(pm.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
             if (!pm.isNull()) QPixmapCache::insert(key, pm);
         }
         if (pm.isNull()) p.fillRect(r, QColor("#15111D"));
         else p.drawPixmap(r, pm, QRect((pm.width() - r.width()) / 2, (pm.height() - r.height()) / 2, r.width(), r.height()));
+    } else if (Prefs::isGradKey(w)) {
+        const QStringList c = w.mid(5).split(',');
+        grad(QColor(c[0]), QColor(c[1]));
     } else if (w == "night") grad(QColor("#0B0716"), QColor("#1E1238"));
     else if (w == "dusk") grad(QColor("#1C0F36"), QColor("#58285E"));
     else if (w == "forest") grad(QColor("#06130D"), QColor("#14402B"));

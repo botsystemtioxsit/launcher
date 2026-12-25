@@ -25,6 +25,7 @@ public:
     QString accent() const { return accent_; }         // gold | violet | green | red или свой цвет «#RRGGBB»
     QString wall() const { return wall_; }             // фон переписки: ghost | night | dusk | forest | ocean | mono | «#RRGGBB» | «img:путь»
     int wallDim() const { return wallDim_; }           // затемнение фона 0–80 %
+    int wallBlur() const { return wallBlur_; }         // размытие картинки-фона 0–100 %
     QString outColor() const { return out_; }          // цвет своих сообщений: accent | violet | green | blue | pink | «#RRGGBB»
     int bubbles() const { return bubbles_; }           // 0 стекло, 1 сплошные, 2 плоские
     int fontSize() const { return font_; }             // 0 мелкий, 1 обычный, 2 крупный
@@ -46,8 +47,10 @@ public:
     void setAccent(const QString &v);
     void setWall(const QString &v);
     void setWallDim(int v);
+    void setWallBlur(int v);
     void setOutColor(const QString &v);
     static bool isHexColor(const QString &v);
+    static bool isGradKey(const QString &v);
     void setBubbles(int v);
     void setFontSize(int v);
     void setTextPx(int v);
@@ -89,7 +92,7 @@ private:
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
     bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
     QString accent_ = "gold", wall_ = "ghost", out_ = "accent";
-    int wallDim_ = 0, round_ = 100;
+    int wallDim_ = 0, wallBlur_ = 0, round_ = 100;
     int bubbles_ = 0, font_ = 1, bg_ = 0, density_ = 0, textPx_ = 0, radius_ = 14;
     QSet<qint64> hidden_;
     QString group() const;

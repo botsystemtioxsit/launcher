@@ -33,8 +33,9 @@ Prefs::Prefs() {
     if (accent_ != "gold" && accent_ != "violet" && accent_ != "green" && accent_ != "red" && !isHexColor(accent_)) accent_ = "gold";
     wall_ = st.value("wall", "ghost").toString();
     static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
-    if (!walls.contains(wall_) && !isHexColor(wall_) && !wall_.startsWith("img:")) wall_ = "ghost";
+    if (!walls.contains(wall_) && !isHexColor(wall_) && !wall_.startsWith("img:") && !isGradKey(wall_)) wall_ = "ghost";
     wallDim_ = qBound(0, st.value("wallDim", 0).toInt(), 80);
+    wallBlur_ = qBound(0, st.value("wallBlur", 0).toInt(), 100);
     out_ = st.value("outColor", "accent").toString();
     static const QStringList outs = {"accent", "violet", "green", "blue", "pink"};
     if (!outs.contains(out_) && !isHexColor(out_)) out_ = "accent";
@@ -62,6 +63,7 @@ void Prefs::save() {
     st.setValue("accent", accent_);
     st.setValue("wall", wall_);
     st.setValue("wallDim", wallDim_);
+    st.setValue("wallBlur", wallBlur_);
     st.setValue("outColor", out_);
     st.setValue("bubbles", bubbles_);
     st.setValue("font", font_);
@@ -89,6 +91,7 @@ SETTER(setBubbles, bubbles_, int)
 SETTER(setTextPx, textPx_, int)
 SETTER(setRadius, radius_, int)
 SETTER(setRound, round_, int)
+SETTER(setWallBlur, wallBlur_, int)
 SETTER(setFontSize, font_, int)
 SETTER(setBg, bg_, int)
 SETTER(setDensity, density_, int)
@@ -101,6 +104,12 @@ bool Prefs::isHexColor(const QString &v) {
     return v.size() == 7 && v[0] == '#' && QColor(v).isValid();
 }
 
+bool Prefs::isGradKey(const QString &v) {       // «grad:#RRGGBB,#RRGGBB» — градиент из двух своих цветов
+    if (!v.startsWith("grad:")) return false;
+    const QStringList c = v.mid(5).split(',');
+    return c.size() == 2 && isHexColor(c[0]) && isHexColor(c[1]);
+}
+
 void Prefs::setAccent(const QString &v) {
     if (v == accent_ || (v != "gold" && v != "violet" && v != "green" && v != "red" && !isHexColor(v))) return;
     accent_ = v;
@@ -110,7 +119,7 @@ void Prefs::setAccent(const QString &v) {
 
 void Prefs::setWall(const QString &v) {
     static const QStringList walls = {"ghost", "night", "dusk", "forest", "ocean", "mono"};
-    if (v == wall_ || (!walls.contains(v) && !isHexColor(v) && !(v.startsWith("img:") && v.size() > 4))) return;
+    if (v == wall_ || (!walls.contains(v) && !isHexColor(v) && !isGradKey(v) && !(v.startsWith("img:") && v.size() > 4))) return;
     wall_ = v;
     save();
     emit changed();

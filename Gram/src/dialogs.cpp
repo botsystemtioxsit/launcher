@@ -818,15 +818,30 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
             const QString dst = dir + "/chat-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + "." + QFileInfo(f).suffix().toLower();
             if (QFile::copy(f, dst)) Prefs::i().setWall("img:" + dst);
         });
+        auto *gr = new QPushButton("Градиент…");
+        gr->setObjectName("seg");
+        connect(gr, &QPushButton::clicked, this, [this] {
+            const QColor a = QColorDialog::getColor(QColor("#3A1A78"), this, "Градиент: первый цвет (сверху слева)");
+            if (!a.isValid()) return;
+            const QColor b = QColorDialog::getColor(QColor("#12071F"), this, "Градиент: второй цвет (снизу справа)");
+            if (b.isValid()) Prefs::i().setWall("grad:" + a.name() + "," + b.name());
+        });
         bh->addWidget(col);
+        bh->addWidget(gr);
         bh->addWidget(img);
-        in->addWidget(settingRow("Свой фон", "Цвет или своя картинка (копируется в папку программы)", btns));
+        in->addWidget(settingRow("Свой фон", "Свой цвет, градиент из двух цветов или картинка из файла (копируется в папку программы)", btns));
         auto *dim = new QSlider(Qt::Horizontal);
         dim->setRange(0, 80);
         dim->setValue(P.wallDim());
         dim->setMinimumWidth(190);
         connect(dim, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallDim(v); });
         in->addWidget(settingRow("Затемнение фона", "Чтобы текст читался на ярких картинках", dim));
+        auto *blur = new QSlider(Qt::Horizontal);
+        blur->setRange(0, 100);
+        blur->setValue(P.wallBlur());
+        blur->setMinimumWidth(190);
+        connect(blur, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallBlur(v); });
+        in->addWidget(settingRow("Размытие картинки", "Как «Размыть фон» в Telegram: картинка остаётся, но не мешает читать", blur));
     }
     in->addWidget(settingRow("Пузыри сообщений", QString(), segmented({"Стекло", "Сплошные", "Плоские"}, P.bubbles(), [](int i) { Prefs::i().setBubbles(i); })));
     in->addWidget(settingRow("Размер текста", QString(), segmented({"Мелкий", "Обычный", "Крупный"}, P.fontSize(), [](int i) { Prefs::i().setFontSize(i); })));

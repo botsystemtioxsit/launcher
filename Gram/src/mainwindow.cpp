@@ -1008,7 +1008,8 @@ void MainWindow::runShots(const QString &dir) {
     auto shot = [this, dir](const QString &name) { grab().save(dir + "/" + name); printf("снимок %s\n", qPrintable(name)); fflush(stdout); };
     connect(t, &QTimer::timeout, this, [=] {
         switch ((*step)++) {
-        case 0: shot("1-phone.png"); login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); break;
+        case 0: Prefs::i().setRound(100); Prefs::i().setWall("ghost"); Prefs::i().setWallDim(0); Prefs::i().setWallBlur(0); Prefs::i().setOutColor("accent"); Prefs::i().setAccent("gold");   // снимки не зависят от прежних настроек
+            shot("1-phone.png"); login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); break;
         case 1: shot("2-code.png"); login_->code->setText("00000"); login_->codeBtn->click(); break;
         case 2: shot("3-wrong-code.png"); login_->code->setText("11111"); login_->codeBtn->click(); break;
         case 3: shot("4-password.png"); login_->pass->setText("pass"); login_->passBtn->click(); break;
@@ -1108,7 +1109,7 @@ void MainWindow::runShots(const QString &dir) {
                 wp.end();
                 const QString f = dir + "/mock-wall.png";
                 wi.save(f);
-                Prefs::i().setAccent("#FF6B9D"); Prefs::i().setOutColor("blue"); Prefs::i().setWall("img:" + f); Prefs::i().setWallDim(30);
+                Prefs::i().setAccent("#FF6B9D"); Prefs::i().setOutColor("blue"); Prefs::i().setWall("img:" + f); Prefs::i().setWallDim(30); Prefs::i().setWallBlur(45);
                 resize(1100, 720);
             }
             break;
