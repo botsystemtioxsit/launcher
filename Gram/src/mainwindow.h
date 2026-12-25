@@ -27,6 +27,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     MainWindow(Session *session, const QString &startError);
+    ~MainWindow() override;
     void runShots(const QString &dir);          // проверка вида: снимки окна (ключ --shots)
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -38,6 +39,15 @@ private:
     class QSystemTrayIcon *tray_ = nullptr;     // всплывающие уведомления о новых сообщениях
     void onIncoming(qint64 chat, const QString &title, const QString &text, bool muted);
     QStackedWidget *root_;
+    class TabStrip *tabs_ = nullptr;            // вкладки сверху: «Чаты», закреплённые чаты и окна
+    QStackedWidget *pages_ = nullptr;           // 0 — главный экран, дальше окна из вкладок
+    void openInTab(QWidget *w, const QString &title);
+    void openChatTab(qint64 chatId);
+    void closeTabAt(int i);
+    void tearOffTab(int i, const QPoint &globalPos);
+    void syncTabToChat(qint64 chatId);
+    qint64 railPressChat_ = 0;                  // чат под нажатой кнопкой мыши в ленте (для перетаскивания во вкладки)
+    QPoint railPressPos_;
     LoginWidget *login_;
     QWidget *chatsPage_;
     QListView *chatList_, *msgView_;

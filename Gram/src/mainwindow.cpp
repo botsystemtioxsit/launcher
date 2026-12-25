@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include "tabs.h"
+#include <QDrag>
+#include <QMimeData>
 #include <QScreen>
 #include "dialogs.h"
 #include "emoji.h"
@@ -151,7 +154,33 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     resize(1100, 720);
     setMinimumSize(760, 480);
     root_ = new QStackedWidget;
-    setCentralWidget(root_);
+    {   // вверху вкладки, как в браузере; под ними — главный экран (0) и окна из вкладок
+        auto *shell = new QWidget;
+        auto *sl = new QVBoxLayout(shell);
+        sl->setContentsMargins(0, 0, 0, 0);
+        sl->setSpacing(0);
+        tabs_ = new TabStrip;
+        tabs_->addTab(Icons::icon("chat", 14, Theme::muted()), "Чаты");
+        tabs_->setTabToolTip(0, "Главный экран. Перетащите кружок чата вверх, на вкладки, чтобы закрепить чат вкладкой");
+        tabs_->hide();
+        sl->addWidget(tabs_);
+        pages_ = new QStackedWidget;
+        pages_->addWidget(root_);
+        sl->addWidget(pages_, 1);
+        setCentralWidget(shell);
+        g_openTab = [this](QWidget *w, const QString &t) { openInTab(w, t); };
+        connect(tabs_, &QTabBar::currentChanged, this, [this](int i) {
+            if (i < 0) return;
+            const QVariant d = tabs_->tabData(i);
+            if (QWidget *w = TabStrip::pageOf(d)) { pages_->setCurrentWidget(w); return; }
+            pages_->setCurrentIndex(0);
+            if (const qint64 id = TabStrip::chatOf(d)) openChatId(id);
+        });
+        connect(tabs_, &TabStrip::closeRequested, this, [this](int i) { closeTabAt(i); });
+        connect(tabs_, &TabStrip::tearOff, this, [this](int i, const QPoint &p) { tearOffTab(i, p); });
+        connect(tabs_, &TabStrip::chatDropped, this, [this](qint64 id) { openChatTab(id); });
+        connect(root_, &QStackedWidget::currentChanged, this, [this] { tabs_->setVisible(root_->currentWidget() == chatsPage_); });
+    }
     login_ = new LoginWidget;
     root_->addWidget(login_);
     buildChats();
@@ -383,6 +412,7 @@ void MainWindow::buildChats() {
     connect(side_, &SideColumn::closedColumn, this, [this] { shrinkBy(rightGrown_); rightGrown_ = 0; });
     chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
+    chatList_->viewport()->installEventFilter(this);
 
     // ---- справа: переписка
     right_ = new QStackedWidget;
@@ -609,6 +639,29 @@ void MainWindow::buildChats() {
 }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if (chatList_ && o == chatList_->viewport()) {      // кружок чата можно потянуть вверх на вкладки; средняя кнопка — сразу во вкладку
+        if (e->type() == QEvent::MouseButtonPress) {
+            auto *me = static_cast<QMouseEvent *>(e);
+            const QModelIndex ix = chatList_->indexAt(me->pos());
+            railPressChat_ = (me->button() == Qt::LeftButton && ix.isValid()) ? ix.data(ChatModel::InfoRole).value<ChatInfo>().id : 0;
+            railPressPos_ = me->pos();
+            if (me->button() == Qt::MiddleButton && ix.isValid()) { openChatTab(ix.data(ChatModel::InfoRole).value<ChatInfo>().id); return true; }
+        } else if (e->type() == QEvent::MouseMove && railPressChat_) {
+            auto *me = static_cast<QMouseEvent *>(e);
+            if ((me->buttons() & Qt::LeftButton) && (me->pos() - railPressPos_).manhattanLength() > QApplication::startDragDistance() + 6) {
+                const qint64 id = railPressChat_;
+                railPressChat_ = 0;
+                const ChatInfo *c = s_->chats.find(id);
+                auto *drag = new QDrag(chatList_);
+                auto *mime = new QMimeData;
+                mime->setData("application/x-gsg-chat", QByteArray::number(id));
+                drag->setMimeData(mime);
+                if (c) drag->setPixmap(Theme::avatar(c->title, c->id, 44, QPixmap(), false));
+                drag->exec(Qt::CopyAction);
+                return true;
+            }
+        } else if (e->type() == QEvent::MouseButtonRelease) railPressChat_ = 0;
+    }
     if (hdrTitle_ && o == hdrTitle_ && e->type() == QEvent::Resize && s_->currentChat()) QTimer::singleShot(0, this, [this] { if (s_->currentChat()) updateHeader(s_->currentChat()); });
     if (callLabel_ && (o == right_ || o == callLabel_->parentWidget()) && e->type() == QEvent::Resize) updateCallLabel();      // места стало больше/меньше — подпись кнопки «голосовой чат» короче/длиннее
     if ((o == search_ || o == input_) && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) {      // рамка «пилюли» светится акцентом, пока в ней печатают
@@ -687,6 +740,7 @@ void MainWindow::openChatId(qint64 id) {
     bubbles_->setGroup(c->kind == "group" || c->kind == "channel");
     typingText_.clear();
     updateHeader(id);
+    syncTabToChat(id);
     right_->setCurrentIndex(1);
     pinBar_->hide();
     shownChat_ = id;
@@ -769,6 +823,81 @@ void MainWindow::editProxy() {
 void MainWindow::openRow(int row) {
     const QModelIndex i = proxy_->index(row, 0);
     chatList_->setCurrentIndex(i);
+}
+
+MainWindow::~MainWindow() { g_openTab = nullptr; }
+
+// ---- вкладки сверху ----
+void MainWindow::openInTab(QWidget *w, const QString &title) {
+    if (!w) return;
+    const int old = tabs_->indexOfPage(w);
+    if (old > 0) { tabs_->setCurrentIndex(old); return; }
+    w->setParent(nullptr);
+    w->setWindowFlags(Qt::Widget);
+    pages_->addWidget(w);
+    const int i = tabs_->addPageTab(w, title);
+    if (auto *dlg = qobject_cast<QDialog *>(w))
+        connect(dlg, &QDialog::finished, this, [this, w] { const int k = tabs_->indexOfPage(w); if (k > 0) closeTabAt(k); });
+    connect(w, &QObject::destroyed, this, [this, w] {
+        const int k = tabs_->indexOfPage(w);
+        if (k > 0) { QSignalBlocker b(tabs_); tabs_->removeTab(k); tabs_->setCurrentIndex(0); pages_->setCurrentIndex(0); }
+    });
+    w->show();
+    tabs_->setCurrentIndex(i);
+}
+
+void MainWindow::openChatTab(qint64 chatId) {
+    const ChatInfo *c = s_->chats.find(chatId);
+    if (!c) return;
+    int i = tabs_->indexOfChat(chatId);
+    if (i < 0) i = tabs_->addChatTab(chatId, c->title);
+    tabs_->setCurrentIndex(i);
+}
+
+void MainWindow::closeTabAt(int i) {
+    if (i <= 0 || i >= tabs_->count()) return;
+    const QVariant d = tabs_->tabData(i);
+    QWidget *w = TabStrip::pageOf(d);
+    const bool wasCurrent = tabs_->currentIndex() == i;
+    {
+        QSignalBlocker b(tabs_);
+        tabs_->removeTab(i);
+        if (w) {
+            QObject::disconnect(w, &QObject::destroyed, this, nullptr);
+            pages_->removeWidget(w);
+            w->hide();
+            if (!w->testAttribute(Qt::WA_DeleteOnClose)) w->deleteLater(); else w->deleteLater();
+        }
+    }
+    if (wasCurrent) { tabs_->setCurrentIndex(0); pages_->setCurrentIndex(0); }
+}
+
+void MainWindow::tearOffTab(int i, const QPoint &globalPos) {
+    QWidget *w = TabStrip::pageOf(tabs_->tabData(i));
+    if (!w) return;
+    const QString title = tabs_->tabText(i);
+    {
+        QSignalBlocker b(tabs_);
+        QObject::disconnect(w, &QObject::destroyed, this, nullptr);
+        if (auto *dlg = qobject_cast<QDialog *>(w)) QObject::disconnect(dlg, &QDialog::finished, this, nullptr);
+        tabs_->removeTab(i);
+        pages_->removeWidget(w);
+    }
+    tabs_->setCurrentIndex(0);
+    pages_->setCurrentIndex(0);
+    auto *host = new FloatHost(w, title);
+    connect(host, &FloatHost::dockBack, this, [this](QWidget *c, const QString &t) { openInTab(c, t); });
+    host->move(globalPos - QPoint(host->width() / 2, 14));
+    host->show();
+    host->raise();
+}
+
+// Вкладка чата подсвечивается, когда открыт её чат; иначе горит «Чаты».
+void MainWindow::syncTabToChat(qint64 chatId) {
+    if (!tabs_ || pages_->currentIndex() != 0) return;
+    const int k = tabs_->indexOfChat(chatId);
+    QSignalBlocker b(tabs_);
+    tabs_->setCurrentIndex(k > 0 ? k : 0);
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
@@ -966,6 +1095,8 @@ void MainWindow::chatMenu(const QPoint &pos) {
     if (!i.isValid()) return;
     const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
     QMenu menu;
+    QAction *tabA = menu.addAction("Открыть во вкладке");
+    menu.addSeparator();
     QAction *pinA = menu.addAction(c.pinned ? "Открепить" : "Закрепить");
     QAction *muteA = menu.addAction(c.muted ? "Включить звук" : "Заглушить");
     QAction *unreadA = menu.addAction(c.unread > 0 ? "Отметить прочитанным" : "Отметить непрочитанным");
@@ -978,6 +1109,7 @@ void MainWindow::chatMenu(const QPoint &pos) {
     if (Prefs::i().isHidden(c.id)) unhide = menu.addAction("Вернуть из скрытых");
     else hide = menu.addAction("Скрыть чат (по коду)");
     QAction *chosen = menu.exec(chatList_->viewport()->mapToGlobal(pos));
+    if (chosen && chosen == tabA) { openChatTab(c.id); return; }
     if (!chosen) return;
     if (chosen == pinA) { s_->setChatPinned(c.id, !c.pinned); return; }
     if (chosen == muteA) { s_->setChatMuted(c.id, !c.muted); return; }
@@ -1186,8 +1318,12 @@ void MainWindow::runShots(const QString &dir) {
                         QEventLoop w2;
                         QTimer::singleShot(900, &w2, &QEventLoop::quit);
                         w2.exec();
-                        for (QWidget *tw : QApplication::topLevelWidgets())
-                            if (tw != this && tw->isVisible() && tw->windowTitle() == "Подарки") {
+                        QList<QWidget *> panels;
+                        for (QWidget *pg : pages_->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+                            if (pg != root_ && pg->windowTitle() == "Подарки") panels << pg;
+                        shot("6d0-tabs.png");
+                        for (QWidget *tw : panels)
+                            {
                                 tw->grab().save(dir + "/6d-gifts-all.png");
                                 printf("снимок 6d-gifts-all.png\n");
                                 for (QWidget *c : tw->findChildren<QWidget *>())          // нажатие на первую плитку — окно подарка
@@ -1199,13 +1335,25 @@ void MainWindow::runShots(const QString &dir) {
                                 QEventLoop w3;
                                 QTimer::singleShot(900, &w3, &QEventLoop::quit);
                                 w3.exec();
-                                for (QWidget *g : QApplication::topLevelWidgets())
-                                    if (g->isVisible() && g->windowTitle() == "Подарок") { g->grab().save(dir + "/6e-gift-detail.png"); printf("снимок 6e-gift-detail.png\n"); g->close(); }
-                                tw->close();
+                                shot("6e-gift-detail.png");
+                                for (QWidget *g : pages_->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+                                    if (g != root_ && g->windowTitle() == "Подарок") qobject_cast<QDialog *>(g)->accept();
+                                if (auto *dd = qobject_cast<QDialog *>(tw)) dd->accept();
                             }
                     }
                 }
                 toggleProfileDrawer(false);
+                {   // чат во вкладке
+                    const ChatInfo *c0 = s_->chats.find(2);
+                    if (c0) {
+                        openChatTab(2);
+                        QEventLoop w4;
+                        QTimer::singleShot(500, &w4, &QEventLoop::quit);
+                        w4.exec();
+                        shot("6f-chat-tab.png");
+                        closeTabAt(tabs_->indexOfChat(2));
+                    }
+                }
                 {
                     QEventLoop wait;
                     QTimer::singleShot(400, &wait, &QEventLoop::quit);
