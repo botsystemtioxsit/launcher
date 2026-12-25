@@ -46,7 +46,7 @@ private:
     QPushButton *ghostBtn_, *readBtn_, *pinBtn_, *noteBtn_, *laterBtn_, *relockBtn_;
     QPushButton *callLabel_;                    // большая кнопка «Войти в голосовой чат» (видна, когда в чате идёт видеочат)
     QWidget *selfBtn_ = nullptr;                // ваш аватар с шестерёнкой (когда панель профиля скрыта)
-    class ProfileDrawer *drawer_ = nullptr;     // панель профиля: выезжает слева по нажатию на аватар (макет владельца)
+    class ProfileDrawer *drawer_ = nullptr;     // панель профиля: колонка, выезжает слева по нажатию на аватар (макет владельца)
     void toggleProfileDrawer(bool open);
     QListView *searchPop_ = nullptr;            // результаты поиска с названиями
     ChatFilter *searchProxy_ = nullptr;

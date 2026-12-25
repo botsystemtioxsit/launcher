@@ -47,27 +47,25 @@ private:
     void paintNickText();
 };
 
-// Выезжающая слева панель: ProfilePanel в прокручиваемой плашке поверх чатов; закрывается щелчком мимо, Esc или повторным
-// нажатием на аватар. Родитель — страница чатов; размер по родителю задаёт MainWindow (событие Resize).
+// Выезжающая слева панель: колонка в самом экране (слева от аватара и ленты чатов). Нажатие на аватар выдвигает её с левого края,
+// остальные части экрана сдвигаются вправо; затемнения нет, и с панелью, и с чатами можно работать одновременно.
 class ProfileDrawer : public QWidget {
     Q_OBJECT
 public:
-    ProfileDrawer(Session *s, QWidget *page);
+    explicit ProfileDrawer(Session *s, QWidget *parent = nullptr);
     ProfilePanel *panel() const { return panel_; }
     bool isOpen() const { return open_; }
     void setOpen(bool on, bool animate = true);
-    void relayout();                                // после смены размера страницы
 signals:
     void closed();
 protected:
     void paintEvent(QPaintEvent *) override;
-    void mousePressEvent(QMouseEvent *e) override;
-    void keyPressEvent(QKeyEvent *e) override;
+    void resizeEvent(QResizeEvent *) override;
 private:
     ProfilePanel *panel_;
     QScrollArea *scroll_;
     QVariantAnimation *anim_;
     bool open_ = false;
-    double t_ = 0;                                  // 0 — спрятана, 1 — выехала
+    double t_ = 0;                                  // 0 — спрятана, 1 — выдвинута
     void apply();
 };

@@ -14,7 +14,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
-#include <QKeyEvent>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScrollArea>
@@ -373,12 +372,12 @@ void ProfilePanel::reload(bool force) {
 
 // ---------------------------------------------------------------------------------------------------------------- ProfileDrawer
 namespace {
-constexpr int kPanelW = 262, kScrollW = 274, kMargin = 16;
+constexpr int kPad = 8, kScrollW = 274, kFullW = kScrollW + 2 * kPad;
 }
 
-ProfileDrawer::ProfileDrawer(Session *s, QWidget *page) : QWidget(page) {
-    setFocusPolicy(Qt::StrongFocus);
+ProfileDrawer::ProfileDrawer(Session *s, QWidget *parent) : QWidget(parent) {
     hide();
+    setFixedWidth(0);
     panel_ = new ProfilePanel(s);
     scroll_ = new QScrollArea(this);
     scroll_->setWidget(panel_);
@@ -397,29 +396,24 @@ ProfileDrawer::ProfileDrawer(Session *s, QWidget *page) : QWidget(page) {
     });
 }
 
-void ProfileDrawer::relayout() {
-    if (!parentWidget()) return;
-    setGeometry(parentWidget()->rect());
-    apply();
-}
-
+// Ширина колонки растёт от нуля; содержимое привязано к правому краю, поэтому панель «выезжает» из-за левого края окна.
 void ProfileDrawer::apply() {
-    const int h = qMax(120, height() - 2 * kMargin);
-    const int x = int(-(kScrollW + kMargin) + t_ * (kScrollW + 2 * kMargin));      // от «спрятана за краем» до отступа от края
-    scroll_->setFixedHeight(h);
-    scroll_->move(x, kMargin);
+    setFixedWidth(int(kFullW * t_ + 0.5));
+    resizeEvent(nullptr);
     update();
 }
 
+void ProfileDrawer::resizeEvent(QResizeEvent *) {
+    scroll_->setFixedHeight(qMax(120, height() - 2 * kPad));
+    scroll_->move(width() - kScrollW - kPad, kPad);
+}
+
 void ProfileDrawer::setOpen(bool on, bool animate) {
-    if (on == open_ && (on == (t_ > 0.99) || anim_->state() == QAbstractAnimation::Running)) return;
+    if (on == open_ && (anim_->state() == QAbstractAnimation::Running || t_ == (on ? 1.0 : 0.0))) return;
     open_ = on;
     anim_->stop();
     if (on) {
-        relayout();
         show();
-        raise();
-        setFocus();
         panel_->reload();
     }
     if (!animate || Prefs::i().light()) {
@@ -436,23 +430,11 @@ void ProfileDrawer::setOpen(bool on, bool animate) {
 void ProfileDrawer::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), QColor(0, 0, 0, int(120 * t_)));                  // затемнение за панелью
-    QRectF r = QRectF(scroll_->geometry()).adjusted(-8, -8, 8, 8);
     QPainterPath path;
-    path.addRoundedRect(r, Theme::rad(30), Theme::rad(30));
+    path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(30), Theme::rad(30));
     QColor bg = Theme::panel();
     bg.setAlpha(Prefs::i().light() ? 255 : 235);
     p.fillPath(path, bg);
     p.setPen(QPen(Theme::line(), 1));
     p.drawPath(path);
-}
-
-void ProfileDrawer::mousePressEvent(QMouseEvent *e) {
-    const QRect box = scroll_->geometry().adjusted(-8, -8, 8, 8);
-    if (!box.contains(e->position().toPoint())) setOpen(false);
-}
-
-void ProfileDrawer::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Escape) setOpen(false);
-    else QWidget::keyPressEvent(e);
 }

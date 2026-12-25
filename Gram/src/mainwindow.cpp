@@ -233,14 +233,14 @@ void MainWindow::buildChats() {
     self->onGear = [this] { openSettings(); };
     leftCol->addWidget(self, 0, Qt::AlignHCenter);
 
-    // панель профиля выезжает слева поверх чатов по нажатию на аватар: ник на градиенте, канал, информация, подарки
-    drawer_ = new ProfileDrawer(s_, chatsPage_);
+    // панель профиля выезжает слева по нажатию на аватар и сдвигает остальной экран: ник на градиенте, канал, информация, подарки
+    drawer_ = new ProfileDrawer(s_);
+    h->addWidget(drawer_);                           // слева от аватара и ленты чатов; пока закрыта — скрыта и места не занимает
     ProfilePanel *pp = drawer_->panel();
-    pp->onProfile = [this] { drawer_->setOpen(false); openProfile(0, s_->myId()); };
-    pp->onSettings = [this] { drawer_->setOpen(false); openSettings(); };
+    pp->onProfile = [this] { openProfile(0, s_->myId()); };
+    pp->onSettings = [this] { openSettings(); };
     pp->onMenu = [menu](QWidget *w) { menu->exec(w->mapToGlobal(QPoint(0, w->height()))); };
-    pp->onOpenChat = [this](qint64 id) { drawer_->setOpen(false); openChatId(id); };
-    chatsPage_->installEventFilter(this);
+    pp->onOpenChat = [this](qint64 id) { openChatId(id); };
     auto *rail = new QFrame;
     rail->setObjectName("rail");
     rail->setFixedWidth(88);
@@ -557,7 +557,6 @@ void MainWindow::buildChats() {
 }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
-    if (o == chatsPage_ && e->type() == QEvent::Resize && drawer_) drawer_->relayout();
     if ((o == search_ || o == input_) && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) {      // рамка «пилюли» светится акцентом, пока в ней печатают
         if (auto *box = qobject_cast<QWidget *>(o->parent())) {
             box->setProperty("focus", e->type() == QEvent::FocusIn);
@@ -734,7 +733,7 @@ void MainWindow::refreshExtras() {
     updateCallLabel();
 }
 
-// Панель профиля выезжает слева по нажатию на аватар (и закрывается тем же нажатием, щелчком мимо или Esc).
+// Панель профиля выезжает слева по нажатию на аватар (и убирается тем же нажатием); остальной экран сдвигается, всё остаётся рабочим.
 void MainWindow::toggleProfileDrawer(bool open) {
     if (drawer_) drawer_->setOpen(open);
 }
