@@ -21,6 +21,7 @@ public:
     bool deferRead() const { return defer_; }          // не отмечать прочитанным само
     bool autoRead() const { return !ghost_ && !defer_; }
     // лёгкий режим и экономия
+    bool profilePanel() const { return profPanel_; }   // левая панель профиля (ник, канал, информация, подарки)
     bool light() const { return light_; }              // без стекла и градиента, без фото профилей
     bool saveTraffic() const { return light_ || save_; }   // фото в переписке — по нажатию
     bool saveTrafficOnly() const { return save_; }
@@ -46,6 +47,7 @@ public:
     void setGhost(bool v);
     void setDeferRead(bool v);
     void setLight(bool v);
+    void setProfilePanel(bool v);
     void setSaveTraffic(bool v);
     void setAccent(const QString &v);
     // темы: узор, градиент своих сообщений, свои цвета интерфейса (как «Создать тему» в Telegram)
@@ -107,6 +109,7 @@ signals:
 private:
     explicit Prefs();
     static QString profile_;
+    bool profPanel_ = true;
     bool ghost_ = false, defer_ = false, light_ = false, save_ = false, revealed_ = false;
     bool enter_ = true, notify_ = true, sound_ = true, text_ = true;
     QString accent_ = "gold", wall_ = "ghost", out_ = "accent", out2_, pattern_ = "none";

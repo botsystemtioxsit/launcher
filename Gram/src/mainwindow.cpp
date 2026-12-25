@@ -11,6 +11,7 @@
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include "profilepanel.h"
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -230,7 +231,20 @@ void MainWindow::buildChats() {
     menu->addAction("Закрыть программу", this, &QWidget::close);
     self->onAvatar = [self, menu] { menu->exec(self->mapToGlobal(QPoint(self->width() / 2, self->height()))); };
     self->onGear = [this] { openSettings(); };
+    menu->addSeparator();
+    auto *panelAct = menu->addAction("Панель профиля слева");
+    panelAct->setCheckable(true);
+    panelAct->setChecked(Prefs::i().profilePanel());
+    connect(panelAct, &QAction::toggled, this, [](bool on) { Prefs::i().setProfilePanel(on); });
     leftCol->addWidget(self, 0, Qt::AlignHCenter);
+
+    // левая панель профиля: ник на градиенте, канал, информация, подарки (отдельная колонка слева от ленты чатов)
+    profPanel_ = new ProfilePanel(s_);
+    profPanel_->onProfile = [this] { openProfile(0, s_->myId()); };
+    profPanel_->onSettings = [this] { openSettings(); };
+    profPanel_->onMenu = [menu](QWidget *w) { menu->exec(w->mapToGlobal(QPoint(0, w->height()))); };
+    profPanel_->onOpenChat = [this](qint64 id) { openChatId(id); };
+    h->addWidget(profPanel_);
     auto *rail = new QFrame;
     rail->setObjectName("rail");
     rail->setFixedWidth(88);
@@ -707,6 +721,7 @@ void MainWindow::applyLook() {
     msgView_->viewport()->update();
     chatList_->viewport()->update();
     chatsPage_->update();
+    if (profPanel_) { profPanel_->refreshLook(); syncProfilePanel(); }
     if (s_->currentChat()) updateHeader(s_->currentChat());
     refreshExtras();
 }
@@ -719,7 +734,22 @@ void MainWindow::refreshExtras() {
     noteBtn_->style()->unpolish(noteBtn_);
     noteBtn_->style()->polish(noteBtn_);
     static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId());
+    if (profPanel_) profPanel_->reload();
     updateCallLabel();
+}
+
+// Панель профиля видна, если включена в меню и окно достаточно широкое; когда скрыта — слева ваш аватар с шестерёнкой.
+void MainWindow::syncProfilePanel() {
+    if (!profPanel_) return;
+    const bool on = Prefs::i().profilePanel() && width() >= 1040;
+    profPanel_->setVisible(on);
+    selfBtn_->setVisible(!on);
+    if (on) profPanel_->reload();
+}
+
+void MainWindow::resizeEvent(QResizeEvent *e) {
+    QMainWindow::resizeEvent(e);
+    syncProfilePanel();
 }
 
 void MainWindow::updateCallLabel() {
@@ -1024,6 +1054,8 @@ void MainWindow::runShots(const QString &dir) {
                 QApplication::processEvents();
                 shot("6b-thread.png");
                 resize(1100, 720);
+                QApplication::processEvents();
+                shot("6c-profile-panel.png");
                 QApplication::processEvents();
                 scrollBottom();
             }

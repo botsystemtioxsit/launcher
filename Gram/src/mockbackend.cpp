@@ -164,10 +164,10 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "getUserFullInfo") {
         const qint64 uid = qint64(req.value("user_id").toDouble());
         QJsonObject f{{"@type", "userFullInfo"}, {"bio", QJsonObject{{"text", uid == 100 ? "Тестирую Ghost Shell Gram" : "Люблю чай и тишину"}}},
-                      {"birthdate", QJsonObject{{"@type", "birthdate"}, {"day", 13}, {"month", 9}, {"year", 2005}}}, {"common_chat_count", uid == 100 ? 0 : 3}};
+                      {"birthdate", QJsonObject{{"@type", "birthdate"}, {"day", 1}, {"month", 1}, {"year", 1990}}}, {"common_chat_count", uid == 100 ? 0 : 3}};
         if (uid != 100) {
             f["business_info"] = QJsonObject{{"@type", "businessInfo"},
-                {"location", QJsonObject{{"@type", "businessLocation"}, {"address", "Spandauer Str. 7, 10178 Berlin, Германия"}}},
+                {"location", QJsonObject{{"@type", "businessLocation"}, {"address", "Musterstraße 1, 10115 Berlin, Германия"}}},
                 {"opening_hours", QJsonObject{{"@type", "businessOpeningHours"}, {"opening_hours", QJsonArray{
                     QJsonObject{{"start_minute", 540}, {"end_minute", 1080}}, QJsonObject{{"start_minute", 1980}, {"end_minute", 2520}},
                     QJsonObject{{"start_minute", 3420}, {"end_minute", 3960}}, QJsonObject{{"start_minute", 4860}, {"end_minute", 5400}},
@@ -235,7 +235,17 @@ void MockBackend::send(const QJsonObject &req) {
                 {"sticker", QJsonObject{{"id", int(9000 + id % 10)}, {"size", 1}, {"local", QJsonObject{{"path", ""}, {"is_downloading_completed", false}}}}}});
         }
         reply(req, {{"@type", "stickers"}, {"stickers", st}});
+    } else if (t == "getReceivedGifts") {
+        const QJsonObject nft1{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"@type", "upgradedGift"}, {"title", "Plush Pepe"}, {"number", 1204}}}}}};
+        const QJsonObject nft2{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"@type", "upgradedGift"}, {"title", "Heart Locket"}, {"number", 88}}}}}};
+        const QJsonObject reg{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"@type", "gift"}, {"id", "1"}, {"star_count", 50}}}}}};
+        reply(req, {{"@type", "receivedGifts"}, {"total_count", 5}, {"gifts", QJsonArray{nft1, nft2, reg}}});
     } else if (t == "getUser") {
+        if (qint64(req.value("user_id").toDouble()) == 100) {
+            reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", "Демо"}, {"phone_number", "490000000000"},
+                        {"usernames", QJsonObject{{"active_usernames", QJsonArray{"alex_demo"}}, {"editable_username", "alex_demo"}}},
+                        {"status", QJsonObject{{"@type", "userStatusOnline"}}}});
+        } else
         reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""},
                     {"status", QJsonObject{{"@type", qint64(req.value("user_id").toDouble()) == 2 ? "userStatusOnline" : "userStatusOffline"}}}});
     } else if (t == "loadChats") {
