@@ -307,17 +307,6 @@
       "desc": "Личный VPN на вашем сервере для телефона. Вход по нику и паролю, профили из QR с компьютера. Нужен свой сервер WireGuard."
     },
     {
-      "id": "ghost-message",
-      "name": "Ghost Shell Message",
-      "package": "org.ghostshell.message",
-      "repo": "launcher",
-      "tag": "ghost-message-android-latest",
-      "asset": "GhostShellMessage.apk",
-      "category": "net",
-      "kind": "apk",
-      "desc": "Лёгкий неофициальный клиент Telegram для телефона в цветах Ghost Shell. Не связан с Telegram."
-    },
-    {
       "id": "lockscreen-plus",
       "name": "Lock Screen Plus",
       "package": "com.tioxsit.lockscreenplus",

@@ -36,8 +36,6 @@ static class PhoneApps
             "Стратегия в реальном времени: страны, регионы, политика. Один файл — откройте его в браузере телефона.", "game", "web"),
         new("gateway-plus-android", "Gateway Plus (Android)", "com.tioxsit.gatewayplus", "launcher", "android-gateway-latest", "GatewayPlus.apk", "AndroidGateway/app/build.gradle",
             "Личный VPN на вашем сервере для телефона. Вход по нику и паролю, профили из QR с компьютера. Нужен свой сервер WireGuard.", "net", "apk"),
-        new("ghost-message", "Ghost Shell Message", "org.ghostshell.message", "launcher", "ghost-message-android-latest", "GhostShellMessage.apk", "",
-            "Лёгкий неофициальный клиент Telegram для телефона в цветах Ghost Shell. Не связан с Telegram.", "net", "apk"),
         new("lockscreen-plus", "Lock Screen Plus", "com.tioxsit.lockscreenplus", "launcher", "lockscreen-plus-latest", "LockScreenPlus.apk", "LockScreenPlus/app/build.gradle",
             "Живые обои для экрана блокировки, режим «на боку», «Режим часов» поверх экрана Samsung и данные компьютера (вместе с плагином Lock Screen PC Stats).", "screen", "apk"),
         new("ai-plus", "AI Plus (чат с нейросетью)", "com.tioxsit.aiplus", "launcher", "ai-plus-latest", "AiPlus.apk", "AiPlus/app/build.gradle",

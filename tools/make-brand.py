@@ -128,8 +128,6 @@ def main():
     save_png(gp, "AndroidGateway/app/src/main/res/drawable/ic_launcher.png", 512)
     save_png(lsp, "LockScreenPlus/app/src/main/res/drawable/ic_launcher.png", 512)
     save_png(ghost, "AiPlus/app/src/main/res/drawable/ic_launcher.png", 512)
-    # Ghost Shell Message — талисман на зелёном (нет отдельного логотипа)
-    load("ghost-mascot-green").resize((900, 900), Image.LANCZOS).save(out("GhostMessage/android/assets/ghost-icon.png"), optimize=True)
     # аватарки ботов и аккаунтов
     for src, dst in (("avatar-t-terminal", "gst"), ("avatar-c-core", "gsc")):
         a = load(src)
