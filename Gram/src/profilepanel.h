@@ -112,6 +112,8 @@ protected:
     void resizeEvent(QResizeEvent *) override;
 private:
     QWidget *content_ = nullptr;
+    QSize maskSize_;                       // размер и радиус, для которых сделана маска скругления содержимого
+    int maskRad_ = -1;
     QPushButton *x_;
     QVariantAnimation *anim_;
     bool open_ = false;
