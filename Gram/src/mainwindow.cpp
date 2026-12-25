@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include <QScreen>
 #include "dialogs.h"
 #include "emoji.h"
 #include "prefs.h"
@@ -193,6 +194,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     connect(s_, &Session::incoming, this, &MainWindow::onIncoming);
     connect(s_, &Session::openRequested, this, &MainWindow::openChatId);
     connect(s_, &Session::foldersChanged, this, &MainWindow::rebuildFolderTabs);
+    connect(s_, &Session::emojiReady, this, &MainWindow::rebuildFolderTabs);
     connect(s_, &Session::userPhotoChanged, this, [this](qint64 id) { if (id == s_->myId()) refreshExtras(); });
     connect(folderBar_, &QTabBar::currentChanged, this, [this](int i) { proxy_->setFolder(i > 0 ? folderBar_->tabData(i).toInt() : 0); });
     hdrAvatar_->setCursor(Qt::PointingHandCursor);
@@ -242,6 +244,7 @@ void MainWindow::buildChats() {
     // панель профиля выезжает слева по нажатию на аватар и сдвигает остальной экран: ник на градиенте, канал, информация, подарки
     drawer_ = new ProfileDrawer(s_);
     h->addWidget(drawer_);                           // слева от аватара и ленты чатов; пока закрыта — скрыта и места не занимает
+    connect(drawer_, &ProfileDrawer::closed, this, [this] { shrinkBy(leftGrown_); leftGrown_ = 0; });
     ProfilePanel *pp = drawer_->panel();
     pp->onProfile = [this] { openProfile(0, s_->myId()); };
     pp->onSettings = [this] { openSettings(); };
@@ -356,6 +359,7 @@ void MainWindow::buildChats() {
     h->addLayout(rightCol, 1);
     side_ = new SideColumn;                          // справа от переписки; пока закрыта — скрыта и места не занимает
     h->addWidget(side_);
+    connect(side_, &SideColumn::closedColumn, this, [this] { shrinkBy(rightGrown_); rightGrown_ = 0; });
     chatList_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(chatList_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
 
@@ -392,7 +396,8 @@ void MainWindow::buildChats() {
     hl->setSpacing(10);
     auto *pill = new QFrame;
     pill->setObjectName("hdrPill");
-    pill->setMinimumWidth(300);
+    pill->setMinimumWidth(150);
+    pill->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *pillLay = new QHBoxLayout(pill);
     pillLay->setContentsMargins(10, 6, 22, 6);
     pillLay->setSpacing(10);
@@ -403,14 +408,16 @@ void MainWindow::buildChats() {
     tl->setSpacing(0);
     hdrTitle_ = new QLabel;
     hdrTitle_->setStyleSheet("font-weight: 800; font-size: 16px;");
+    hdrTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     hdrTitle_->setTextFormat(Qt::RichText);
     hdrSub_ = new QLabel;
     hdrSub_->setObjectName("muted");
     hdrSub_->setStyleSheet("font-size: 12px;");
+    hdrSub_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     tl->addWidget(hdrTitle_);
     tl->addWidget(hdrSub_);
     pillLay->addLayout(tl, 1);
-    hl->addWidget(pill);
+    hl->addWidget(pill, 1);
     callLabel_ = new QPushButton("Войти в голосовой чат");
     callLabel_->setObjectName("callPill");
     callLabel_->setCursor(Qt::PointingHandCursor);
@@ -420,7 +427,7 @@ void MainWindow::buildChats() {
     });
     hl->addWidget(callLabel_);
     if (callLabel_->parentWidget()) callLabel_->parentWidget()->installEventFilter(this);   // ширина шапки меняется — подпись кнопки подстраивается
-    hl->addStretch(1);
+    callLabel_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     readBtn_ = new QPushButton("Прочитано");
     readBtn_->setObjectName("chip");
     readBtn_->setToolTip("Отметить сообщения в этом чате прочитанными");
@@ -571,6 +578,7 @@ void MainWindow::buildChats() {
 }
 
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    if (hdrTitle_ && o == hdrTitle_ && e->type() == QEvent::Resize && s_->currentChat()) QTimer::singleShot(0, this, [this] { if (s_->currentChat()) updateHeader(s_->currentChat()); });
     if (callLabel_ && (o == right_ || o == callLabel_->parentWidget()) && e->type() == QEvent::Resize) updateCallLabel();      // места стало больше/меньше — подпись кнопки «голосовой чат» короче/длиннее
     if ((o == search_ || o == input_) && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut)) {      // рамка «пилюли» светится акцентом, пока в ней печатают
         if (auto *box = qobject_cast<QWidget *>(o->parent())) {
@@ -591,6 +599,24 @@ bool MainWindow::eventFilter(QObject *o, QEvent *e) {
     return QMainWindow::eventFilter(o, e);
 }
 
+int MainWindow::growFor(int w) {
+    if (isMaximized() || isFullScreen()) return 0;
+    const QRect av = screen() ? screen()->availableGeometry() : QRect(0, 0, 1920, 1080);
+    const int nw = qMin(width() + w, av.width());
+    const int d = nw - width();
+    if (d <= 0) return 0;
+    QRect g = geometry();
+    int left = g.left();
+    if (left + nw > av.right() + 1) left = qMax(av.left(), av.right() + 1 - nw);
+    setGeometry(left, g.top(), nw, g.height());
+    return d;
+}
+
+void MainWindow::shrinkBy(int d) {
+    if (d <= 0 || isMaximized() || isFullScreen()) return;
+    resize(qMax(minimumWidth(), width() - d), height());
+}
+
 void MainWindow::openProfile(qint64 chatId, qint64 userId) {
     // профиль выезжает справа колонкой (как панель своего профиля слева) — чат остаётся рабочим
     auto *d = new ProfileDialog(s_, chatId, userId);
@@ -598,6 +624,7 @@ void MainWindow::openProfile(qint64 chatId, qint64 userId) {
     connect(d, &ProfileDialog::writeTo, this, [this](qint64 uid) { s_->openUser(uid); });
     connect(d, &ProfileDialog::openChat, this, &MainWindow::openChatId);
     connect(d, &ProfileDialog::openSettings, this, &MainWindow::openSettings);
+    if (!side_->isOpen()) rightGrown_ = growFor(372 + 16);
     side_->showContent(d);
 }
 
@@ -608,8 +635,12 @@ void MainWindow::rebuildFolderTabs() {
     folderBar_->addTab("Все");
     int sel = 0;
     for (const Session::FolderInfo &f : s_->folders) {
-        const int i = folderBar_->addTab(f.name);
+        const int i = folderBar_->addTab(f.name.isEmpty() && f.emojiId ? QStringLiteral(" ") : f.name);
         folderBar_->setTabData(i, f.id);
+        if (f.emojiId) {
+            const QPixmap pm = EmojiCache::pixmap(f.emojiId, 16);
+            if (!pm.isNull()) folderBar_->setTabIcon(i, QIcon(pm));
+        }
         if (f.id == keep) sel = i;
     }
     folderBar_->setCurrentIndex(sel);
@@ -654,7 +685,12 @@ void MainWindow::updateHeader(qint64 id) {
     QPixmap photo;
     if (!c->photoPath.isEmpty()) photo.load(c->photoPath);
     hdrAvatar_->setPixmap(Theme::avatar(c->title, c->id, 40, photo, c->online));
-    hdrTitle_->setText("<span style='color:#F5C542'>/</span> " + c->title.toHtmlEscaped());
+    {
+        const int room = qMax(60, (hdrTitle_->parentWidget() ? hdrTitle_->width() : 300) - 4);
+        const QString shown = QFontMetrics(hdrTitle_->font()).elidedText(c->title, Qt::ElideRight, qMax(60, room - 14));
+        hdrTitle_->setText("<span style='color:#F5C542'>/</span> " + shown.toHtmlEscaped());
+        hdrTitle_->setToolTip(c->title);
+    }
     if (id == s_->currentChat() && !typingText_.isEmpty()) { hdrSub_->setText(typingText_); return; }
     hdrSub_->setText(c->online ? "в сети" : c->kind == "channel" ? "канал" : c->kind == "group" ? "группа" : c->kind == "secret" ? "секретный чат" : "личная переписка");
 }
@@ -755,6 +791,7 @@ void MainWindow::refreshExtras() {
 // Панель профиля выезжает слева по нажатию на аватар, убирается кнопкой «✕» на карточке ника; пока она открыта, аватар с шестерёнкой спрятан (в панели он уже есть); остальной экран сдвигается, всё остаётся рабочим.
 void MainWindow::toggleProfileDrawer(bool open) {
     if (!drawer_) return;
+    if (open && !drawer_->isOpen()) leftGrown_ = growFor(274 + 16);
     if (selfAv_) selfAv_->setVisible(!open);      // в панели уже есть тот же аватар — второй раз не показываем
     drawer_->setOpen(open);
 }
@@ -788,8 +825,11 @@ void MainWindow::updateCallLabel() {
     if (!s_->currentChat() || c.chatId != s_->currentChat() || !c.active) { callLabel_->hide(); return; }
     // надпись короче, когда места мало (открыты панели слева и справа, узкое окно): иначе кнопка обрезается по краю
     QWidget *hdr = callLabel_->parentWidget();
-    const int title = qMax(hdrTitle_->sizeHint().width(), hdrSub_->sizeHint().width());
-    const int avail = (hdr ? hdr->width() : 900) - 56 - title - 150;      // шапка минус аватар, название и кнопки справа
+    // свободно под кнопку: шапка минус поля, минимальная плашка с названием (150), кнопки справа и промежутки
+    int right = 0, n = 1;
+    for (QWidget *w : {static_cast<QWidget *>(readBtn_), static_cast<QWidget *>(pinBtn_), static_cast<QWidget *>(noteBtn_)})
+        if (w && !w->isHidden()) { right += qMax(w->sizeHint().width(), 34); ++n; }
+    const int avail = (hdr ? hdr->width() : 900) - 32 - 150 - right - 10 * (n + 1);
     QString rec;
     if (c.recording) {
         const qint64 sec = QDateTime::currentSecsSinceEpoch() - c.recSince;
@@ -802,6 +842,7 @@ void MainWindow::updateCallLabel() {
     QString t = opts[2];
     for (const QString &o : opts)
         if (callLabel_->fontMetrics().horizontalAdvance(o) + 56 <= avail) { t = o; break; }
+    if (callLabel_->fontMetrics().horizontalAdvance(t) + 56 > avail) { callLabel_->hide(); return; }      // совсем мало места — кнопку не рисуем вместо наложения на соседние
     callLabel_->setText(t);
     callLabel_->show();
 }

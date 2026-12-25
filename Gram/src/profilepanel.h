@@ -1,4 +1,5 @@
 #pragma once
+#include <QColor>
 #include <QFrame>
 #include <QJsonObject>
 #include <QPointer>
@@ -24,6 +25,10 @@ public:
 
     // Чистые функции (проверяются в --selftest-logic).
     struct GiftSummary { int total = 0, nft = 0; QStringList names; };
+    // Плитка подарка: NFT-подарок рисуется на своём цветном фоне (backdrop), обычный — на тёмном; картинка — стикер подарка.
+    struct Tile { QString title, receivedId; int number = 0, fileId = 0; bool nft = false, saved = true; QColor center, edge; QString path; };
+    static QList<Tile> giftTiles(const QJsonObject &received, int limit = 60);
+    static QColor rgbOf(const QJsonValue &v);                     // число 0xRRGGBB из Telegram → цвет (неверное → невалидный)
     static GiftSummary giftSummary(const QJsonObject &received);   // receivedGifts / userGifts → сколько всего, сколько NFT, названия
     static QString birthdayLine(const QJsonObject &birthdate);    // «1.01.1990 (36 лет)» или пусто
 
@@ -43,8 +48,23 @@ private:
     QLabel *giftHead_ = nullptr;
     QString name_, username_;
     qint64 channelId_ = 0;
+    QColor headA_, headB_;                           // цвета шапки профиля: Premium-цвет, NFT-статус или фон NFT-подарка
+    QList<Tile> tiles_;
+    QWidget *tileHost_ = nullptr;
+    QPushButton *chPen_ = nullptr;
+    QString bio_, address_;
+    QJsonObject birthdate_;
+    void setHeadColors(const QColor &a, const QColor &b);
+    void applyUserColors(const QJsonObject &user);       // цвет шапки: статус-NFT, Premium-цвет профиля
+    void gotGiftColors();                                // запасной цвет шапки — фон первого NFT-подарка
+    bool headFromUser_ = false, premium_ = false;
+    void applyTiles();
+    void editInfo();
+    void editChannel();
+    void editGifts();
     void setInfo(const QList<QPair<QString, QString>> &rows);
     void setGifts(const GiftSummary &g, bool known);
+    QPushButton *pencil(const QString &tip);
     void paintNickText();
 };
 
@@ -81,6 +101,8 @@ public:
     void showContent(QWidget *w);
     void closeColumn(bool animate = true);
     bool isOpen() const { return open_; }
+signals:
+    void closedColumn();                            // колонка полностью убрана (окно можно сузить обратно)
 protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;

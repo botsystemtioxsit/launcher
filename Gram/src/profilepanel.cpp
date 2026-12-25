@@ -3,7 +3,19 @@
 #include "prefs.h"
 #include "session.h"
 #include "theme.h"
+#include <algorithm>
 #include <QApplication>
+#include <QTimer>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QGridLayout>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QRadialGradient>
+#include <QSpinBox>
+#include <QHBoxLayout>
 #include <QClipboard>
 #include <QDate>
 #include <QDateTime>
@@ -46,6 +58,7 @@ class ProfilePanel::Card : public QFrame {
 public:
     std::function<void()> onClick;
     bool gradient = false;
+    QColor ca, cb;                                  // свои цвета шапки (если заданы)
     explicit Card(QWidget *p = nullptr) : QFrame(p) { setAttribute(Qt::WA_StyledBackground, false); }
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -55,7 +68,7 @@ protected:
         const int r = Theme::rad(24);
         path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
         if (gradient) {
-            QColor a = Theme::outTone(), b = Theme::outTone2();
+            QColor a = ca.isValid() ? ca : Theme::outTone(), b = cb.isValid() ? cb : Theme::outTone2();
             if (!b.isValid()) b = Theme::purple();
             QLinearGradient g(rect().topLeft(), rect().bottomRight());
             g.setColorAt(0, a);
@@ -74,6 +87,59 @@ protected:
     }
     void enterEvent(QEnterEvent *) override { if (onClick) setCursor(Qt::PointingHandCursor); }
 };
+
+namespace {
+// Плитка подарка: фон — цвета подарка (NFT) или тёмный, по центру картинка стикера, в углу номер.
+class GiftTile : public QWidget {
+public:
+    QColor center, edge;
+    bool nft = false;
+    QString number;
+    QPixmap img;
+    GiftTile() { setFixedSize(108, 108); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        const int r = Theme::rad(16);
+        path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+        p.setClipPath(path);
+        if (nft && center.isValid()) {
+            QRadialGradient g(QPointF(width() / 2.0, height() / 2.0), width() * 0.75);
+            g.setColorAt(0, center);
+            g.setColorAt(1, edge.isValid() ? edge : center.darker(150));
+            p.fillPath(path, g);
+        } else {
+            QColor c = Theme::panel();
+            p.fillPath(path, c.darker(120));
+        }
+        p.setClipping(false);
+        if (!img.isNull()) {
+            const QSize s(72, 72);
+            const QPixmap sc = img.scaled(s * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QPixmap dp = sc;
+            dp.setDevicePixelRatio(2);
+            p.drawPixmap(QPointF((width() - sc.width() / 2.0) / 2, (height() - sc.height() / 2.0) / 2), dp);
+        }
+        p.setPen(QPen(nft ? QColor(255, 255, 255, 60) : Theme::line(), 1));
+        p.drawPath(path);
+        if (!number.isEmpty()) {
+            QFont f = font();
+            f.setPixelSize(11);
+            f.setBold(true);
+            p.setFont(f);
+            const int tw = QFontMetrics(f).horizontalAdvance(number) + 12;
+            QRectF badge(width() - tw - 6, 6, tw, 18);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 90));
+            p.drawRoundedRect(badge, 9, 9);
+            p.setPen(Qt::white);
+            p.drawText(badge, Qt::AlignCenter, number);
+        }
+    }
+};
+}
 
 namespace {
 // Строка с значением: двойной щелчок копирует.
@@ -113,6 +179,54 @@ ProfilePanel::GiftSummary ProfilePanel::giftSummary(const QJsonObject &r) {
         if (g.names.size() < 6) g.names << (upgraded ? "◆ " : "• ") + nm;
     }
     return g;
+}
+
+QColor ProfilePanel::rgbOf(const QJsonValue &v) {
+    if (!v.isDouble()) return QColor();
+    return QColor::fromRgb(QRgb(quint32(qint64(v.toDouble())) & 0xFFFFFFu));
+}
+
+// Файл с картинкой подарка: сам стикер (webp) или маленькое превью анимированного.
+static QJsonObject stickerFile(const QJsonObject &st) {
+    if (st.isEmpty()) return QJsonObject();
+    if (st.value("format").toObject().value("@type").toString() == "stickerFormatWebp") return st.value("sticker").toObject();
+    const QJsonObject th = st.value("thumbnail").toObject();
+    const QString f = th.value("format").toObject().value("@type").toString();
+    if (f == "thumbnailFormatWebp" || f == "thumbnailFormatJpeg" || f == "thumbnailFormatPng") return th.value("file").toObject();
+    return QJsonObject();
+}
+
+QList<ProfilePanel::Tile> ProfilePanel::giftTiles(const QJsonObject &r, int limit) {
+    QList<Tile> out;
+    for (const QJsonValue &v : r.value("gifts").toArray()) {
+        if (out.size() >= limit) break;
+        const QJsonObject rg = v.toObject();
+        const QJsonObject sg = rg.value("gift").toObject();
+        const QJsonObject inner = sg.value("gift").isObject() ? sg.value("gift").toObject() : sg;
+        Tile t;
+        t.nft = sg.value("@type").toString() == "sentGiftUpgraded" || sg.value("@type").toString() == "upgradedGift" || inner.contains("model") || inner.contains("number");
+        t.title = S(inner.value("title")).isEmpty() ? S(inner.value("name")) : S(inner.value("title"));
+        t.number = inner.value("number").toInt();
+        t.saved = rg.contains("is_saved") ? rg.value("is_saved").toBool() : true;
+        const QJsonValue rid = rg.value("received_gift_id");
+        t.receivedId = rid.isString() ? rid.toString() : QString();
+        QJsonObject file;
+        if (t.nft) {
+            const QJsonObject colors = inner.value("backdrop").toObject().value("colors").toObject();
+            t.center = rgbOf(colors.value("center_color"));
+            t.edge = rgbOf(colors.value("edge_color"));
+            file = stickerFile(inner.value("model").toObject().value("sticker").toObject());
+        } else {
+            file = stickerFile(inner.value("sticker").toObject());
+        }
+        t.fileId = file.value("id").toInt();
+        const QJsonObject loc = file.value("local").toObject();
+        if (loc.value("is_downloading_completed").toBool()) t.path = S(loc.value("path"));
+        out.append(t);
+    }
+    // сначала NFT, потом обычные (порядок внутри групп сохраняется)
+    std::stable_sort(out.begin(), out.end(), [](const Tile &a, const Tile &b) { return a.nft && !b.nft; });
+    return out;
 }
 
 QString ProfilePanel::birthdayLine(const QJsonObject &bd) {
@@ -186,9 +300,22 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
 
     // ---- «Канал»
     channel_ = new Card;
-    channel_->setFixedHeight(68);
-    auto *cl = new QHBoxLayout(channel_);
-    cl->setContentsMargins(12, 8, 12, 8);
+    auto *cOuter = new QVBoxLayout(channel_);
+    cOuter->setContentsMargins(12, 8, 10, 10);
+    cOuter->setSpacing(6);
+    {
+        auto *hr = new QHBoxLayout;
+        auto *hl2 = new QLabel("Канал");
+        hl2->setObjectName("panelHead");
+        hr->addWidget(hl2);
+        hr->addStretch(1);
+        chPen_ = pencil("Выбрать канал для профиля");
+        connect(chPen_, &QPushButton::clicked, this, [this] { editChannel(); });
+        hr->addWidget(chPen_);
+        cOuter->addLayout(hr);
+    }
+    auto *cl = new QHBoxLayout;
+    cOuter->addLayout(cl);
     cl->setSpacing(10);
     chAvatar_ = new QLabel;
     chAvatar_->setFixedSize(46, 46);
@@ -211,17 +338,25 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     // ---- «Информация»
     info_ = new Card;
     infoLay_ = new QVBoxLayout(info_);
-    infoLay_->setContentsMargins(14, 12, 14, 12);
+    infoLay_->setContentsMargins(14, 10, 10, 12);
     infoLay_->setSpacing(6);
     root->addWidget(info_);
 
     // ---- «Telegram NFT подарки»
     gifts_ = new Card;
     giftLay_ = new QVBoxLayout(gifts_);
-    giftLay_->setContentsMargins(14, 12, 14, 12);
-    giftLay_->setSpacing(4);
-    giftHead_ = new QLabel("Telegram NFT подарки");
-    giftLay_->addWidget(giftHead_);
+    giftLay_->setContentsMargins(14, 12, 10, 12);
+    giftLay_->setSpacing(6);
+    {
+        auto *hr = new QHBoxLayout;
+        giftHead_ = new QLabel("Telegram NFT подарки");
+        hr->addWidget(giftHead_);
+        hr->addStretch(1);
+        auto *pen = pencil("Какие подарки показывать в профиле");
+        connect(pen, &QPushButton::clicked, this, [this] { editGifts(); });
+        hr->addWidget(pen);
+        giftLay_->addLayout(hr);
+    }
     root->addWidget(gifts_);
     root->addStretch(1);
 
@@ -230,14 +365,36 @@ ProfilePanel::ProfilePanel(Session *s, QWidget *parent) : QFrame(parent), s_(s) 
     setGifts({}, false);
 }
 
+QPushButton *ProfilePanel::pencil(const QString &tip) {
+    auto *b = new QPushButton;
+    b->setFixedSize(26, 26);
+    b->setFlat(true);
+    b->setCursor(Qt::PointingHandCursor);
+    b->setToolTip(tip);
+    b->setProperty("gsPencil", true);
+    b->setIcon(QIcon(Icons::pixmap("edit", 15, Theme::muted())));
+    b->setIconSize(QSize(15, 15));
+    b->setStyleSheet("QPushButton { background: rgba(255,255,255,0.06); border: none; border-radius: 13px; } QPushButton:hover { background: rgba(255,255,255,0.16); }");
+    return b;
+}
+
+void ProfilePanel::setHeadColors(const QColor &a, const QColor &b) {
+    headA_ = a;
+    headB_ = b;
+    nick_->ca = a;
+    nick_->cb = b;
+    refreshLook();
+}
+
 void ProfilePanel::refreshLook() {
-    const QColor a = Theme::outTone(), b = Theme::outTone2().isValid() ? Theme::outTone2() : Theme::purple();
+    const QColor a = headA_.isValid() ? headA_ : Theme::outTone(), b = headB_.isValid() ? headB_ : (Theme::outTone2().isValid() ? Theme::outTone2() : Theme::purple());
     const QColor ink = inkOn(a, b);
     const QString f = QString("font-size: %1px;").arg(Theme::fontPx());
     nickName_->setStyleSheet(QString("color: %1; font-weight: 700; font-size: %2px; background: transparent;").arg(ink.name()).arg(Theme::fontPx() + 3));
     nickSub_->setStyleSheet(QString("color: %1; font-size: %2px; background: transparent;").arg(ink.name()).arg(Theme::fontPx() - 1));
     chTitle_->setStyleSheet(QString("color: %1; font-weight: 600; %2 background: transparent;").arg(Theme::text().name(), f));
     chSub_->setStyleSheet(QString("color: %1; font-size: %2px; background: transparent;").arg(Theme::muted().name()).arg(Theme::fontPx() - 2));
+    for (QLabel *l : channel_->findChildren<QLabel *>("panelHead")) l->setStyleSheet(QString("color: %1; font-weight: 700; %2 background: transparent;").arg(Theme::text().name(), f));
     giftHead_->setStyleSheet(QString("color: %1; font-weight: 700; %2 background: transparent;").arg(Theme::text().name(), f));
     for (QPushButton *b2 : nick_->findChildren<QPushButton *>()) {
         const QString ic = b2->property("gsIcon").toString();
@@ -252,7 +409,8 @@ void ProfilePanel::refreshLook() {
 }
 
 void ProfilePanel::paintNickText() {
-    if (!name_.isEmpty()) nickName_->setText(name_);
+    nickName_->setTextFormat(Qt::RichText);
+    if (!name_.isEmpty()) nickName_->setText(name_.toHtmlEscaped() + (premium_ ? QStringLiteral("  <span style='color:#F5C542;'>&#9733;</span>") : QString()));
     nickSub_->setText(username_.isEmpty() ? "в сети" : "@" + username_);
     const QColor a = Theme::outTone(), b = Theme::outTone2().isValid() ? Theme::outTone2() : Theme::purple();
     (void)b;
@@ -270,9 +428,17 @@ void ProfilePanel::setInfo(const QList<QPair<QString, QString>> &rows) {
         if (it->widget()) it->widget()->deleteLater();
         delete it;
     }
+    auto *headRow = new QWidget;
+    auto *hr = new QHBoxLayout(headRow);
+    hr->setContentsMargins(0, 0, 0, 0);
     auto *head = new QLabel("Информация");
     head->setStyleSheet(QString("color: %1; font-weight: 700; font-size: %2px; background: transparent;").arg(Theme::text().name()).arg(Theme::fontPx()));
-    infoLay_->addWidget(head);
+    hr->addWidget(head);
+    hr->addStretch(1);
+    auto *pen = pencil("Изменить: день рождения, адрес, «о себе»");
+    connect(pen, &QPushButton::clicked, this, [this] { editInfo(); });
+    hr->addWidget(pen);
+    infoLay_->addWidget(headRow);
     bool any = false;
     for (const auto &r : rows) {
         if (r.second.trimmed().isEmpty()) continue;
@@ -309,8 +475,40 @@ void ProfilePanel::setGifts(const GiftSummary &g, bool known) {
     if (!known) { line("загрузка…", true); return; }
     if (!g.total) { line("Подарков пока нет.", true); return; }
     line(g.nft ? QString("Всего %1, из них NFT: %2").arg(g.total).arg(g.nft) : QString("Всего: %1").arg(g.total), true);
-    for (const QString &n : g.names) line(n, false);
-    if (g.total > g.names.size()) line(QString("…и ещё %1").arg(g.total - g.names.size()), true);
+    if (tiles_.isEmpty()) {                          // картинок нет (старая версия TDLib) — хотя бы названия
+        for (const QString &n : g.names) line(n, false);
+        if (g.total > g.names.size()) line(QString("…и ещё %1").arg(g.total - g.names.size()), true);
+        return;
+    }
+    tileHost_ = new QWidget;
+    tileHost_->setStyleSheet("background: transparent;");
+    auto *grid = new QGridLayout(tileHost_);
+    grid->setContentsMargins(0, 2, 0, 2);
+    grid->setSpacing(6);
+    const int shown = qMin(6, int(tiles_.size()));
+    for (int i = 0; i < shown; ++i) {
+        const Tile &t = tiles_.at(i);
+        auto *w = new GiftTile;
+        w->nft = t.nft;
+        w->center = t.center;
+        w->edge = t.edge;
+        w->number = t.number ? "#" + QString::number(t.number) : QString();
+        w->setToolTip(t.title.isEmpty() ? (t.nft ? "NFT-подарок" : "Подарок") : t.title);
+        if (!t.path.isEmpty()) w->img.load(t.path);
+        grid->addWidget(w, i / 2, i % 2);
+        if (w->img.isNull() && t.fileId > 0) {
+            QPointer<GiftTile> gw(w);
+            s_->ask({{"@type", "downloadFile"}, {"file_id", t.fileId}, {"priority", 6}, {"offset", 0}, {"limit", 0}, {"synchronous", true}}, [gw](const QJsonObject &f) {
+                if (!gw || isErr(f)) return;
+                const QJsonObject loc = f.value("local").toObject();
+                if (!loc.value("is_downloading_completed").toBool()) return;
+                gw->img.load(S(loc.value("path")));
+                gw->update();
+            });
+        }
+    }
+    giftLay_->addWidget(tileHost_);
+    if (g.total > shown) line(QString("…и ещё %1").arg(g.total - shown), true);
 }
 
 void ProfilePanel::reload(bool force) {
@@ -324,9 +522,11 @@ void ProfilePanel::reload(bool force) {
     s_->ask({{"@type", "getUser"}, {"user_id", double(me)}}, [g, this](const QJsonObject &u) {
         if (!g || isErr(u)) return;
         name_ = (S(u.value("first_name")) + " " + S(u.value("last_name"))).trimmed();
+        premium_ = u.value("is_premium").toBool();
         const QJsonArray names = u.value("usernames").toObject().value("active_usernames").toArray();
         username_ = names.isEmpty() ? S(u.value("usernames").toObject().value("editable_username")) : S(names.at(0));
         paintNickText();
+        applyUserColors(u);
         const QString phone = S(u.value("phone_number"));
         s_->ask({{"@type", "getUserFullInfo"}, {"user_id", double(s_->myId())}}, [g, this, phone, names](const QJsonObject &f) {
             if (!g) return;
@@ -336,6 +536,9 @@ void ProfilePanel::reload(bool force) {
             if (!isErr(f)) {
                 const QJsonObject bio = f.value("bio").toObject();
                 const QString b = S(bio.value("text")).isEmpty() ? S(f.value("bio")) : S(bio.value("text"));
+                bio_ = b;
+                birthdate_ = f.value("birthdate").toObject();
+                address_ = S(f.value("business_info").toObject().value("location").toObject().value("address"));
                 rows.append({"День рождения", birthdayLine(f.value("birthdate").toObject())});
                 rows.append({"Адрес", S(f.value("business_info").toObject().value("location").toObject().value("address"))});
                 rows.append({"О себе", b});
@@ -364,12 +567,195 @@ void ProfilePanel::reload(bool force) {
     const QJsonObject owner{{"@type", "messageSenderUser"}, {"user_id", double(me)}};
     s_->ask({{"@type", "getReceivedGifts"}, {"owner_id", owner}, {"offset", ""}, {"limit", 12}}, [g, this, me](const QJsonObject &r) {
         if (!g) return;
-        if (!isErr(r)) { setGifts(giftSummary(r), true); return; }
+        if (!isErr(r)) { tiles_ = giftTiles(r); setGifts(giftSummary(r), true); gotGiftColors(); return; }
         s_->ask({{"@type", "getUserGifts"}, {"user_id", double(me)}, {"offset", ""}, {"limit", 12}}, [g, this](const QJsonObject &r2) {
             if (!g) return;
+            tiles_ = isErr(r2) ? QList<Tile>() : giftTiles(r2);
             setGifts(isErr(r2) ? GiftSummary() : giftSummary(r2), true);
+            gotGiftColors();
         });
     });
+}
+
+// Цвет шапки как в Telegram: если у человека статус из NFT-подарка — его фон, иначе цвет профиля (Premium), иначе фон первого NFT-подарка.
+void ProfilePanel::applyUserColors(const QJsonObject &u) {
+    headFromUser_ = false;
+    const QJsonObject st = u.value("emoji_status").toObject().value("type").toObject();
+    if (st.value("@type").toString() == "emojiStatusTypeUpgradedGift") {
+        const QJsonObject c = st.value("backdrop_colors").toObject();
+        const QColor a = rgbOf(c.value("center_color")), b = rgbOf(c.value("edge_color"));
+        if (a.isValid()) { headFromUser_ = true; setHeadColors(a, b.isValid() ? b : a.darker(140)); return; }
+    }
+    const int pid = u.contains("profile_accent_color_id") ? u.value("profile_accent_color_id").toInt(-1) : -1;
+    if (pid < 0) return;
+    QPointer<ProfilePanel> g(this);
+    s_->ask({{"@type", "getProfileAccentColors"}}, [g, this, pid](const QJsonObject &r) {
+        if (!g || isErr(r)) return;
+        for (const QJsonValue &v : r.value("colors").toArray()) {
+            const QJsonObject o = v.toObject();
+            if (o.value("id").toInt(-1) != pid) continue;
+            const QJsonObject th = o.value("dark_theme_colors").toObject();
+            QJsonArray bg = th.value("background_colors").toArray();
+            if (bg.isEmpty()) bg = th.value("palette_colors").toArray();
+            if (bg.isEmpty()) return;
+            const QColor a = rgbOf(bg.at(0)), b = bg.size() > 1 ? rgbOf(bg.at(1)) : QColor();
+            if (a.isValid()) { headFromUser_ = true; setHeadColors(a, b.isValid() ? b : a.darker(130)); }
+            return;
+        }
+    });
+}
+
+void ProfilePanel::gotGiftColors() {
+    if (headFromUser_ || headA_.isValid()) return;
+    for (const Tile &t : tiles_)
+        if (t.nft && t.center.isValid()) { setHeadColors(t.center, t.edge.isValid() ? t.edge : t.center.darker(140)); return; }
+}
+
+namespace {
+class PanelDialog : public QDialog {
+public:
+    using QDialog::QDialog;
+protected:
+    void paintEvent(QPaintEvent *) override { Theme::paintGhostBg(this); }
+};
+}
+
+// Карандаш у «Информации»: день рождения, адрес, «о себе».
+void ProfilePanel::editInfo() {
+    auto *d = new PanelDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Изменить профиль");
+    d->resize(420, 420);
+    auto *l = new QVBoxLayout(d);
+    l->addWidget(new QLabel("О себе"));
+    auto *bio = new QPlainTextEdit(bio_);
+    bio->setFixedHeight(80);
+    l->addWidget(bio);
+    l->addWidget(new QLabel("День рождения (год можно не указывать)"));
+    auto *row = new QHBoxLayout;
+    auto *dd = new QSpinBox; dd->setRange(0, 31); dd->setSpecialValueText("день"); dd->setValue(birthdate_.value("day").toInt());
+    auto *mm = new QSpinBox; mm->setRange(0, 12); mm->setSpecialValueText("месяц"); mm->setValue(birthdate_.value("month").toInt());
+    auto *yy = new QSpinBox; yy->setRange(0, 2026); yy->setSpecialValueText("год"); yy->setValue(birthdate_.value("year").toInt());
+    row->addWidget(dd); row->addWidget(mm); row->addWidget(yy);
+    l->addLayout(row);
+    l->addWidget(new QLabel("Адрес"));
+    auto *addr = new QLineEdit(address_);
+    l->addWidget(addr);
+    auto *note = new QLabel("Номер телефона и @имя меняются в «Настройки → Профиль».");
+    note->setObjectName("muted");
+    note->setWordWrap(true);
+    l->addWidget(note);
+    l->addStretch(1);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    l->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    QPointer<ProfilePanel> g(this);
+    connect(bb, &QDialogButtonBox::accepted, d, [this, d, g, bio, dd, mm, yy, addr] {
+        s_->ask({{"@type", "setBio"}, {"bio", bio->toPlainText().trimmed()}}, nullptr);
+        QJsonObject req{{"@type", "setBirthdate"}};
+        if (dd->value() && mm->value()) {
+            QJsonObject b{{"day", dd->value()}, {"month", mm->value()}};
+            if (yy->value()) b["year"] = yy->value();
+            req["birthdate"] = b;
+        }
+        s_->ask(req, nullptr);
+        const QString a = addr->text().trimmed();
+        QJsonObject loc{{"@type", "businessLocation"}, {"address", a}};
+        QJsonObject lr{{"@type", "setBusinessLocation"}};
+        if (!a.isEmpty()) lr["location"] = loc;
+        s_->ask(lr, [g](const QJsonObject &) { if (g) g->reload(true); });
+        d->accept();
+    });
+    d->open();
+}
+
+// Карандаш у «Канала»: выбрать канал для профиля из тех, что подходят.
+void ProfilePanel::editChannel() {
+    auto *d = new PanelDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Канал в профиле");
+    d->resize(380, 420);
+    auto *l = new QVBoxLayout(d);
+    auto *hint = new QLabel("Выберите канал, который будет виден в вашем профиле. Подходят каналы, которыми вы владеете.");
+    hint->setObjectName("muted");
+    hint->setWordWrap(true);
+    l->addWidget(hint);
+    auto *list = new QListWidget;
+    l->addWidget(list, 1);
+    list->addItem("Загружаю…");
+    auto *bb = new QDialogButtonBox;
+    auto *ok = bb->addButton("Выбрать", QDialogButtonBox::AcceptRole);
+    auto *none = bb->addButton("Убрать канал", QDialogButtonBox::DestructiveRole);
+    bb->addButton(QDialogButtonBox::Cancel);
+    l->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    QPointer<QDialog> gd(d);
+    s_->ask({{"@type", "getSuitablePersonalChats"}}, [this, gd, list](const QJsonObject &r) {
+        if (!gd) return;
+        list->clear();
+        const QJsonArray ids = r.value("chat_ids").toArray();
+        if (isErr(r) || ids.isEmpty()) { list->addItem("Подходящих каналов нет"); return; }
+        for (const QJsonValue &v : ids) {
+            const qint64 id = I(v);
+            const ChatInfo *ci = s_->chats.find(id);
+            auto *it = new QListWidgetItem(ci ? ci->title : QString::number(id));
+            it->setData(Qt::UserRole, double(id));
+            list->addItem(it);
+        }
+    });
+    QPointer<ProfilePanel> g(this);
+    auto apply = [this, d, g](qint64 id) {
+        s_->ask({{"@type", "setPersonalChat"}, {"chat_id", double(id)}}, [g](const QJsonObject &) { if (g) g->reload(true); });
+        d->accept();
+    };
+    connect(ok, &QPushButton::clicked, d, [list, apply] {
+        auto *it = list->currentItem();
+        if (it && it->data(Qt::UserRole).isValid()) apply(qint64(it->data(Qt::UserRole).toDouble()));
+    });
+    connect(none, &QPushButton::clicked, d, [apply] { apply(0); });
+    d->open();
+}
+
+// Карандаш у подарков: отметить, какие показывать в профиле.
+void ProfilePanel::editGifts() {
+    auto *d = new PanelDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle("Подарки в профиле");
+    d->resize(380, 460);
+    auto *l = new QVBoxLayout(d);
+    auto *hint = new QLabel("Отмеченные подарки видны всем в вашем профиле. Снимите галочку, чтобы скрыть подарок.");
+    hint->setObjectName("muted");
+    hint->setWordWrap(true);
+    l->addWidget(hint);
+    auto *list = new QListWidget;
+    l->addWidget(list, 1);
+    for (const Tile &t : tiles_) {
+        QString nm = t.title.isEmpty() ? (t.nft ? "NFT-подарок" : "Подарок") : t.title;
+        if (t.number) nm += " #" + QString::number(t.number);
+        auto *it = new QListWidgetItem(nm);
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(t.saved ? Qt::Checked : Qt::Unchecked);
+        it->setData(Qt::UserRole, t.receivedId);
+        it->setData(Qt::UserRole + 1, t.saved);
+        list->addItem(it);
+    }
+    if (!list->count()) list->addItem("Подарков пока нет");
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    l->addWidget(bb);
+    connect(bb, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    QPointer<ProfilePanel> g(this);
+    connect(bb, &QDialogButtonBox::accepted, d, [this, d, g, list] {
+        for (int i = 0; i < list->count(); ++i) {
+            QListWidgetItem *it = list->item(i);
+            const QString rid = it->data(Qt::UserRole).toString();
+            const bool now = it->checkState() == Qt::Checked;
+            if (rid.isEmpty() || now == it->data(Qt::UserRole + 1).toBool()) continue;
+            s_->ask({{"@type", "toggleGiftIsSaved"}, {"received_gift_id", rid}, {"is_saved", now}}, nullptr);
+        }
+        QTimer::singleShot(800, this, [g] { if (g) g->reload(true); });
+        d->accept();
+    });
+    d->open();
 }
 
 // ---------------------------------------------------------------------------------------------------------------- ProfileDrawer
@@ -466,12 +852,13 @@ SideColumn::SideColumn(QWidget *parent) : QWidget(parent) {
         if (open_) return;
         hide();
         if (content_) { content_->deleteLater(); content_ = nullptr; }
+        emit closedColumn();
     });
 }
 
 // Содержимое привязано к левому краю колонки: пока колонка растёт, оно «въезжает» справа, а не открывается шторкой.
 void SideColumn::layoutInner() {
-    if (content_) content_->setGeometry(kSidePad, kSidePad, kSideInner, qMax(120, height() - 2 * kSidePad));
+    if (content_) content_->setGeometry(kSidePad, kSidePad, kSideInner, qMax(120, height() - 2 * kSidePad));   // окно при открытии растёт на ширину колонки (MainWindow::growFor)
     x_->move(kSidePad + kSideInner - x_->width() - 12, kSidePad + 12);
     x_->raise();
 }
@@ -489,7 +876,7 @@ void SideColumn::animateTo(double v) {
     if (Prefs::i().light()) {
         t_ = v;
         apply();
-        if (v == 0) { hide(); if (content_) { content_->deleteLater(); content_ = nullptr; } }
+        if (v == 0) { hide(); if (content_) { content_->deleteLater(); content_ = nullptr; } emit closedColumn(); }
         return;
     }
     anim_->setStartValue(t_);
@@ -520,6 +907,7 @@ void SideColumn::closeColumn(bool animate) {
         apply();
         hide();
         if (content_) { content_->deleteLater(); content_ = nullptr; }
+        emit closedColumn();
         return;
     }
     animateTo(0);

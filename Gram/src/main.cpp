@@ -49,6 +49,7 @@ int main(int argc, char **argv) {
         return rc;
     }
     app.setStyleSheet(Theme::styleSheet());
+    Theme::installMenuStyle(&app);
     QString err;
     if (selftestTd) {   // проверка сборки: tdjson находится, открывается и TDLib доходит до «введите номер» (сеть не нужна)
         TdBackend td;

@@ -26,7 +26,7 @@ public:
     Auth auth() const { return auth_; }
     qint64 currentChat() const { return current_; }
     qint64 myId() const { return myId_; }
-    struct FolderInfo { int id = 0; QString name; };
+    struct FolderInfo { int id = 0; QString name; qint64 emojiId = 0; };   // emojiId — кастомный эмодзи в названии (рисуется значком вкладки)
     QVector<FolderInfo> folders;           // папки с чатами (обновляет Telegram)
     QString userName(qint64 id) const { return names_.value(id); }
     QString userPhoto(qint64 id) const { return userPhotoPath_.value(id); }   // скачанное фото профиля (маленькое) или пусто
@@ -103,6 +103,7 @@ private:
     qint64 current_ = 0;
     qint64 myId_ = 0;
     QHash<qint64, QString> userPhotoPath_;
+    QSet<int> msgPhotoFiles_;                // фото из переписки: при скачивании копируются в выбранную папку (Prefs::photoDir)
     QHash<int, qint64> userPhotoFile_;       // номер файла фото → чей он
     QSet<int> folderLoaded_;                  // папки, чаты которых уже запрошены
     void loadChatList(const QJsonObject &list, int round = 0);

@@ -48,6 +48,7 @@ private:
     QLineEdit *memberSearch_ = nullptr;
     qint64 mediaChat_ = 0, sgId_ = 0;
     QSet<int> mediaLoaded_;
+    QString mediaErr_;
     struct Row { QString title, sub, url; qint64 chat = 0; QString icon; };
     QHash<int, QList<Row>> mediaRows_;
     QJsonArray basicMembers_;

@@ -213,7 +213,7 @@ void MockBackend::send(const QJsonObject &req) {
         else r = {QJsonObject{{"@type", "userPrivacySettingRuleAllowAll"}}};
         reply(req, {{"@type", "userPrivacySettingRules"}, {"rules", r}});
     } else if (t == "getAccountTtl") {
-        reply(req, {{"@type", "accountTtl"}, {"days", 180}});
+        reply(req, {{"@type", "accountTtl"}, {"days", 730}});
     } else if (t == "getPasswordState") {
         reply(req, {{"@type", "passwordState"}, {"has_password", true}});
     } else if (t == "getBlockedMessageSenders") {
@@ -236,14 +236,20 @@ void MockBackend::send(const QJsonObject &req) {
         }
         reply(req, {{"@type", "stickers"}, {"stickers", st}});
     } else if (t == "getReceivedGifts") {
-        const QJsonObject nft1{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"@type", "upgradedGift"}, {"title", "Plush Pepe"}, {"number", 1204}}}}}};
-        const QJsonObject nft2{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", QJsonObject{{"@type", "upgradedGift"}, {"title", "Heart Locket"}, {"number", 88}}}}}};
-        const QJsonObject reg{{"@type", "receivedGift"}, {"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"@type", "gift"}, {"id", "1"}, {"star_count", 50}}}}}};
+        auto stk = [](int fid) { return QJsonObject{{"@type", "sticker"}, {"format", QJsonObject{{"@type", "stickerFormatWebp"}}}, {"sticker", QJsonObject{{"@type", "file"}, {"id", fid}}}}; };
+        auto nft = [&](const char *title, int num, int fid, int center, int edge, const char *rid) {
+            QJsonObject up{{"@type", "upgradedGift"}, {"title", title}, {"number", num}, {"model", QJsonObject{{"sticker", stk(fid)}}},
+                           {"backdrop", QJsonObject{{"colors", QJsonObject{{"center_color", center}, {"edge_color", edge}}}}}};
+            return QJsonObject{{"@type", "receivedGift"}, {"received_gift_id", rid}, {"is_saved", true}, {"gift", QJsonObject{{"@type", "sentGiftUpgraded"}, {"gift", up}}}};
+        };
+        const QJsonObject nft1 = nft("Plush Pepe", 1204, 9001, 0x6AA4D8, 0x2F5F95, "g1");
+        const QJsonObject nft2 = nft("Heart Locket", 88, 9002, 0xB06AD8, 0x5C2F95, "g2");
+        const QJsonObject reg{{"@type", "receivedGift"}, {"received_gift_id", "g3"}, {"is_saved", true}, {"gift", QJsonObject{{"@type", "sentGiftRegular"}, {"gift", QJsonObject{{"@type", "gift"}, {"id", "1"}, {"star_count", 50}, {"sticker", stk(9003)}}}}}};
         reply(req, {{"@type", "receivedGifts"}, {"total_count", 5}, {"gifts", QJsonArray{nft1, nft2, reg}}});
     } else if (t == "getUser") {
         if (qint64(req.value("user_id").toDouble()) == 100) {
             reply(req, {{"@type", "user"}, {"id", 100}, {"first_name", "Алекс"}, {"last_name", "Демо"}, {"phone_number", "490000000000"},
-                        {"usernames", QJsonObject{{"active_usernames", QJsonArray{"alex_demo"}}, {"editable_username", "alex_demo"}}},
+                        {"usernames", QJsonObject{{"active_usernames", QJsonArray{"alex_demo"}}, {"editable_username", "alex_demo"}}}, {"profile_accent_color_id", 7},
                         {"status", QJsonObject{{"@type", "userStatusOnline"}}}});
         } else
         reply(req, {{"@type", "user"}, {"id", req.value("user_id")}, {"first_name", "Собеседник"}, {"last_name", ""},
@@ -272,8 +278,25 @@ void MockBackend::send(const QJsonObject &req) {
     } else if (t == "getChatHistory") {
         if (req.value("from_message_id").toDouble() > 0) reply(req, {{"@type", "messages"}, {"total_count", 0}, {"messages", QJsonArray()}});
         else reply(req, history(qint64(req.value("chat_id").toDouble())));
+    } else if (t == "getStorageStatistics") {
+        auto ft = [](const char *type, qint64 size) { return QJsonObject{{"file_type", QJsonObject{{"@type", type}}}, {"size", double(size)}, {"count", 12}}; };
+        reply(req, {{"@type", "storageStatistics"}, {"size", 900000000.0}, {"count", 80}, {"by_chat", QJsonArray{QJsonObject{{"chat_id", 0}, {"by_file_type", QJsonArray{
+            ft("fileTypePhoto", 312000000), ft("fileTypeVideo", 540000000), ft("fileTypeDocument", 28000000), ft("fileTypeVoiceNote", 9000000)}}}}}});
+    } else if (t == "getNetworkStatistics") {
+        auto en = [](const char *net, qint64 rx, qint64 tx) { return QJsonObject{{"@type", "networkStatisticsEntryFile"}, {"network_type", QJsonObject{{"@type", net}}}, {"received_bytes", double(rx)}, {"sent_bytes", double(tx)}}; };
+        reply(req, {{"@type", "networkStatistics"}, {"since_date", QDateTime::currentSecsSinceEpoch() - 86400 * 30}, {"entries", QJsonArray{en("networkTypeWiFi", 1800000000, 90000000), en("networkTypeMobile", 210000000, 12000000)}}});
+    } else if (t == "getAutoDownloadSettingsPresets") {
+        QJsonObject one{{"@type", "autoDownloadSettings"}, {"is_auto_download_enabled", true}, {"max_photo_file_size", 1048576}};
+        reply(req, {{"@type", "autoDownloadSettingsPresets"}, {"low", one}, {"medium", one}, {"high", one}});
+    } else if (t == "getProfileAccentColors") {
+        reply(req, {{"@type", "profileAccentColors"}, {"colors", QJsonArray{QJsonObject{{"@type", "profileAccentColor"}, {"id", 7},
+            {"dark_theme_colors", QJsonObject{{"background_colors", QJsonArray{0xB45FE0, 0x7A66E8}}}}}}}});
     } else if (t == "downloadFile") {
         const int fid = req.value("file_id").toInt();
+        if (req.value("synchronous").toBool()) {
+            reply(req, {{"@type", "file"}, {"id", fid}, {"local", QJsonObject{{"path", Session::dataDir() + (fid % 2 ? "/mock-emoji2.png" : "/mock-emoji1.png")}, {"is_downloading_completed", true}}}});
+            return;
+        }
         reply(req, {{"@type", "file"}, {"id", fid}});
         later(150, {{"@type", "updateFile"}, {"file", QJsonObject{{"@type", "file"}, {"id", fid},
             {"local", QJsonObject{{"path", fid >= 9000 ? Session::dataDir() + (fid % 2 ? "/mock-emoji2.png" : "/mock-emoji1.png") : photoPath_}, {"is_downloading_completed", true}}}}}});

@@ -15,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QPainterPath>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLinearGradient>
@@ -166,7 +167,17 @@ protected:
         QColor a = Theme::purple(); a.setAlpha(150);
         QColor b = Theme::purple(); b.setAlpha(0);
         g.setColorAt(0, a); g.setColorAt(1, b);
-        p.fillRect(rect(), g);
+        // верхние углы повторяют скругление колонки, а не торчат квадратом
+        const double r = Theme::rad(22);
+        QPainterPath path;
+        path.moveTo(0, height());
+        path.lineTo(0, r);
+        path.arcTo(QRectF(0, 0, 2 * r, 2 * r), 180, -90);
+        path.lineTo(width() - r, 0);
+        path.arcTo(QRectF(width() - 2 * r, 0, 2 * r, 2 * r), 90, -90);
+        path.lineTo(width(), height());
+        path.closeSubpath();
+        p.fillPath(path, g);
     }
 };
 
@@ -190,6 +201,7 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     auto *area = new QScrollArea;
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     area->viewport()->setAutoFillBackground(false);
     area->setStyleSheet("QScrollArea { background: transparent; }");
     outer->addWidget(area);
@@ -246,9 +258,15 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     mediaTabs_ = new QTabBar;
     mediaTabs_->setExpanding(false);
     mediaTabs_->setDrawBase(false);
+    mediaTabs_->setUsesScrollButtons(false);
+    mediaTabs_->setElideMode(Qt::ElideNone);
     ml->addWidget(mediaTabs_);
     mediaList_ = new QListWidget;
-    mediaList_->setMinimumHeight(240);
+    mediaList_->setMinimumHeight(0);
+    mediaList_->setFrameShape(QFrame::NoFrame);
+    mediaList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mediaList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    mediaList_->setStyleSheet("QListWidget { background: rgba(255,255,255,0.04); border-radius: 16px; padding: 4px; } QListWidget::item { padding: 6px 8px; border-radius: 10px; } QListWidget::item:hover { background: rgba(255,255,255,0.07); }");
     mediaList_->setIconSize(QSize(22, 22));
     mediaList_->setToolTip("Двойное нажатие: ссылку откроет в браузере, остальное — перейдёт в чат");
     ml->addWidget(mediaList_);
@@ -269,15 +287,15 @@ ProfileDialog::ProfileDialog(Session *s, qint64 chatId, qint64 userId, QWidget *
     mh->addWidget(memberSearch_, 1);
     ul->addLayout(mh);
     members_ = new QListWidget;
-    members_->setMinimumHeight(240);
+    members_->setMinimumHeight(0);
+    members_->setFrameShape(QFrame::NoFrame);
+    members_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    members_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    members_->setIconSize(QSize(36, 36));
+    members_->setStyleSheet("QListWidget { background: rgba(255,255,255,0.04); border-radius: 16px; padding: 4px; } QListWidget::item { padding: 5px 8px; border-radius: 10px; } QListWidget::item:hover { background: rgba(255,255,255,0.07); }");
     ul->addWidget(members_);
     membersBox_->hide();
     body->addWidget(membersBox_);
-    auto *note = new QLabel("Истории, подарки и музыка профиля пока не поддерживаются.");
-    note->setObjectName("muted");
-    note->setWordWrap(true);
-    note->setStyleSheet("font-size: 12px;");
-    body->addWidget(note);
     col->addStretch(1);
     connect(members_, &QListWidget::itemActivated, this, [this](QListWidgetItem *it) {
         auto *d = new ProfileDialog(s_, 0, qint64(it->data(Qt::UserRole).toDouble()), this);
@@ -582,12 +600,20 @@ void ProfileDialog::fillMembers(const QJsonArray &members) {
         QString role;
         if (stt == "chatMemberStatusCreator") role = S(st.value("custom_title")).isEmpty() ? "владелец" : S(st.value("custom_title"));
         else if (stt == "chatMemberStatusAdministrator") role = S(st.value("custom_title")).isEmpty() ? "админ" : S(st.value("custom_title"));
-        const QString suffix = role.isEmpty() ? QString() : "  ·  " + role;
-        auto *it = new QListWidgetItem((s_->userName(uid).isEmpty() ? QString("…") : s_->userName(uid)) + suffix);
+        const QString suffix = role.isEmpty() ? QString() : "\n" + role;
+        const QString first = s_->userName(uid).isEmpty() ? QString("…") : s_->userName(uid);
+        auto *it = new QListWidgetItem(QIcon(Theme::avatar(first, uid, 36)), first + suffix);
         it->setData(Qt::UserRole, double(uid));
+        it->setSizeHint(QSize(0, role.isEmpty() ? 46 : 54));
         members_->addItem(it);
-        s_->ask({{"@type", "getUser"}, {"user_id", double(uid)}}, [g, it, suffix](const QJsonObject &u) { if (g && !isErr(u)) it->setText(fullName(u) + suffix); });
+        s_->ask({{"@type", "getUser"}, {"user_id", double(uid)}}, [g, it, suffix, uid](const QJsonObject &u) {
+            if (!g || isErr(u)) return;
+            const QString nm = fullName(u);
+            it->setText(nm + suffix);
+            it->setIcon(QIcon(Theme::avatar(nm, uid, 36)));
+        });
     }
+    members_->setFixedHeight(qBound(60, members_->count() * 50 + 12, 360));
 }
 
 void ProfileDialog::loadMedia(qint64 chat) {
@@ -632,6 +658,7 @@ void ProfileDialog::loadMediaList(int tab) {
     mediaLoaded_.insert(tab);
     mediaList_->clear();
     mediaList_->addItem("Загружаю…");
+    mediaList_->setFixedHeight(64);
     QPointer<ProfileDialog> g(this);
     s_->ask({{"@type", "searchChatMessages"}, {"chat_id", double(mediaChat_)}, {"query", ""}, {"from_message_id", 0}, {"offset", 0}, {"limit", 50},
              {"filter", QJsonObject{{"@type", mediaTabs_->tabData(tab).toString()}}}},
@@ -639,6 +666,7 @@ void ProfileDialog::loadMediaList(int tab) {
                 if (!g) return;
                 QList<MediaRow> rows;
                 QList<qint64> chats;
+                mediaErr_ = isErr(r) ? S(r.value("message")) : QString();
                 if (!isErr(r)) for (const QJsonValue &v : r.value("messages").toArray()) { rows.append(mediaRow(v.toObject())); chats.append(I(v.toObject().value("chat_id"))); }
                 mediaRows_[tab].clear();
                 for (int i = 0; i < rows.size(); ++i) mediaRows_[tab].append({rows[i].title, rows[i].sub, rows[i].url, chats[i], rows[i].icon});
@@ -650,7 +678,15 @@ void ProfileDialog::showMedia(int tab) {
     if (mediaTabs_->currentIndex() != tab) return;
     mediaList_->clear();
     const auto &rows = mediaRows_.value(tab);
-    if (rows.isEmpty()) { mediaList_->addItem("Пока ничего"); return; }
+    if (rows.isEmpty()) {
+        auto *it = new QListWidgetItem(mediaErr_.isEmpty() ? QString("Здесь пока ничего нет") : QString("Не получилось загрузить: ") + mediaErr_);
+        it->setFlags(Qt::NoItemFlags);
+        it->setTextAlignment(Qt::AlignCenter);
+        mediaList_->addItem(it);
+        mediaList_->setFixedHeight(64);
+        return;
+    }
+    mediaList_->setFixedHeight(qBound(60, int(rows.size()) * 50 + 12, 330));
     for (const auto &r : rows) {
         auto *it = new QListWidgetItem(r.title + "\n" + r.sub);
         it->setData(Qt::UserRole, r.url);
