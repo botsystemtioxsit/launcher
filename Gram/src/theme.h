@@ -26,6 +26,9 @@ inline QColor outBubble() { return QColor("#3A2470"); }
 inline QColor red() { return QColor("#FF3131"); }
 inline QColor green() { return QColor("#00BF63"); }
 
+double roundK();                                // 0.0 (квадратный) … 1.0 (круглый)
+int rad(int base);                              // скругление base пикселей с учётом ползунка «Скругление интерфейса»
+
 QString styleSheet();
 QColor colorFor(qint64 id);                     // цвет аватарки/имени по номеру
 QPixmap avatar(const QString &title, qint64 id, int size, const QPixmap &photo = QPixmap(), bool online = false);   // круглый, с зелёной точкой «в сети»

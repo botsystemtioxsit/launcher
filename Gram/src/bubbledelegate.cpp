@@ -26,7 +26,7 @@ QPixmap loadPhoto(const QString &path) {
 
 QPainterPath bubblePath(const QRectF &r, bool) {
     QPainterPath p;
-    const int rad = Prefs::i().radius();
+    const int rad = Theme::rad(Prefs::i().radius());
     p.addRoundedRect(r, rad, rad);
     return p;
 }
@@ -154,7 +154,7 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
     if (L.imgH) {
         const QRect ir(bub.left() + kPad, y, L.imgW, L.imgH);
         QPainterPath ip;
-        ip.addRoundedRect(ir, 8, 8);
+        ip.addRoundedRect(ir, Theme::rad(8), Theme::rad(8));
         p->save();
         p->setClipPath(ip);
         const QPixmap pm = m.photoPath.isEmpty() ? QPixmap() : loadPhoto(m.photoPath);
@@ -210,7 +210,8 @@ void BubbleDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const Q
         const QPointF c = m.out ? QPointF(bub.right() + 4, bub.top() - 4) : QPointF(bub.left() - 4, bub.top() - 4);
         p->setPen(Qt::NoPen);
         p->setBrush(Theme::bg());
-        p->drawEllipse(c, kAv / 2.0 + 2.5, kAv / 2.0 + 2.5);
+        const qreal ar = kAv / 2.0 + 2.5;
+        p->drawRoundedRect(QRectF(c.x() - ar, c.y() - ar, 2 * ar, 2 * ar), ar * Theme::roundK(), ar * Theme::roundK());
         const QPixmap av = avatarFor ? avatarFor(m, kAv) : Theme::avatar(m.senderName, m.out ? 1 : m.senderUser, kAv);
         p->drawPixmap(QPointF(c.x() - kAv / 2.0, c.y() - kAv / 2.0), av);
     }
@@ -273,11 +274,11 @@ void RailDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     if (opt.state & QStyle::State_Selected) {
         p->setPen(QPen(Theme::accent(), 3));
         p->setBrush(Qt::NoBrush);
-        p->drawEllipse(ar.adjusted(-5, -5, 5, 5));
+        p->drawRoundedRect(ar.adjusted(-5, -5, 5, 5), (av / 2 + 5) * Theme::roundK(), (av / 2 + 5) * Theme::roundK());
     } else if (opt.state & QStyle::State_MouseOver) {
         p->setPen(QPen(QColor(255, 255, 255, 80), 2));
         p->setBrush(Qt::NoBrush);
-        p->drawEllipse(ar.adjusted(-4, -4, 4, 4));
+        p->drawRoundedRect(ar.adjusted(-4, -4, 4, 4), (av / 2 + 4) * Theme::roundK(), (av / 2 + 4) * Theme::roundK());
     }
     QPixmap photo;
     if (!c.photoPath.isEmpty()) photo = loadPhoto(c.photoPath);
@@ -291,7 +292,7 @@ void RailDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
         const QRect b(ar.right() - w + 8, ar.top() - 5, w, 20);
         p->setPen(QPen(Theme::bg(), 2));
         p->setBrush(c.muted ? Theme::line() : Theme::accent());
-        p->drawRoundedRect(b, 10, 10);
+        p->drawRoundedRect(b, Theme::rad(10), Theme::rad(10));
         p->setPen(c.muted ? Theme::text() : Theme::onAccent());
         p->setFont(f);
         p->drawText(b, Qt::AlignCenter, n);
@@ -312,11 +313,11 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
     if (opt.state & QStyle::State_Selected) {
         p->setPen(QPen(Theme::purple(), 1));
         p->setBrush(QColor(139, 92, 246, 64));
-        p->drawRoundedRect(card, 12, 12);
+        p->drawRoundedRect(card, Theme::rad(12), Theme::rad(12));
     } else if (opt.state & QStyle::State_MouseOver) {
         p->setPen(Qt::NoPen);
         p->setBrush(QColor(255, 255, 255, 14));
-        p->drawRoundedRect(card, 12, 12);
+        p->drawRoundedRect(card, Theme::rad(12), Theme::rad(12));
     }
     const int av = r.height() < 60 ? 36 : 46;
     const int rowTop = r.height() < 60 ? 6 : 12, rowTop2 = r.height() < 60 ? 28 : 36;
@@ -345,7 +346,7 @@ void ChatDelegate::paint(QPainter *p, const QStyleOptionViewItem &opt, const QMo
         const QRect b(r.right() - 12 - bw, r.top() + rowTop2, bw, 20);
         p->setPen(Qt::NoPen);
         p->setBrush(c.muted ? Theme::line() : Theme::accent());
-        p->drawRoundedRect(b, 6, 6);
+        p->drawRoundedRect(b, Theme::rad(6), Theme::rad(6));
         p->setPen(c.muted ? Theme::text() : Theme::bg());
         QFont bf = opt.font;
         bf.setWeight(QFont::DemiBold);

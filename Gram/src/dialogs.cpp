@@ -157,7 +157,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         QPainterPath clip;
-        clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+        clip.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(14), Theme::rad(14));
         p.setClipPath(clip);
         const Prefs &P = Prefs::i();
         QPainter &q = p;
@@ -185,7 +185,7 @@ protected:
             else { fill = out ? QColor(ac.red(), ac.green(), ac.blue(), 38) : QColor(255, 255, 255, 12); edge = Qt::transparent; }
             q.setPen(edge.alpha() ? QPen(edge, 1) : QPen(Qt::NoPen));
             q.setBrush(fill);
-            q.drawRoundedRect(r, 14, 14);
+            q.drawRoundedRect(r, Theme::rad(Prefs::i().radius()), Theme::rad(Prefs::i().radius()));
             q.setPen(Theme::text());
             q.drawText(r, Qt::AlignCenter, text);
         };
@@ -193,7 +193,7 @@ protected:
         bubble("Выглядит как надо ✓✓", true, 16 + fm.height() + 30);
         q.setPen(QPen(QColor(255, 255, 255, 30), 1));
         q.setBrush(Qt::NoBrush);
-        q.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
+        q.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(14), Theme::rad(14));
     }
 };
 
@@ -723,6 +723,14 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         v->addWidget(card("Отправка", &in));
         in->addWidget(settingRow("Отправлять сообщение", "Какой клавишей уходит набранный текст", segmented({"Enter", "Ctrl+Enter"}, P.sendByEnter() ? 0 : 1, [](int i) { Prefs::i().setSendByEnter(i == 0); })));
     v->addWidget(card("Оформление", &in));
+    {
+        auto *rd = new QSlider(Qt::Horizontal);
+        rd->setRange(0, 100);
+        rd->setValue(P.round());
+        rd->setMinimumWidth(190);
+        connect(rd, &QSlider::valueChanged, this, [](int v) { Prefs::i().setRound(v); });
+        in->addWidget(settingRow("Скругление интерфейса", "От квадратного (слева) до круглого (справа): аватарки, плашки, кнопки, панели", rd));
+    }
     {
         auto *sw = new QWidget;
         auto *h = new QHBoxLayout(sw);

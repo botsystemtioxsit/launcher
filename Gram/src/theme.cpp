@@ -7,12 +7,17 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
+#include <QRegularExpression>
 
 QColor Theme::accent() {
     const QString a = Prefs::i().accent();
     if (Prefs::isHexColor(a)) return QColor(a);
     return QColor(a == "violet" ? "#8B5CF6" : a == "green" ? "#00BF63" : a == "red" ? "#FF3131" : "#F5C542");
 }
+
+double Theme::roundK() { return Prefs::i().round() / 100.0; }
+
+int Theme::rad(int base) { return qRound(base * roundK()); }
 
 QColor Theme::outTone() {
     const QString o = Prefs::i().outColor();
@@ -174,6 +179,18 @@ QDialog QTreeView, QDialog QTableView { background: #1B0F2E; color: #F7F2FF; alt
     css.replace("%ON%", onAccent().name());
     css.replace("%ACCD%", accent().darker(220).name());
     css.replace("%FS%", QString::number(fontPx()));
+    if (Prefs::i().round() < 100) {      // ползунок «Скругление интерфейса»: все радиусы в стилях умножаем на коэффициент
+        static const QRegularExpression re(QStringLiteral("border-radius:\\s*(\\d+)px"));
+        QString out;
+        int last = 0;
+        auto it = re.globalMatch(css);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            out += css.mid(last, m.capturedStart() - last) + QStringLiteral("border-radius: %1px").arg(rad(m.captured(1).toInt()));
+            last = m.capturedEnd();
+        }
+        css = out + css.mid(last);
+    }
     return css;
 }
 
@@ -191,7 +208,7 @@ QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     QPainterPath clip;
-    clip.addEllipse(QRectF(0, 0, size, size));
+    clip.addRoundedRect(QRectF(0, 0, size, size), size / 2.0 * roundK(), size / 2.0 * roundK());
     p.setClipPath(clip);
     if (!photo.isNull()) {
         p.drawPixmap(QRect(0, 0, size, size), photo.scaled(int(size * dpr), int(size * dpr), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));

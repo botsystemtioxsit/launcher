@@ -53,7 +53,7 @@ protected:
             QPainter p(this);
             p.setRenderHint(QPainter::Antialiasing);
             QPainterPath path;
-            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 32, 32);
+            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(32), Theme::rad(32));
             p.setClipPath(path);
             Theme::paintWall(p, rect());
         }
@@ -71,9 +71,10 @@ public:
         setToolTip("Меню · шестерёнка — настройки");
     }
     void setIdentity(const QString &name, qint64 id) {
-        if (name == name_ && id == id_ && !pm_.isNull()) return;
+        if (name == name_ && id == id_ && rk_ == Prefs::i().round() && !pm_.isNull()) return;
         name_ = name;
         id_ = id;
+        rk_ = Prefs::i().round();
         pm_ = Theme::avatar(name, id ? id : 7, 72);
         update();
     }
@@ -84,7 +85,7 @@ protected:
         if (!pm_.isNull()) p.drawPixmap(2, 2, pm_);
         p.setPen(QPen(Theme::bg(), 3));
         p.setBrush(Theme::panel2());
-        p.drawEllipse(QPointF(66, 66), 15, 15);
+        p.drawRoundedRect(QRectF(51, 51, 30, 30), 15 * Theme::roundK(), 15 * Theme::roundK());
         p.drawPixmap(QPointF(66 - 9, 66 - 9), Icons::pixmap("gear", 18, Theme::text()));
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
@@ -95,6 +96,7 @@ private:
     QPixmap pm_;
     QString name_;
     qint64 id_ = -1;
+    int rk_ = -1;
 };
 }
 
@@ -1110,7 +1112,9 @@ void MainWindow::runShots(const QString &dir) {
                 resize(1100, 720);
             }
             break;
-        case 13: shot("14-custom-look.png"); t->stop(); QCoreApplication::quit(); break;
+        case 13: shot("14-custom-look.png"); Prefs::i().setRound(0); Prefs::i().setAccent("gold"); Prefs::i().setWall("ghost"); Prefs::i().setOutColor("accent"); break;
+        case 14: shot("15-square.png"); Prefs::i().setRound(35); break;
+        case 15: shot("16-half-round.png"); t->stop(); QCoreApplication::quit(); break;
         }
     });
     t->start();

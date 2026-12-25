@@ -44,6 +44,7 @@ Prefs::Prefs() {
     density_ = qBound(0, st.value("density", 0).toInt(), 1);
     textPx_ = qBound(0, st.value("textPx", 0).toInt(), 22);
     radius_ = qBound(0, st.value("radius", 14).toInt(), 20);
+    round_ = qBound(0, st.value("round", 100).toInt(), 100);
     enter_ = st.value("sendByEnter", true).toBool();
     notify_ = st.value("notify", true).toBool();
     sound_ = st.value("notifySound", true).toBool();
@@ -68,6 +69,7 @@ void Prefs::save() {
     st.setValue("density", density_);
     st.setValue("textPx", textPx_);
     st.setValue("radius", radius_);
+    st.setValue("round", round_);
     st.setValue("sendByEnter", enter_);
     st.setValue("notify", notify_);
     st.setValue("notifySound", sound_);
@@ -86,6 +88,7 @@ SETTER(setSaveTraffic, save_, bool)
 SETTER(setBubbles, bubbles_, int)
 SETTER(setTextPx, textPx_, int)
 SETTER(setRadius, radius_, int)
+SETTER(setRound, round_, int)
 SETTER(setFontSize, font_, int)
 SETTER(setBg, bg_, int)
 SETTER(setDensity, density_, int)
