@@ -65,7 +65,12 @@ void touchify(QAbstractScrollArea *area) {
     p.setScrollMetric(QScrollerProperties::OvershootScrollDistanceFactor, 0.15);
     p.setScrollMetric(QScrollerProperties::DecelerationFactor, 0.07);
     p.setScrollMetric(QScrollerProperties::HorizontalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
+    // «Отскок» за край списка рисовал пустую полосу сверху (на снимках с телефона) — на телефоне его нет.
+    p.setScrollMetric(QScrollerProperties::VerticalOvershootPolicy, QScrollerProperties::OvershootAlwaysOff);
     sc->setScrollerProperties(p);
+    // На экране с дробным масштабом (телефон) Qt при прокрутке сдвигает готовые пиксели, а новую полосу рисует заново
+    // с другим округлением: строки рвутся и двоятся. Поэтому после каждого сдвига перерисовываем область целиком.
+    QObject::connect(area->verticalScrollBar(), &QScrollBar::valueChanged, area->viewport(), qOverload<>(&QWidget::update));
     new Touch(area, sc);
 }
 

@@ -1693,6 +1693,9 @@ class Engine:
                 if str(uid) in (s.get('record') or {}).get('owners', []):
                     await self._vc_say(c, u.call, 'Владельца проекта заглушить нельзя.')
                     return
+                if cmd['cmd'] != 'unmute' and str(uid) in (s.get('record') or {}).get('prefs', []):
+                    await self._vc_say(c, u.call, f'{label}: статус «преф» — этого человека нельзя заглушить.')
+                    return
                 key = str(uid)
                 if cmd['cmd'] == 'unmute':
                     vm.pop(key, None); self._save_state()
