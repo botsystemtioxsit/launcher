@@ -101,6 +101,14 @@ private:
     void openPinned();
     void sendLater();
     void newAccount();
+public:
+    void openAccountTab(const QString &name);   // второй аккаунт — вкладкой (отдельный процесс со своими данными, окно вложено сюда)
+    void runEmbedTest(const QString &dir);      // проверка вкладки-аккаунта на реальном экране (GSG_EMBED_TEST)
+    void setEmbedded();                         // окно живёт вкладкой другого окна Gram: своей рамки и вкладок нет
+private:
+    class FrameShell *shell_ = nullptr;
+    class TitleBar *titleBar_ = nullptr;
+    bool embedded_ = false;
     void openChatId(qint64 id);
     void openProfile(qint64 chatId, qint64 userId);
     void rebuildFolderTabs();

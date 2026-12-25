@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "tabs.h"
 #include "emoji.h"
 #include "prefs.h"
 #include "session.h"
@@ -746,7 +747,7 @@ void showBlockedList(Session *s, QWidget *parent) {
         s->ask({{"@type", "setMessageSenderBlockList"}, {"sender_id", QJsonObject::fromVariantMap(it->data(Qt::UserRole).toMap())}}, nullptr);
         delete list->takeItem(list->row(it));
     });
-    d->show();
+    presentPanel(d, "Заблокированные");
 }
 
 // ---------------------------------------------------------------- папки с чатами
@@ -827,5 +828,5 @@ void showFolders(Session *s, QWidget *parent) {
         if (!it || QMessageBox::question(d, "Удалить папку", "Удалить папку «" + it->text() + "»? Чаты останутся на месте.") != QMessageBox::Yes) return;
         s->ask({{"@type", "deleteChatFolder"}, {"chat_folder_id", it->data(Qt::UserRole).toInt()}, {"leave_chat_ids", QJsonArray()}}, nullptr);
     });
-    d->show();
+    presentPanel(d, "Папки с чатами");
 }

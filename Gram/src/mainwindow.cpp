@@ -32,6 +32,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QLinearGradient>
+#include <QPointer>
+#include <QGuiApplication>
+#include <QLabel>
+#include <QDir>
+#include <QWindow>
 #include <QProcess>
 #include <QScrollBar>
 #include <QShortcut>
@@ -155,15 +160,18 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
     setMinimumSize(760, 480);
     root_ = new QStackedWidget;
     {   // вверху вкладки, как в браузере; под ними — главный экран (0) и окна из вкладок
-        auto *shell = new QWidget;
-        auto *sl = new QVBoxLayout(shell);
-        sl->setContentsMargins(0, 0, 0, 0);
-        sl->setSpacing(0);
+        setWindowFlag(Qt::FramelessWindowHint);            // системной (синей) рамки нет: вкладки и кнопки окна рисуем сами, в цветах Gram
+        shell_ = new FrameShell(this);
+        auto *shell = shell_;
+        auto *sl = static_cast<QVBoxLayout *>(shell_->layout());
         tabs_ = new TabStrip;
         tabs_->addTab(Icons::icon("chat", 14, Theme::muted()), "Чаты");
         tabs_->setTabToolTip(0, "Главный экран. Перетащите кружок чата вверх, на вкладки, чтобы закрепить чат вкладкой");
         tabs_->hide();
-        sl->addWidget(tabs_);
+        titleBar_ = new TitleBar(this, tabs_);
+        sl->addWidget(titleBar_);
+        connect(this, &QWidget::windowTitleChanged, titleBar_, &TitleBar::setTitle);
+        titleBar_->setTitle(windowTitle());
         pages_ = new QStackedWidget;
         pages_->addWidget(root_);
         sl->addWidget(pages_, 1);
@@ -838,7 +846,9 @@ void MainWindow::openInTab(QWidget *w, const QString &title) {
     const int i = tabs_->addPageTab(w, title);
     if (auto *dlg = qobject_cast<QDialog *>(w))
         connect(dlg, &QDialog::finished, this, [this, w] { const int k = tabs_->indexOfPage(w); if (k > 0) closeTabAt(k); });
-    connect(w, &QObject::destroyed, this, [this, w] {
+    QPointer<TabStrip> ts(tabs_);
+    connect(w, &QObject::destroyed, this, [this, w, ts] {
+        if (!ts) return;                            // главное окно закрывается: полоса вкладок уже удалена
         const int k = tabs_->indexOfPage(w);
         if (k > 0) { QSignalBlocker b(tabs_); tabs_->removeTab(k); tabs_->setCurrentIndex(0); pages_->setCurrentIndex(0); }
     });
@@ -901,6 +911,12 @@ void MainWindow::syncTabToChat(qint64 chatId) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
+    for (auto *p : findChildren<QProcess *>()) {    // вложенные аккаунты закрываем вместе с окном
+        if (p->state() == QProcess::NotRunning) continue;
+        p->write("q\n");
+        p->closeWriteChannel();
+        if (!p->waitForFinished(5000)) p->kill();
+    }
     saveDraft();
     s_->shutdown();
     e->accept();
@@ -908,6 +924,10 @@ void MainWindow::closeEvent(QCloseEvent *e) {
 
 void MainWindow::changeEvent(QEvent *e) {
     if (e->type() == QEvent::ActivationChange) s_->setActive(isActiveWindow());
+    if (e->type() == QEvent::WindowStateChange && shell_ && titleBar_) {
+        shell_->setMaximizedLook(!embedded_ && (isMaximized() || isFullScreen()));
+        titleBar_->syncState();
+    }
     QMainWindow::changeEvent(e);
 }
 
@@ -922,6 +942,8 @@ void MainWindow::saveDraft() {
 // Внешний вид поменяли в настройках: перерисовываем всё сразу.
 void MainWindow::applyLook() {
     qApp->setStyleSheet(Theme::styleSheet());
+    if (titleBar_) titleBar_->syncState();
+    if (shell_) shell_->update();
     ghostBtn_->setProperty("on", Prefs::i().ghost());
     ghostBtn_->style()->unpolish(ghostBtn_);
     ghostBtn_->style()->polish(ghostBtn_);
@@ -1028,9 +1050,21 @@ void MainWindow::onIncoming(qint64 chat, const QString &title, const QString &te
     tray_->showMessage(head, body, QSystemTrayIcon::NoIcon, 6000);
 }
 
+void MainWindow::setEmbedded() {
+    embedded_ = true;
+    g_openTab = nullptr;                        // окна открываются обычными диалогами: своей полосы вкладок тут нет
+    if (titleBar_) titleBar_->hide();
+    if (shell_) shell_->setMaximizedLook(true);
+    tabs_->hide();
+}
+
 void MainWindow::openSettings() {
-    SettingsDialog d(s_, this);
-    d.exec();
+    static QPointer<SettingsDialog> open;          // одно окно настроек: повторное нажатие просто возвращает к нему
+    if (open) { if (tabs_->indexOfPage(open) > 0) openInTab(open, "Настройки"); else { open->raise(); open->activateWindow(); } return; }
+    auto *d = new SettingsDialog(s_, this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    open = d;
+    presentPanel(d, "Настройки");
 }
 
 void MainWindow::quickSwitch() {
@@ -1062,8 +1096,9 @@ void MainWindow::openPinned() {
     *conn = connect(s_, &Session::pinnedList, this, [this, conn](const QVector<MsgInfo> &list) {
         disconnect(*conn);
         delete conn;
-        PinnedDialog d(list, [this](qint64 u) { return s_->userName(u); }, this);
-        d.exec();
+        auto *d = new PinnedDialog(list, [this](qint64 u) { return s_->userName(u); }, this);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        presentPanel(d, "Закреплённые");
     });
     s_->loadPinnedAll();
 }
@@ -1085,9 +1120,74 @@ void MainWindow::newAccount() {
         QLineEdit::Normal, "second", &ok).trimmed();
     if (!ok || name.isEmpty()) return;
     if (!Prefs::validProfile(name) || name == "main") { QMessageBox::warning(this, "Другой аккаунт", "Имя должно быть из латиницы, цифр, - и _ (до 20 знаков), и не «main»."); return; }
+    openAccountTab(name);
+}
+
+// Второй аккаунт открывается вкладкой этого же окна: запускаем ещё один Gram со своим профилем (свои данные и вход),
+// он сообщает номер своего окна, и мы встраиваем его в страницу. Вкладку можно вытащить в отдельное окно, как остальные.
+// Если встроить нельзя (например, Wayland) — остаётся обычное отдельное окно.
+void MainWindow::openAccountTab(const QString &name) {
+    const QString plat = QGuiApplication::platformName();
+    const bool canEmbed = plat == "windows" || plat == "xcb";
     QStringList args{"--profile", name};
     if (s_->isMock()) args << "--mock";
-    QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+    if (!canEmbed) { QProcess::startDetached(QCoreApplication::applicationFilePath(), args); return; }
+    args << "--embed";
+    auto *page = new QWidget;
+    auto *lay = new QVBoxLayout(page);
+    lay->setContentsMargins(0, 0, 0, 0);
+    auto *wait = new QLabel("Запускаю аккаунт «" + name + "»…");
+    wait->setAlignment(Qt::AlignCenter);
+    wait->setObjectName("muted");
+    lay->addWidget(wait);
+    auto *proc = new QProcess(this);                // живёт, пока окно Gram: закрытие вкладки просит аккаунт закрыться по-хорошему
+    proc->setProgram(QCoreApplication::applicationFilePath());
+    proc->setArguments(args);
+    QPointer<QWidget> pg(page);
+    connect(proc, &QProcess::readyReadStandardOutput, page, [proc, page, lay, wait] {
+        while (proc->canReadLine()) {
+            const QByteArray line = proc->readLine().trimmed();
+            if (!line.startsWith("GSG_WID ")) continue;
+            const WId wid = WId(line.mid(8).toULongLong());
+            QWindow *fw = wid ? QWindow::fromWinId(wid) : nullptr;
+            if (!fw) continue;
+            wait->hide();
+            QWidget *cont = QWidget::createWindowContainer(fw, page);
+            cont->setFocusPolicy(Qt::StrongFocus);
+            lay->addWidget(cont, 1);
+        }
+    });
+    connect(proc, &QProcess::finished, this, [pg, proc](int, QProcess::ExitStatus) {
+        proc->deleteLater();
+        if (!pg) return;
+        QWidget *w = pg->window();                  // вытащена в своё окно — закрываем его, иначе убираем вкладку
+        if (w && qobject_cast<QMainWindow *>(w) == nullptr) w->close(); else pg->deleteLater();
+    });
+    connect(page, &QObject::destroyed, proc, [proc] {
+        if (proc->state() == QProcess::NotRunning) return;
+        proc->write("q\n");                        // аккаунт читает это и закрывается как обычно (данные сохраняются)
+        proc->closeWriteChannel();
+        QTimer::singleShot(6000, proc, [proc] { if (proc->state() != QProcess::NotRunning) proc->kill(); });
+    });
+    proc->start();
+    openInTab(page, "Аккаунт · " + name);
+}
+
+void MainWindow::runEmbedTest(const QString &dir) {
+    QDir().mkpath(dir);
+    auto grab = [this, dir](const QString &n) { if (QScreen *sc = QGuiApplication::primaryScreen()) sc->grabWindow(0).save(dir + "/" + n); };
+    QTimer::singleShot(500, this, [this] { login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); });
+    QTimer::singleShot(1500, this, [this] { login_->code->setText("00000"); login_->codeBtn->click(); });
+    QTimer::singleShot(2500, this, [this] { login_->code->setText("11111"); login_->codeBtn->click(); });
+    QTimer::singleShot(3500, this, [this] { login_->pass->setText("pass"); login_->passBtn->click(); });
+    QTimer::singleShot(5200, this, [this, grab] { grab("embed0-chats.png"); openSettings(); });
+    QTimer::singleShot(6500, this, [grab] { grab("embed0b-settings-tab.png"); });
+    QTimer::singleShot(7000, this, [this] { openAccountTab("second"); });
+    QTimer::singleShot(14000, this, [grab] { grab("embed1-account-tab.png"); });
+    QTimer::singleShot(14500, this, [this] { const int i = tabs_->count() - 1; if (i > 0) tearOffTab(i, mapToGlobal(QPoint(300, 260))); });
+    QTimer::singleShot(17500, this, [grab] { grab("embed2-floating.png"); });
+    QTimer::singleShot(18000, this, [this] { for (auto *w : QApplication::topLevelWidgets()) if (w != this && w->isVisible()) w->close(); });
+    QTimer::singleShot(21000, this, [] { qApp->quit(); });
 }
 
 void MainWindow::chatMenu(const QPoint &pos) {

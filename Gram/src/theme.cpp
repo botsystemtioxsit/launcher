@@ -299,10 +299,12 @@ QTabBar::tab { background: rgba(255,255,255,0.06); color: #B8A8D8; padding: 5px 
 QTabBar::tab:hover { color: #F7F2FF; }
 QTabBar::tab:selected { background: %ACC%; color: %ON%; font-weight: 600; }
 QTabBar QToolButton { background: transparent; border: none; width: 0; height: 0; padding: 0; margin: 0; }
-QTabBar#gsTabs { background: rgba(0,0,0,0.22); }
-QTabBar#gsTabs::tab { background: rgba(255,255,255,0.05); color: #B8A8D8; padding: 6px 8px 6px 12px; margin: 5px 1px 0 1px; border-top-left-radius: 12px; border-top-right-radius: 12px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; min-height: 22px; }
-QTabBar#gsTabs::tab:hover { background: rgba(255,255,255,0.10); color: #F7F2FF; }
-QTabBar#gsTabs::tab:selected { background: %ACC%; color: %ON%; font-weight: 600; }
+QTabBar#gsTabs { background: transparent; }
+QToolButton#winBtn, QToolButton#winClose { background: transparent; border: none; border-radius: 0; }
+QToolButton#winBtn:hover { background: rgba(255,255,255,0.10); }
+QToolButton#winBtn:pressed { background: rgba(255,255,255,0.16); }
+QToolButton#winClose:hover { background: #C42B1C; }
+QToolButton#winClose:pressed { background: #A32317; }
 QToolButton#tabClose { background: transparent; border: none; border-radius: 10px; }
 QToolButton#tabClose:hover { background: rgba(255,255,255,0.18); }
 QTabBar#gsTabs QToolButton { width: 20px; height: 20px; }
