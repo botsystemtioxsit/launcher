@@ -136,7 +136,7 @@ public partial class MainWindow : Window
         NavAccount.Content = me == null ? "Войти" : "Аккаунт";
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new System.Windows.Shapes.Ellipse { Width = 20, Height = 20, Fill = Res("Accent"), Margin = new Thickness(0, 0, 8, 0) });
+            if (me != null) { var av = AvatarArt.Make(me, 24); av.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(av); }       // без входа аватарки нет
             row.Children.Add(new TextBlock { Text = me == null ? "Войти" : me.Display, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis });
             TopAccount.Content = row;
         }
@@ -159,6 +159,7 @@ public partial class MainWindow : Window
         var info = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = me.Display, FontWeight = FontWeights.SemiBold, FontSize = 16 });
         info.Children.Add(new TextBlock { Text = me.RoleName + (me.PlayerId.Length > 0 ? " · " + me.PlayerId : ""), Foreground = Res("Muted") });
+        { var st = AvatarArt.StyleOf(me); info.Children.Add(new TextBlock { Text = $"Расцветка: {AvatarArt.Palettes[st].Name} ({AvatarArt.Rarity(st)}, шанс {AvatarArt.Palettes[st].Weight}%)", Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) }); }
         MeBox.Children.Add(info);
         FillAccountList(AllAccounts, removableExceptActive: true);
         ShowView(currentView);
@@ -218,11 +219,8 @@ public partial class MainWindow : Window
         }
     }
 
-    static Border Avatar(Account a, double size) => new()
-    {
-        Width = size, Height = size, CornerRadius = new CornerRadius(size / 2), Background = Res("Accent"),
-        Child = new TextBlock { Text = a.Initials, Foreground = Res("OnAccent"), FontWeight = FontWeights.Bold, FontSize = size * 0.4, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-    };
+    // Призрак на цветной подложке (у каждого аккаунта своя); не получилось загрузить картинку — подложка с первыми буквами, как раньше
+    static FrameworkElement Avatar(Account a, double size) => AvatarArt.Make(a, size);
 
     static Brush Res(string key) => (Brush)Application.Current.FindResource(key);
 
@@ -1185,6 +1183,18 @@ public partial class MainWindow : Window
             ShowView("apps");
             RenderApps();
         });
+        // аватарки аккаунтов: призрак на цветной подложке (у каждого свой цвет) и ряд кружков «цвет аватарки»
+        await Capture(Path.Combine(dir, "launcher-12-account.png"), () =>
+        {
+            store.Upsert(new Profile("100200301", "Мария", "admin", "active", "PLR-2B4D6F"));
+            store.Upsert(new Profile("100200302", "Test", "user", "active", "PLR-9H1J3K"));
+            store.Upsert(new Profile("100200303", "Игорь", "moderator", "active", "PLR-5N7P8R"));
+            store.ActiveId = "100200300";
+            Render();
+            ShowView("account");
+        });
+        store.Accounts.RemoveAll(a => a.Id != "100200300");
+        store.ActiveId = "100200300";
         // разделы плагинов: оформление и сеть (часть «установлена», у одного есть обновление)
         pluginInfos = Catalog.Plugins.Select((d, i) => new AppInfo
         {

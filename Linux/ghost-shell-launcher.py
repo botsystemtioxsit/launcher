@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.82.0"
+VERSION = "1.83.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1962,6 +1962,34 @@ def get_access_token(token):
     return {"label": lab[:40], "expiresAt": exp}
 
 
+# Аватарка аккаунта: призрак на цветной подложке. Цвет «выпадает» случайно (по номеру аккаунта — тот же бросок, что в Windows-лаунчере,
+# поэтому у одного аккаунта цвет везде один), выбрать или поменять его нельзя; у цветов разная редкость. Без входа аватарки нет.
+# (подложка A, подложка B, название, шанс в процентах — сумма 100)
+AVATAR_PALETTES = [
+    ("#00BF63", "#7CFFB2", "Зелёный", 18), ("#F5C542", "#FFE9A3", "Жёлтый", 14), ("#FF8A3D", "#FFD08A", "Оранжевый", 14), ("#FF4D8D", "#FFA3C4", "Розовый", 14),
+    ("#14B8A6", "#86EFAC", "Бирюзовый", 12), ("#22D3EE", "#A5F3FC", "Голубой", 12), ("#FF3131", "#FF8F6B", "Красный", 10), ("#12071F", "#3B1A6B", "Тёмный", 6),
+]
+
+
+def avatar_style(acc):
+    """Какая подложка выпала аккаунту: бросок 0–99 из номера аккаунта (FNV-1a, как в Windows), дальше по шансам."""
+    key = (acc or {}).get("id") or (acc or {}).get("name") or "?"
+    h = 2166136261
+    for ch in str(key):
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    roll, acc_sum = h % 100, 0
+    for i, p in enumerate(AVATAR_PALETTES):
+        acc_sum += p[3]
+        if roll < acc_sum:
+            return i
+    return len(AVATAR_PALETTES) - 1
+
+
+def avatar_rarity(style):
+    w = AVATAR_PALETTES[style][3]
+    return "обычный" if w >= 14 else "необычный" if w >= 10 else "редкий"
+
+
 def _account_file():
     return os.path.join(paths()["root"], "account.json")
 
@@ -2831,6 +2859,15 @@ scrollbar slider { background-color: #4B3A75; border-radius: 4px; min-width: 6px
 entry { background-color: #1B0F2E; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 4px; padding: 6px 10px; caret-color: #F5C542; }
 entry:focus { border-color: #F5C542; }
 .acc-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 10px; padding: 20px; }
+.gav { border-radius: 999px; }
+.gav0 { background-image: linear-gradient(135deg, #00BF63, #7CFFB2); }
+.gav1 { background-image: linear-gradient(135deg, #F5C542, #FFE9A3); }
+.gav2 { background-image: linear-gradient(135deg, #FF8A3D, #FFD08A); }
+.gav3 { background-image: linear-gradient(135deg, #FF4D8D, #FFA3C4); }
+.gav4 { background-image: linear-gradient(135deg, #14B8A6, #86EFAC); }
+.gav5 { background-image: linear-gradient(135deg, #22D3EE, #A5F3FC); }
+.gav6 { background-image: linear-gradient(135deg, #FF3131, #FF8F6B); }
+.gav7 { background-image: linear-gradient(135deg, #12071F, #3B1A6B); }
 .acc-err { color: #FF6B6B; }
 .acc-ok { color: #00BF63; }
 .dl-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; padding: 16px; }
@@ -3248,6 +3285,8 @@ def run_gui(on_ready=None):
                 name = "ghost-shell-terminal.png"
             elif key == "ca":
                 name = "chat-accounts.png"
+            elif key == "ghostface":
+                name = "ghostface.png"
             elif key.startswith("x:"):
                 name = {"tab-unloader": "tab-unloader.png", "mask-plus": "mask-plus.png", "gateway-plus": "gateway-plus.png"}.get(key[2:], key[2:] + ".png")
                 if not any(os.path.isfile(os.path.join(d, name)) for d in _icon_sources()):
@@ -3415,6 +3454,21 @@ def run_gui(on_ready=None):
             self.account = a
             self.render()
 
+        def avatar_widget(self, style, size):
+            """Призрак на цветной подложке: круг с градиентом (CSS) и талисман с прозрачным лицом поверх."""
+            box = Gtk.Box()
+            box.set_size_request(size, size)
+            box.set_halign(Gtk.Align.START)
+            box.set_valign(Gtk.Align.CENTER)
+            sc = box.get_style_context()
+            sc.add_class("gav"); sc.add_class("gav%d" % style)
+            img = self.icon_image("ghostface", int(size * 0.84))
+            if img is not None:
+                img.set_halign(Gtk.Align.CENTER)
+                img.set_valign(Gtk.Align.CENTER)
+                box.pack_start(img, True, True, 0)
+            return box
+
         def account_card(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             box.get_style_context().add_class("acc-card")
@@ -3423,7 +3477,12 @@ def run_gui(on_ready=None):
             L = self.login
             a = self.account
             if a:
-                box.pack_start(lbl(a["name"] or "Вы вошли", "page-title"), False, False, 0)
+                head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+                head.pack_start(self.avatar_widget(avatar_style(a), 64), False, False, 0)
+                head.pack_start(lbl(a["name"] or "Вы вошли", "page-title"), False, False, 0)
+                box.pack_start(head, False, False, 0)
+                st = avatar_style(a)
+                box.pack_start(lbl("Расцветка: %s (%s, шанс %d%%)" % (AVATAR_PALETTES[st][2], avatar_rarity(st), AVATAR_PALETTES[st][3]), "muted"), False, False, 0)
                 how = "по токену доступа" if a["kind"] == "token" else "по почте (номер %s)" % a["id"]
                 box.pack_start(lbl("%s · вход %s" % (self.ROLE_NAMES.get(a["role"], a["role"]), how), "muted", wrap=True), False, False, 0)
                 box.pack_start(lbl("Ghost Shell Terminal доступен всем: его можно установить и запустить в «Приложениях». Вход нужен внутри самой панели.", "muted", wrap=True), False, False, 4)
