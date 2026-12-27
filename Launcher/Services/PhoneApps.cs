@@ -34,6 +34,8 @@ static class PhoneApps
             "Голосовые баттлы — та же игра, что в Telegram, отдельным приложением.", "game", "apk"),
         new("world-domination-phone", "Мировое господство", "", "launcher", "world-domination-latest", "world-domination.html", "",
             "Стратегия в реальном времени: страны, регионы, политика. Один файл — откройте его в браузере телефона.", "game", "web"),
+        new("gram-android", "Ghost Shell Gram (Android)", "com.tioxsit.ghostshellgram", "launcher", "gram-android-latest", "GhostShellGram.apk", "Gram/CMakeLists.txt",
+            "Свой клиент Telegram: темы, фон, профили, настройки. Новая программа — возможны ошибки, пишите, что не работает.", "net", "apk"),
         new("gateway-plus-android", "Gateway Plus (Android)", "com.tioxsit.gatewayplus", "launcher", "android-gateway-latest", "GatewayPlus.apk", "AndroidGateway/app/build.gradle",
             "Личный VPN на вашем сервере для телефона. Вход по нику и паролю, профили из QR с компьютера. Нужен свой сервер WireGuard.", "net", "apk"),
         new("lockscreen-plus", "Lock Screen Plus", "com.tioxsit.lockscreenplus", "launcher", "lockscreen-plus-latest", "LockScreenPlus.apk", "LockScreenPlus/app/build.gradle",
@@ -205,6 +207,7 @@ static class PhoneApps
         {
             var g = await Net.GetText($"https://raw.githubusercontent.com/{Catalog.Owner}/{app.Repo}/main/{app.GradlePath}", ct);
             var m = Regex.Match(g, "versionName \"([0-9][0-9.]*)\"");
+            if (!m.Success) m = Regex.Match(g, @"project\([A-Za-z0-9_]+\s+VERSION\s+([0-9][0-9.]*)");   // программы на CMake (Gram): версия в project(... VERSION x.y.z)
             return m.Success ? m.Groups[1].Value : "";
         }
         catch (OperationCanceledException) { throw; }
