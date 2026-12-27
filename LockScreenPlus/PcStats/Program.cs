@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
+using System.Drawing;
+using System.Windows.Forms;
 using LibreHardwareMonitor.Hardware;
 
 namespace PcStats;
@@ -11,20 +13,139 @@ internal static class Program
 {
     private const int Port = 47821;
 
+    // ---------- работа в трее (как «голосовой режим»: запускается сам вместе с Windows, окна нет) ----------
+    private static readonly object LogLock = new();
+    private static readonly List<string> Recent = new();
+    private static string status = "Запускаюсь…";
+    private static string LogDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GhostShell", "PcStats");
+    private static string LogFile => Path.Combine(LogDir, "log.txt");
+    private const string TaskName = "Ghost Shell Lock Screen PC Stats";
+
+    /// Строка в журнал (раньше — в окно консоли). Файл не растёт бесконечно.
+    internal static void Log(string line = "")
+    {
+        if (line.Length == 0) return;
+        lock (LogLock)
+        {
+            Recent.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+            if (Recent.Count > 200) Recent.RemoveAt(0);
+            try
+            {
+                Directory.CreateDirectory(LogDir);
+                if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 200_000) File.Delete(LogFile);
+                File.AppendAllText(LogFile, Recent[^1] + Environment.NewLine);
+            }
+            catch { /* журнал — приятное дополнение */ }
+        }
+    }
+
+    private static NotifyIcon? tray;
+    private static ToolStripMenuItem? statusItem;
+
+    private static SynchronizationContext? ui;
+
+    private static void SetStatus(string text)
+    {
+        if (text == status) return;
+        status = text;
+        Log(text);
+        // значок и меню живут в потоке окна, а состояние меняет рабочий поток — передаём в поток окна
+        ui?.Post(_ =>
+        {
+            try
+            {
+                if (statusItem != null) statusItem.Text = text;
+                string tip = "Lock Screen PC Stats — " + text;
+                if (tray != null) tray.Text = tip.Length > 127 ? tip[..126] : tip;
+            }
+            catch { }
+        }, null);
+    }
+
+    // Запуск вместе с Windows: задача планировщика «при входе» с наивысшими правами — датчикам нужен администратор,
+    // а такой запуск идёт без окна «Разрешить?» при каждом входе. Включается сам при первом запуске; выключить можно в меню значка.
+    private static bool AutostartOn()
+    {
+        try { return Schtasks("/Query /TN \"" + TaskName + "\"") == 0; } catch { return false; }
+    }
+
+    private static void SetAutostart(bool on)
+    {
+        try
+        {
+            if (on)
+            {
+                string exe = Environment.ProcessPath ?? Application.ExecutablePath;
+                Schtasks("/Create /TN \"" + TaskName + "\" /TR \"\\\"" + exe + "\\\" \" /SC ONLOGON /RL HIGHEST /F");
+            }
+            else Schtasks("/Delete /TN \"" + TaskName + "\" /F");
+        }
+        catch (Exception e) { Log("Не удалось изменить автозапуск: " + e.Message); }
+    }
+
+    private static int Schtasks(string args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", args) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.StandardOutput.ReadToEnd(); p.StandardError.ReadToEnd();
+        p.WaitForExit(15000);
+        return p.ExitCode;
+    }
+
+    [STAThread]
     private static int Main(string[] args)
     {
-        Console.OutputEncoding = Encoding.UTF8;
-        Console.Title = "Lock Screen PC Stats";
-        Console.WriteLine("Lock Screen PC Stats — данные компьютера на экран телефона");
-        Console.WriteLine("Телефон — кабелем. Либо включите на нём «USB-модем», либо «Отладку по USB» (Параметры разработчика).");
-        Console.WriteLine("Закрыть программу — крестик окна или Ctrl+C.");
-        Console.WriteLine();
+        // одна копия: второй запуск молча выходит (значок в трее уже есть)
+        using var single = new Mutex(true, "Local\\GhostShellLockScreenPcStats", out bool first);
+        if (!first) return 0;
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        statusItem = new ToolStripMenuItem(status) { Enabled = false };
+        var autostart = new ToolStripMenuItem("Запускать вместе с Windows") { CheckOnClick = true };
+        var showLog = new ToolStripMenuItem("Открыть журнал");
+        var exit = new ToolStripMenuItem("Выйти");
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange(new ToolStripItem[] { statusItem, new ToolStripSeparator(), autostart, showLog, new ToolStripSeparator(), exit });
+        tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application, Text = "Lock Screen PC Stats", ContextMenuStrip = menu, Visible = true };
+        ui = SynchronizationContext.Current;
+        autostart.Checked = AutostartOn();
+        autostart.Click += (_, _) => SetAutostart(autostart.Checked);
+        showLog.Click += (_, _) =>
+        {
+            try { Directory.CreateDirectory(LogDir); if (!File.Exists(LogFile)) File.WriteAllText(LogFile, "Журнал пуст."); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LogFile) { UseShellExecute = true }); }
+            catch (Exception e) { MessageBox.Show(e.Message, "Lock Screen PC Stats"); }
+        };
+        exit.Click += (_, _) => { tray.Visible = false; Environment.Exit(0); };
+        tray.DoubleClick += (_, _) => showLog.PerformClick();
+
+        // первый запуск: сразу включаем автозапуск (человек один раз запустил — дальше работает сам), но только один раз:
+        // если потом выключили в меню, обратно само не включится
+        string marker = Path.Combine(LogDir, "autostart-decided");
+        if (!File.Exists(marker))
+        {
+            try { Directory.CreateDirectory(LogDir); File.WriteAllText(marker, "1"); } catch { }
+            if (!args.Contains("--no-autostart")) { SetAutostart(true); autostart.Checked = AutostartOn(); }
+            tray.ShowBalloonTip(5000, "Lock Screen PC Stats работает", "Значок в трее. Запускается сам вместе с Windows; выключить — правой кнопкой по значку.", ToolTipIcon.Info);
+        }
+
+        var worker = new Thread(() => Work(args)) { IsBackground = true, Name = "pcstats" };
+        worker.Start();
+        Application.Run();
+        return 0;
+    }
+
+    private static void Work(string[] args)
+    {
+        Log("Lock Screen PC Stats — данные компьютера на экран телефона");
+        Log("Телефон — кабелем: «USB-модем» или «Отладка по USB».");
 
         IPAddress? fixedTarget = null;
         if (args.Length > 0 && IPAddress.TryParse(args[0], out var ip))
         {
             fixedTarget = ip;
-            Console.WriteLine("Адрес телефона задан вручную: " + ip);
+            Log("Адрес телефона задан вручную: " + ip);
         }
 
         var pc = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true };
@@ -34,16 +155,16 @@ internal static class Program
         }
         catch (Exception e)
         {
-            Console.WriteLine("Не удалось открыть датчики: " + e.Message);
-            Console.WriteLine("Запустите программу от имени администратора.");
-            Console.ReadKey();
-            return 1;
+            Log("Не удалось открыть датчики: " + e.Message + " (нужен запуск от имени администратора)");
+            SetStatus("не открылись датчики — запустите от имени администратора");
+            tray?.ShowBalloonTip(8000, "Lock Screen PC Stats", "Не удалось открыть датчики. Запустите программу от имени администратора.", ToolTipIcon.Error);
+            return;
         }
 
         var fpsMeter = new FpsMeter();
         if (!fpsMeter.Start() && fpsMeter.Status.Length > 0)
         {
-            Console.WriteLine(fpsMeter.Status);
+            Log(fpsMeter.Status);
         }
         var net = new NetMeter();
         using var udp = new UdpClient();
@@ -55,6 +176,7 @@ internal static class Program
         {
             Task.Run(() => Updater.RunOnce(adb));
         }
+        SetStatus("жду телефон (кабель + «USB-модем» или «Отладка по USB»)");
 
         while (true)
         {
@@ -86,9 +208,10 @@ internal static class Program
                 {
                     if (!waitingShown)
                     {
-                        Console.WriteLine(adb.Status);
+                        Log(adb.Status);
                         waitingShown = true;
                     }
+                    if (lastMode.Length > 0) SetStatus("телефон отключён — жду");
                     lastMode = "";
                     Thread.Sleep(2000);
                     continue;
@@ -96,12 +219,9 @@ internal static class Program
                 waitingShown = false;
                 if (mode != lastMode)
                 {
-                    Console.WriteLine();
-                    Console.WriteLine("Телефон подключён: " + mode);
+                    SetStatus("телефон подключён: " + mode);
                     lastMode = mode;
                 }
-                string line = $"ЦП {Fmt(s.CpuT)} °C / {Fmt(s.CpuL)} %, видеокарта {Fmt(s.GpuT)} °C, память {Fmt(s.RamU)}/{Fmt(s.RamT)} ГБ";
-                Console.Write("\r" + line.PadRight(Math.Max(Console.WindowWidth - 1, line.Length)));
             }
             catch (SocketException)
             {
@@ -109,8 +229,7 @@ internal static class Program
             }
             catch (Exception e)
             {
-                Console.WriteLine();
-                Console.WriteLine("Ошибка: " + e.Message);
+                Log("Ошибка: " + e.Message);
             }
             Thread.Sleep(1000);
         }

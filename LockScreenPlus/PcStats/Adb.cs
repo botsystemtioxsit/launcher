@@ -143,8 +143,7 @@ internal sealed class Adb
         downloadTried = true;
         try
         {
-            Console.WriteLine();
-            Console.WriteLine("Скачиваю официальный adb от Google (один раз, ~7 МБ)…");
+            Program.Log("Скачиваю официальный adb от Google (один раз, ~7 МБ)…");
             string root = Path.GetDirectoryName(dir)!;
             Directory.CreateDirectory(root);
             string zip = Path.Combine(root, "platform-tools.zip");
