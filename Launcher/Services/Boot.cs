@@ -10,13 +10,15 @@ namespace BattleLauncher;
 static class Boot
 {
     // Плагины с режимом --background (применяют своё и сидят в фоне без окна)
-    public static readonly string[] BackgroundIds = { "ghost-style" };
+    public static readonly string[] BackgroundIds = { "ghost-style", "lockscreen-pcstats" };
     public const string RunName = "GhostShellLauncher";
     public const string Arg = "--boot";
 
     public class Config
     {
         public bool Autostart { get; set; }
+        /// Лаунчер работает в трее: стартует вместе с Windows без окна, закрытие окна его не выключает, уведомления приходят всегда.
+        public bool Tray { get; set; } = true;
         public List<string> Items { get; set; } = new();
     }
 
@@ -39,7 +41,24 @@ static class Boot
         if (AccountStore.NoDisk) return;
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(c));
-        SetAutostart(c.Autostart);
+        SetAutostart(c.Autostart || c.Tray);
+    }
+
+    static string TrayMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "tray-decided");
+
+    /// Один раз при первом запуске новой версии включает «работу в трее» (человек просил, чтобы уведомления приходили всегда).
+    /// Если потом выключил — само обратно не включается.
+    public static void DecideTrayOnce()
+    {
+        if (AccountStore.NoDisk || File.Exists(TrayMarker)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TrayMarker)!);
+            File.WriteAllText(TrayMarker, "1");
+            var c = Load();
+            if (c.Tray) Save(c);
+        }
+        catch { }
     }
 
     public static bool AutostartEnabled()
@@ -75,6 +94,7 @@ static class Boot
 
     public static void Start(NativeInfo n)
     {
+        if (PcStatsLink.Is(n.Exe) && PcStatsLink.TryRunTask()) return;
         var psi = new ProcessStartInfo(n.Exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(n.Exe)! };
         psi.ArgumentList.Add("--background");
         Process.Start(psi);

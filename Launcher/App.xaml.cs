@@ -6,6 +6,14 @@ namespace BattleLauncher;
 public partial class App : Application
 {
     Mutex? single;
+    EventWaitHandle? showEvent;
+
+    /// Лаунчер запущен сам вместе с Windows: главное окно создаётся, но не показывается (живёт в трее).
+    public static bool StartInTray;
+    /// Человек выбрал «Выйти» (или завершается сеанс Windows): тогда закрытие окна не прячет его в трей.
+    public static bool Quitting;
+    const string ShowEventName = "BattleLauncher.Show";
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
     // --screenshot=<папка>: служебный режим, лаунчер сам сохраняет свои окна (с выдуманными данными) в PNG и выходит.
     // Нужен, чтобы сделать честные скриншоты для Microsoft Store на настоящей Windows (см. build-windows.yml).
@@ -14,6 +22,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         Loc.Start(e.Args);   // язык интерфейса: русский / English / Deutsch
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;   // закрыть окно — не значит выйти: лаунчер может жить в трее (выход — MainWindow.Closed и пункт «Выйти»)
+        SessionEnding += (_, _) => Quitting = true;
         // Программа удаления из списка «Установленные приложения»
         if (e.Args.Contains("--uninstall")) { SelfInstall.Uninstall(); Shutdown(); return; }
         var un = e.Args.FirstOrDefault(a => a.StartsWith("--uninstall-native=", StringComparison.Ordinal));
@@ -64,7 +74,23 @@ public partial class App : Application
         bool got;
         try { got = single.WaitOne(4000); }
         catch (AbandonedMutexException) { got = true; }
-        if (!got) { Shutdown(); return; }
+        if (!got)
+        {
+            // Лаунчер уже работает (возможно, спрятан в трее): просим его показать окно и выходим
+            try { using var ev = EventWaitHandle.OpenExisting(ShowEventName); AllowSetForegroundWindow(-1); ev.Set(); } catch { }
+            Shutdown(); return;
+        }
+        try
+        {
+            showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+            var th = new Thread(() =>
+            {
+                while (showEvent.WaitOne())
+                    Dispatcher.BeginInvoke(new Action(() => (this.MainWindow as BattleLauncher.MainWindow)?.ShowFromTray()));
+            }) { IsBackground = true, Name = "show-window" };
+            th.Start();
+        }
+        catch { /* без этого второй запуск просто ничего не покажет */ }
 
         // Остатки прошлой версии после самообновления — убираем при следующем запуске.
         SelfUpdate.CleanupLeftovers();
@@ -78,16 +104,32 @@ public partial class App : Application
             SelfInstall.RefreshRegistry();
         }
 
-        // --boot: запуск вместе с Windows. Показываем плашку «Окружение» вместо главного окна и выходим.
+        Boot.DecideTrayOnce();
+
+        // --boot: запуск вместе с Windows. Если включено «Окружение» — плашка и экран загрузки, затем лаунчер остаётся в трее
+        // (если трей включён) или выходит. Без «Окружения» — просто тихо встаёт в трей, окна нет.
         if (e.Args.Contains(Boot.Arg))
         {
             var cfg = Boot.Load();
             var list = Boot.Resolve(cfg);
-            if (!cfg.Autostart || list.Count == 0) { Shutdown(); return; }
+            if (!cfg.Autostart || list.Count == 0)
+            {
+                if (!cfg.Tray) { Shutdown(); return; }
+                StartInTray = true;
+                base.OnStartup(e);
+                return;
+            }
             StartupUri = null!;
             base.OnStartup(e);
             var w = new BootWindow(list);
-            w.Closed += (_, _) => Shutdown();
+            w.Closed += (_, _) =>
+            {
+                if (!cfg.Tray) { Shutdown(); return; }
+                StartInTray = true;
+                var mw = new MainWindow();
+                MainWindow = mw;
+                mw.Show();   // окно спрячется само, как только загрузится
+            };
             w.Show();
             return;
         }

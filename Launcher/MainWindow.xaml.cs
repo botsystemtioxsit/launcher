@@ -50,8 +50,95 @@ public partial class MainWindow : Window
         VersionText.Text = "Версия " + SelfUpdate.CurrentVersion;
         BuildLangRow();
         Loc.Changed += BuildLangRow;
-        Loaded += async (_, _) => await StartAsync();
-        Closing += (_, _) => loginCts?.Cancel();
+        if (App.StartInTray)
+        {
+            // запуск вместе с Windows: окно создаём, но не показываем — уводим за экран и сразу прячем, когда оно загрузится
+            ShowInTaskbar = false; Opacity = 0; WindowStartupLocation = WindowStartupLocation.Manual; Left = -32000; Top = -32000;
+        }
+        Loaded += async (_, _) =>
+        {
+            if (App.StartInTray) FinishTrayStart();
+            await StartAsync();
+        };
+        Closing += (_, e) =>
+        {
+            // Лаунчер работает в трее: закрытие окна его только прячет (выход — «Выйти» в меню значка)
+            if (SysNotify.TrayActive && !App.Quitting && !Dispatcher.HasShutdownStarted)
+            {
+                e.Cancel = true;
+                Hide();
+                HintTrayOnce();
+                return;
+            }
+            loginCts?.Cancel();
+        };
+        Closed += (_, _) => { SysNotify.StopTray(); Application.Current.Shutdown(); };
+    }
+
+    // ---------- трей ----------
+    void FinishTrayStart()
+    {
+        App.StartInTray = false;
+        Hide();
+        ShowInTaskbar = true; Opacity = 1;
+        var wa = SystemParameters.WorkArea;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = wa.Left + Math.Max(0, (wa.Width - Width) / 2); Top = wa.Top + Math.Max(0, (wa.Height - Height) / 2);
+    }
+
+    /// Открывает окно лаунчера из трея (значок, второй запуск, нажатие на уведомление).
+    public void ShowFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true; Topmost = false;
+    }
+
+    void HintTrayOnce()
+    {
+        try
+        {
+            var marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "tray-hint-shown");
+            if (File.Exists(marker) || AccountStore.NoDisk) return;
+            File.WriteAllText(marker, "1");
+            SysNotify.Show(Loc.T("Лаунчер работает в трее"), Loc.T("Он остаётся включённым и присылает уведомления об обновлениях. Выйти совсем — правой кнопкой по значку."));
+        }
+        catch { }
+    }
+
+    void StartTray()
+    {
+        if (App.ScreenshotDir != null || AccountStore.NoDisk) return;
+        SysNotify.Open = () => Dispatcher.Invoke(ShowFromTray);
+        SysNotify.Clicked = SysNotify.Open;
+        SysNotify.Exit = () => Dispatcher.Invoke(() => { App.Quitting = true; SysNotify.StopTray(); Application.Current.Shutdown(); });
+        SysNotify.TrayOnLogin = () => Boot.Load().Tray;
+        SysNotify.SetTrayOnLogin = on => Dispatcher.Invoke(() => SetTrayMode(on));
+        NotifyHub.Start(OpenAppFromNotice);
+        if (Boot.Load().Tray) SysNotify.StartTray();
+    }
+
+    /// «Работать в трее»: значок и запуск вместе с Windows. Выключили — окно снова закрывается по-настоящему.
+    internal void SetTrayMode(bool on)
+    {
+        var c = Boot.Load();
+        c.Tray = on;
+        Boot.Save(c);
+        if (on) SysNotify.StartTray(); else SysNotify.StopTray();
+        if (envCfg != null) envCfg.Tray = on;
+    }
+
+    // Нажали на уведомление от программы Ghost Shell — открываем её (только установленные программы из каталога)
+    void OpenAppFromNotice(string id)
+    {
+        try
+        {
+            var def = Catalog.Plugins.FirstOrDefault(p => p.Id == id) ?? Catalog.Apps.FirstOrDefault(p => p.Id == id);
+            var info = def != null ? NativeInstaller.Find(def) : null;
+            if (info != null) NativeInstaller.Launch(info); else ShowFromTray();
+        }
+        catch { ShowFromTray(); }
     }
 
     // Переключатель языка интерфейса (русский / English / Deutsch) внизу бокового меню; язык общий для лаунчера и всех плагинов.
@@ -80,6 +167,7 @@ public partial class MainWindow : Window
             }
             return;
         }
+        StartTray();
         await RefreshActiveProfile();
         Render();
         _ = CheckSelfUpdateLoop();
@@ -1375,11 +1463,7 @@ public partial class MainWindow : Window
     {
         Toast(text);
         FlashTaskbar();
-        SysNotify.Clicked ??= () => Dispatcher.Invoke(() =>
-        {
-            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Show(); Activate();
-        });
+        SysNotify.Clicked ??= () => Dispatcher.Invoke(ShowFromTray);
         SysNotify.Show("Ghost Shell Launcher — вышло обновление", text);
     }
 

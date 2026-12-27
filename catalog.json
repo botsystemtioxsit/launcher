@@ -180,6 +180,18 @@
       }
     },
     {
+      "id": "lockscreen-pcstats",
+      "category": "net",
+      "name": "Lock Screen PC Stats",
+      "desc": "Показывает данные компьютера (процессор, видеокарта, память, сеть, FPS) на экране телефона с Lock Screen Plus. Живёт в трее и запускается сам вместе с Windows; нужен кабель и права администратора (один раз Windows спросит разрешение).",
+      "desktop": {
+        "repo": "launcher",
+        "tag": "pcstats-latest",
+        "asset": "LockScreenPcStats.exe",
+        "name": "Lock Screen PC Stats"
+      }
+    },
+    {
       "id": "dns-plus",
       "category": "net",
       "name": "DNS Plus",

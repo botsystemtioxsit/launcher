@@ -5,6 +5,7 @@
 #include "phonelist.h"
 #include "quicklist.h"
 #include "sheet.h"
+#include "notifyhub.h"
 #include <QDrag>
 #include <QMimeData>
 #include <QScreen>
@@ -1214,9 +1215,11 @@ void MainWindow::onIncoming(qint64 chat, const QString &title, const QString &te
     const bool secret = P.isHidden(chat) && !P.revealed();     // скрытый чат: ни названия, ни текста
     if (P.notifySound()) QApplication::beep();
 #ifndef Q_OS_ANDROID
-    if (!tray_) return;
     const QString head = secret ? QString("Ghost Shell Gram") : (title.isEmpty() ? QString("Новое сообщение") : title);
     const QString body = (secret || !P.notifyText() || text.isEmpty()) ? QString("Новое сообщение") : text.left(160);
+    // Если запущен Ghost Shell Launcher (он живёт в трее), уведомление показывает он — все уведомления приходят из одного места
+    if (NotifyHub::send("gram", head, body, "gram")) return;
+    if (!tray_) return;
     tray_->showMessage(head, body, QSystemTrayIcon::NoIcon, 6000);
 #else
     Q_UNUSED(secret);

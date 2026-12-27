@@ -30,6 +30,9 @@ public partial class MainWindow
         });
 
         var st = new StackPanel();
+        var tray = new CheckBox { Content = "Работать в трее: запускать вместе с Windows без окна и присылать уведомления (об обновлениях, от Gram и других программ Ghost Shell)", IsChecked = envCfg.Tray, Margin = new Thickness(0, 0, 0, 10) };
+        tray.Click += (_, _) => { if (App.ScreenshotDir == null) SetTrayMode(tray.IsChecked == true); else envCfg.Tray = tray.IsChecked == true; };
+        st.Children.Add(tray);
         var auto = new CheckBox { Content = "Запускать лаунчер вместе с Windows и предлагать включить окружение", IsChecked = envCfg.Autostart, Margin = new Thickness(0, 0, 0, 14) };
         auto.Click += (_, _) => { envCfg.Autostart = auto.IsChecked == true; SaveEnv(); };
         st.Children.Add(auto);

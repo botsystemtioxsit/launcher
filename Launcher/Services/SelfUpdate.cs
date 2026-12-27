@@ -207,6 +207,7 @@ static class SelfUpdate
         File.Move(exe, exe + ".old", true);
         File.Move(tmp, exe, true);
         Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! });
+        SysNotify.StopTray();
         Environment.Exit(0);
     }
 }

@@ -23,6 +23,7 @@ import re
 import shutil
 import ssl
 import stat
+import signal
 import subprocess
 import sys
 import tarfile
@@ -34,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.83.0"
+VERSION = "1.84.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1801,6 +1802,179 @@ def system_notify(title, text):
         return False
 
 
+# ---------------------------------------------------------------- трей, автозапуск и общий ящик уведомлений
+# Лаунчер может жить в трее: окно закрывается, а он остаётся работать (проверяет обновления, показывает уведомления,
+# подбирает уведомления других программ Ghost Shell). Нужен значок в трее: в GNOME — расширение AppIndicator,
+# в KDE, XFCE, Cinnamon, MATE он есть; в контейнере Chromebook (Crostini) его обычно нет — тогда закрытие окна закрывает лаунчер.
+HUB_NAMES = {"gram": "Ghost Shell Gram", "pcstats": "Lock Screen PC Stats", "ghost-style": "Ghost Style"}
+
+
+def hub_dir():
+    return os.path.join(data_dir(), "notify")
+
+
+def hub_pid_path():
+    return os.path.join(data_dir(), "hub.pid")
+
+
+def _is_launcher_pid(pid):
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            return b"ghost-shell-launcher" in f.read()
+    except Exception:
+        return False
+
+
+def other_launcher_pid():
+    """Номер уже запущенного окна лаунчера (если есть и это не мы)."""
+    try:
+        with open(hub_pid_path(), encoding="utf-8") as f:
+            pid = int(f.read().strip())
+    except Exception:
+        return 0
+    return pid if pid > 1 and pid != os.getpid() and _is_launcher_pid(pid) else 0
+
+
+def hub_pid_write():
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(hub_pid_path(), "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+    except Exception:
+        pass
+
+
+def hub_pid_remove():
+    try:
+        with open(hub_pid_path(), encoding="utf-8") as f:
+            mine = f.read().strip() == str(os.getpid())
+        if mine:
+            os.remove(hub_pid_path())
+    except Exception:
+        pass
+
+
+def _hub_clean(v, n):
+    if not isinstance(v, str):
+        return ""
+    t = "".join(" " if c in "\n\r\t" else c for c in v if c in "\n\r\t" or c.isprintable()).strip()
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def _hub_id_ok(s):
+    return bool(s) and len(s) <= 24 and all(c.islower() and c.isascii() or c.isdigit() or c == "-" for c in s)
+
+
+def hub_poll(recent=None, limit=10):
+    """Забирает файлы из общей папки уведомлений и возвращает [(заголовок, текст, код программы)].
+    Файл читается и сразу удаляется; больше 8 КБ, старше 10 минут, с мусором или слишком частые (больше 6 в минуту от программы) отбрасываются."""
+    out = []
+    recent = recent if recent is not None else {}
+    d = hub_dir()
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except Exception:
+        return out
+    now = time.time()
+    for n in names[:limit]:
+        path = os.path.join(d, n)
+        try:
+            st = os.stat(path)
+            data = None
+            if now - st.st_mtime <= 600 and st.st_size <= 8192:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            os.remove(path)
+            if not isinstance(data, dict):
+                continue
+            app = _hub_clean(data.get("app"), 24).lower()
+            if not _hub_id_ok(app):
+                continue
+            title, text = _hub_clean(data.get("title"), 60), _hub_clean(data.get("text"), 250)
+            if not title and not text:
+                continue
+            marks = [t for t in recent.get(app, []) if now - t < 60]
+            if len(marks) >= 6:
+                recent[app] = marks
+                continue
+            marks.append(now)
+            recent[app] = marks
+            head = HUB_NAMES.get(app, app)
+            out.append((head + (" · " + title if title else ""), text or title, app))
+        except Exception:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+    return out
+
+
+def tray_conf_path():
+    return os.path.join(data_dir(), "tray.json")
+
+
+def tray_wanted():
+    """Работать в фоне (значок в трее, запуск вместе с системой). По умолчанию включено."""
+    try:
+        with open(tray_conf_path(), encoding="utf-8") as f:
+            return bool(json.load(f).get("tray", True))
+    except Exception:
+        return True
+
+
+def tray_save(on):
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(tray_conf_path(), "w", encoding="utf-8") as f:
+            json.dump({"tray": bool(on)}, f)
+    except Exception:
+        pass
+
+
+def autostart_path():
+    base = os.environ.get("GSL_AUTOSTART") or os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart")
+    return os.path.join(base, "ghost-shell-launcher.desktop")
+
+
+def autostart_on():
+    return os.path.isfile(autostart_path())
+
+
+def autostart_set(on):
+    path = autostart_path()
+    if not on:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return True
+    launcher = os.path.join(paths()["bin"], "ghost-shell-launcher")
+    exe = launcher if os.path.exists(launcher) else os.path.abspath(sys.argv[0])
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Ghost Shell Launcher\nComment=Уведомления и обновления Ghost Shell\n"
+                    "Exec=%s --tray\nIcon=ghost-shell-launcher\nTerminal=false\nX-GNOME-Autostart-enabled=true\n" % _exec_quote(exe))
+        return True
+    except Exception:
+        return False
+
+
+def tray_decide_once():
+    """Один раз при первом запуске новой версии включает фон и автозапуск; если потом выключили — само не включится."""
+    marker = os.path.join(data_dir(), "tray-decided")
+    if os.path.exists(marker):
+        return
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write("1")
+    except Exception:
+        return
+    if tray_wanted():
+        autostart_set(True)
+
+
 def _notified_path():
     return os.path.join(data_dir(), "notified.json")
 
@@ -2674,6 +2848,12 @@ def cli(argv):
         elif cmd == "check":
             cur, newer, rel = check_update()
             say("Установлена: %s · вышла: %s%s" % (cur or "нет", rel["version"], " — есть обновление" if newer and cur else ""))
+        elif cmd == "autostart":
+            arg = (argv[1] if len(argv) > 1 else "status").lower()
+            if arg in ("on", "off"):
+                tray_save(arg == "on")
+                autostart_set(arg == "on")
+            say("Работа в трее и запуск вместе с системой: %s" % ("включены" if autostart_on() and tray_wanted() else "выключены"))
         elif cmd == "update-all":
             cat = extras_catalog()
             chk = check_everything(cat)
@@ -2782,6 +2962,7 @@ USAGE = """Ghost Shell Launcher %s (Linux)
 
   ghost-shell-launcher            окно (если есть экран и GTK), иначе эта подсказка
   ghost-shell-launcher status     что установлено
+  ghost-shell-launcher autostart [on|off]   работа в трее и запуск вместе с системой
   ghost-shell-launcher install    установить Ghost Shell Terminal
   ghost-shell-launcher update     обновить, если вышла новая версия
   ghost-shell-launcher check      узнать, что вышло
@@ -2879,7 +3060,63 @@ entry:focus { border-color: #F5C542; }
 """
 
 
-def run_gui(on_ready=None):
+def make_tray(win, Gtk, GLib):
+    """Значок в трее: нажатие — окно, меню — «Открыть», «Работать в трее», «Выйти совсем». Нет трея (Wayland, Chromebook) — None."""
+    icon_dir = ""
+    for d in _icon_sources():
+        if os.path.isfile(os.path.join(d, "ghost-shell-launcher.png")):
+            icon_dir = d
+            break
+    menu = Gtk.Menu()
+    it_open = Gtk.MenuItem.new_with_label("Открыть Ghost Shell Launcher")
+    it_open.connect("activate", lambda *_: win.show_from_tray())
+    it_bg = Gtk.CheckMenuItem.new_with_label("Работать в трее (запускать с системой)")
+    it_bg.set_active(tray_wanted())
+
+    def toggled(item):
+        on = item.get_active()
+        tray_save(on)
+        autostart_set(on)
+        if not on:
+            win.tray = None          # окно снова закрывается по-настоящему; значок убирается при выходе
+    it_bg.connect("toggled", toggled)
+    it_quit = Gtk.MenuItem.new_with_label("Закрыть лаунчер совсем")
+    it_quit.connect("activate", lambda *_: Gtk.main_quit())
+    for it in (it_open, Gtk.SeparatorMenuItem(), it_bg, Gtk.SeparatorMenuItem(), it_quit):
+        menu.append(it)
+    menu.show_all()
+    # 1) AppIndicator (GNOME с расширением, KDE, XFCE, MATE, Cinnamon)
+    for name in ("AyatanaAppIndicator3", "AppIndicator3"):
+        try:
+            import gi
+            gi.require_version(name, "0.1")
+            AI = __import__("gi.repository", fromlist=[name]).__getattribute__(name)
+            ind = AI.Indicator.new_with_path("ghost-shell-launcher", "ghost-shell-launcher", AI.IndicatorCategory.APPLICATION_STATUS, icon_dir) if icon_dir \
+                else AI.Indicator.new("ghost-shell-launcher", "ghost-shell-launcher", AI.IndicatorCategory.APPLICATION_STATUS)
+            ind.set_status(AI.IndicatorStatus.ACTIVE)
+            ind.set_menu(menu)
+            ind.set_secondary_activate_target(it_open)
+            return ind
+        except Exception:
+            continue
+    # 2) старый значок GTK (работает на X11 с трей-панелью)
+    try:
+        if icon_dir:
+            st = Gtk.StatusIcon.new_from_file(os.path.join(icon_dir, "ghost-shell-launcher.png"))
+        else:
+            st = Gtk.StatusIcon.new_from_icon_name("ghost-shell-launcher")
+        st.set_tooltip_text("Ghost Shell Launcher")
+        if not st.is_embedded():
+            st.set_visible(False)
+            return None
+        st.connect("activate", lambda *_: win.show_from_tray())
+        st.connect("popup-menu", lambda icon, btn, t: menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, btn, t))
+        return st
+    except Exception:
+        return None
+
+
+def run_gui(on_ready=None, start_hidden=False):
     import gi
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, GLib, Gdk, GdkPixbuf, Pango
@@ -3198,6 +3435,9 @@ def run_gui(on_ready=None):
             side.pack_start(self.q_btn, False, False, 0)
             side.pack_start(self.all_btn, False, False, 6)
             side.pack_start(self.run_btn, False, False, 0)
+            self.bg_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            self.bg_box.set_margin_top(10)
+            side.pack_start(self.bg_box, False, False, 0)
             ver = lbl("Версия %s" % VERSION, "small")
             ver.set_margin_start(6)
             ver.set_margin_top(14)
@@ -3256,6 +3496,8 @@ def run_gui(on_ready=None):
             self.toast_rev.add(tb)
             ov.add_overlay(self.toast_rev)
 
+            self.tray = None   # значок в трее (если есть): тогда закрытие окна только прячет его
+            self.connect("delete-event", self.on_delete)
             self.connect("destroy", Gtk.main_quit)
             self.show_view("apps")
             self.render()
@@ -3429,6 +3671,26 @@ def run_gui(on_ready=None):
         def periodic(self):
             self.check_now(quiet=True)
             return True
+
+        def on_delete(self, *_):
+            if self.tray is not None and tray_wanted():
+                self.hide()
+                if not getattr(self, "_tray_hint", False):
+                    self._tray_hint = True
+                    system_notify("Лаунчер работает в трее", "Он остаётся включённым и присылает уведомления. Выйти совсем — правой кнопкой по значку.")
+                return True      # окно не уничтожаем
+            return False
+
+        def show_from_tray(self):
+            self.show_all()
+            self.present()
+            return True
+
+        def on_tray_toggle(self, btn):
+            on = btn.get_active()
+            tray_save(on)
+            autostart_set(on)
+            self.toast("Лаунчер будет работать в трее и запускаться вместе с системой." if on else "Лаунчер закрывается вместе с окном.")
 
         # ---------------------------------------------------------------- аккаунт
         def staff(self):
@@ -4261,8 +4523,51 @@ def run_gui(on_ready=None):
             self.ops.enqueue("launcher", "Ghost Shell Launcher", "Обновление лаунчера", fn)
 
     w = Win()
+    background = on_ready is None      # настоящий запуск (не проверки с подставными данными): трей, уведомления других программ, один экземпляр
+    if background:
+        other = other_launcher_pid()
+        if other:                       # лаунчер уже работает (возможно, спрятан в трее) — просим его показать окно
+            try:
+                os.kill(other, signal.SIGUSR1)
+                return 0
+            except Exception:
+                pass
+        tray_decide_once()
+        if shutil.which("notify-send"):
+            hub_pid_write()
+            import atexit
+            atexit.register(hub_pid_remove)
+            recent = {}
+
+            def hub_tick():
+                try:
+                    for head, text, _app in hub_poll(recent):
+                        system_notify(head, text)
+                except Exception:
+                    pass
+                return True
+            GLib.timeout_add_seconds(2, hub_tick)
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, w.show_from_tray)
+        except Exception:
+            pass
+        if tray_wanted():
+            w.tray = make_tray(w, Gtk, GLib)
+        # переключатель «работать в фоне» или честная заметка, что значка в трее нет
+        if w.tray is not None:
+            cb = Gtk.CheckButton.new_with_label("Работать в трее")
+            cb.set_active(tray_wanted())
+            cb.connect("toggled", w.on_tray_toggle)
+            w.bg_box.pack_start(cb, False, False, 0)
+        else:
+            note = lbl("Значка в трее нет: уведомления приходят, только пока лаунчер открыт.", "small", 0.0, True)
+            note.set_max_width_chars(24)
+            note.set_margin_start(6)
+            w.bg_box.pack_start(note, False, False, 0)
     w.show_all()
     w.upd_rev.set_reveal_child(False)
+    if start_hidden and w.tray is not None:
+        w.hide()                        # запуск вместе с системой: окна нет, лаунчер ждёт в трее
     if on_ready:  # только для проверок (снимки окна)
         on_ready(w, Gtk, GLib, Gdk)
     Gtk.main()
@@ -4282,6 +4587,15 @@ def gui_available():
 
 
 def main(argv):
+    if argv == ["--tray"]:
+        # запуск вместе с системой: окна нет, лаунчер встаёт в трей (нет трея — окно показывается как обычно)
+        if gui_available():
+            try:
+                return run_gui(start_hidden=True)
+            except Exception as e:
+                print("Окно не открылось (%s)." % e, file=sys.stderr)
+                return 1
+        return 0
     if argv:
         return cli(argv)
     if gui_available():
