@@ -6,25 +6,32 @@ using System.Windows.Media.Imaging;
 namespace BattleLauncher;
 
 // Аватарка аккаунта: призрак-талисман на цветной подложке (градиент). Лицо у призрака прозрачное — через него виден цвет подложки,
-// поэтому у каждого аккаунта призрак выглядит по-своему. Цвет выбирается по номеру аккаунта (всегда один и тот же)
-// или вручную в карточке «Аккаунт» (Account.AvatarStyle).
+// поэтому у каждого аккаунта призрак выглядит по-своему. Цвет «выпадает» случайно (по номеру аккаунта: у одного аккаунта он всегда
+// один и тот же, на любом устройстве и в Linux-лаунчере тоже), выбрать или поменять его нельзя; у разных цветов разная редкость.
+// У того, кто не вошёл в аккаунт, аватарки нет совсем.
 static class AvatarArt
 {
     // пары цветов (от — до): призрак фиолетовый, подложки подобраны так, чтобы он везде был виден
-    public static readonly (string A, string B, string Name)[] Palettes =
+    // Weight — шанс выпадения в процентах (в сумме 100); те же числа в Linux-лаунчере (AVATAR_PALETTES)
+    public static readonly (string A, string B, string Name, int Weight)[] Palettes =
     {
-        ("#00BF63", "#7CFFB2", "Зелёный"), ("#F5C542", "#FFE9A3", "Жёлтый"), ("#FF8A3D", "#FFD08A", "Оранжевый"), ("#FF4D8D", "#FFA3C4", "Розовый"),
-        ("#FF3131", "#FF8F6B", "Красный"), ("#14B8A6", "#86EFAC", "Бирюзовый"), ("#22D3EE", "#A5F3FC", "Голубой"), ("#12071F", "#3B1A6B", "Тёмный"),
+        ("#00BF63", "#7CFFB2", "Зелёный", 18), ("#F5C542", "#FFE9A3", "Жёлтый", 14), ("#FF8A3D", "#FFD08A", "Оранжевый", 14), ("#FF4D8D", "#FFA3C4", "Розовый", 14),
+        ("#14B8A6", "#86EFAC", "Бирюзовый", 12), ("#22D3EE", "#A5F3FC", "Голубой", 12), ("#FF3131", "#FF8F6B", "Красный", 10), ("#12071F", "#3B1A6B", "Тёмный", 6),
     };
 
-    /// Номер подложки: выбранный вручную, иначе считается из номера аккаунта (одинаковый при каждом запуске).
+    /// Какая подложка «выпала» этому аккаунту: бросок 0–99 из номера аккаунта (FNV-1a), дальше по весам. Одинаков при каждом запуске.
     public static int StyleOf(Account a)
     {
-        if (a.AvatarStyle is int v && v >= 0 && v < Palettes.Length) return v;
         uint h = 2166136261;
         foreach (var c in a.Id.Length > 0 ? a.Id : a.Name) h = unchecked((h ^ c) * 16777619);
-        return (int)(h % (uint)Palettes.Length);
+        var roll = (int)(h % 100);
+        var acc = 0;
+        for (var i = 0; i < Palettes.Length; i++) { acc += Palettes[i].Weight; if (roll < acc) return i; }
+        return Palettes.Length - 1;
     }
+
+    /// «Обычный», «необычный» или «редкий» цвет — по шансу выпадения
+    public static string Rarity(int style) => Palettes[style].Weight >= 14 ? "обычный" : Palettes[style].Weight >= 10 ? "необычный" : "редкий";
 
     static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 

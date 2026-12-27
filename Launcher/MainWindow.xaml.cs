@@ -136,8 +136,7 @@ public partial class MainWindow : Window
         NavAccount.Content = me == null ? "Войти" : "Аккаунт";
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            if (me != null) { var av = AvatarArt.Make(me, 24); av.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(av); }
-            else row.Children.Add(new System.Windows.Shapes.Ellipse { Width = 20, Height = 20, Fill = Res("Accent"), Margin = new Thickness(0, 0, 8, 0) });
+            if (me != null) { var av = AvatarArt.Make(me, 24); av.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(av); }       // без входа аватарки нет
             row.Children.Add(new TextBlock { Text = me == null ? "Войти" : me.Display, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis });
             TopAccount.Content = row;
         }
@@ -160,7 +159,7 @@ public partial class MainWindow : Window
         var info = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = me.Display, FontWeight = FontWeights.SemiBold, FontSize = 16 });
         info.Children.Add(new TextBlock { Text = me.RoleName + (me.PlayerId.Length > 0 ? " · " + me.PlayerId : ""), Foreground = Res("Muted") });
-        info.Children.Add(AvatarPicker(me));
+        { var st = AvatarArt.StyleOf(me); info.Children.Add(new TextBlock { Text = $"Расцветка: {AvatarArt.Palettes[st].Name} ({AvatarArt.Rarity(st)}, шанс {AvatarArt.Palettes[st].Weight}%)", Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) }); }
         MeBox.Children.Add(info);
         FillAccountList(AllAccounts, removableExceptActive: true);
         ShowView(currentView);
@@ -218,25 +217,6 @@ public partial class MainWindow : Window
             };
             target.Children.Add(row);
         }
-    }
-
-    // Ряд кружков «цвет аватарки»: нажатие выбирает подложку и запоминает её для этого аккаунта
-    FrameworkElement AvatarPicker(Account acc)
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        var cur = AvatarArt.StyleOf(acc);
-        for (var i = 0; i < AvatarArt.Palettes.Length; i++)
-        {
-            var idx = i;
-            var dot = new Border
-            {
-                Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = AvatarArt.Gradient(i), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand,
-                BorderThickness = new Thickness(2), BorderBrush = i == cur ? Res("Text") : Res("Line"), ToolTip = "Цвет аватарки: " + AvatarArt.Palettes[i].Name,
-            };
-            dot.MouseLeftButtonUp += (_, _) => { acc.AvatarStyle = idx; store.Save(); Render(); };
-            row.Children.Add(dot);
-        }
-        return row;
     }
 
     // Призрак на цветной подложке (у каждого аккаунта своя); не получилось загрузить картинку — подложка с первыми буквами, как раньше

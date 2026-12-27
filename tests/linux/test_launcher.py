@@ -1243,30 +1243,39 @@ class T(unittest.TestCase):
         finally:
             os.environ["PATH"] = old
 
-    def test_avatar_style_choice_and_persistence(self):
+    def test_avatar_is_a_random_roll_that_cannot_be_changed(self):
         m = self.m
         self.assertEqual(len(m.AVATAR_PALETTES), 8)
+        self.assertEqual(sum(p[3] for p in m.AVATAR_PALETTES), 100)                   # шансы дают сто процентов
         a = {"kind": "email", "id": "100200300", "name": "Alex", "role": "user"}
         h = 2166136261
         for ch in "100200300":
             h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
-        self.assertEqual(m.avatar_style(a), h % 8)                                    # тот же расчёт, что в Windows-лаунчере (FNV-1a)
-        self.assertEqual(m.avatar_style(dict(a, avatar=5)), 5)                        # выбранный вручную важнее
-        for bad in (99, -1, True, "3", 2.5, None):
-            self.assertEqual(m.avatar_style(dict(a, avatar=bad)), h % 8)              # мусор не принимаем
-        self.assertTrue(0 <= m.avatar_style(None) < 8)
-        self.assertTrue(0 <= m.avatar_style({"kind": "token", "token": "t", "name": ""}) < 8)
-        # сохраняется в файле и переживает обновление сведений об аккаунте
+        roll, acc, want = h % 100, 0, 0
+        for i, p in enumerate(m.AVATAR_PALETTES):
+            acc += p[3]
+            if roll < acc:
+                want = i
+                break
+        self.assertEqual(m.avatar_style(a), want)                                     # тот же бросок, что в Windows-лаунчере (FNV-1a и веса)
+        self.assertEqual(m.avatar_style(dict(a, avatar=3)), want)                     # вручную выбрать нельзя: поле игнорируется
+        self.assertEqual(m.avatar_style(dict(a)), m.avatar_style(dict(a)))            # у одного аккаунта цвет всегда один
+        self.assertIn(m.avatar_rarity(want), ("обычный", "необычный", "редкий"))
+        # по всем «броскам» цвета выпадают с ожидаемыми шансами (проверка весов: по каждому номеру 0–99 ровно по своему числу раз)
+        counts = [0] * 8
+        for r in range(100):
+            acc = 0
+            for i, p in enumerate(m.AVATAR_PALETTES):
+                acc += p[3]
+                if r < acc:
+                    counts[i] += 1
+                    break
+        self.assertEqual(counts, [p[3] for p in m.AVATAR_PALETTES])
+        # выбор не сохраняется: поле avatar в файле не читается
         self._login_env()
         m.write_account(dict(a, avatar=6))
-        self.assertEqual(m.read_account()["avatar"], 6)
-        Fake.db["users/100200300/role"] = "admin"
-        self.assertEqual(m.refresh_account()["avatar"], 6)
-        self.assertEqual(m.read_account()["avatar"], 6)
-        d = json.load(open(m._account_file()))
-        d["avatar"] = 99                                                              # испорченный номер в файле — просто не читаем
-        json.dump(d, open(m._account_file(), "w"))
         self.assertNotIn("avatar", m.read_account())
+        self.assertTrue(0 <= m.avatar_style({"kind": "token", "token": "t", "name": ""}) < 8)
 
 
 if __name__ == "__main__":

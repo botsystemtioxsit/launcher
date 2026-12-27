@@ -1962,23 +1962,32 @@ def get_access_token(token):
     return {"label": lab[:40], "expiresAt": exp}
 
 
-# Аватарка аккаунта: призрак на цветной подложке (те же 8 цветов и тот же расчёт, что в Windows-лаунчере: у одного аккаунта один цвет везде)
+# Аватарка аккаунта: призрак на цветной подложке. Цвет «выпадает» случайно (по номеру аккаунта — тот же бросок, что в Windows-лаунчере,
+# поэтому у одного аккаунта цвет везде один), выбрать или поменять его нельзя; у цветов разная редкость. Без входа аватарки нет.
+# (подложка A, подложка B, название, шанс в процентах — сумма 100)
 AVATAR_PALETTES = [
-    ("#00BF63", "#7CFFB2", "Зелёный"), ("#F5C542", "#FFE9A3", "Жёлтый"), ("#FF8A3D", "#FFD08A", "Оранжевый"), ("#FF4D8D", "#FFA3C4", "Розовый"),
-    ("#FF3131", "#FF8F6B", "Красный"), ("#14B8A6", "#86EFAC", "Бирюзовый"), ("#22D3EE", "#A5F3FC", "Голубой"), ("#12071F", "#3B1A6B", "Тёмный"),
+    ("#00BF63", "#7CFFB2", "Зелёный", 18), ("#F5C542", "#FFE9A3", "Жёлтый", 14), ("#FF8A3D", "#FFD08A", "Оранжевый", 14), ("#FF4D8D", "#FFA3C4", "Розовый", 14),
+    ("#14B8A6", "#86EFAC", "Бирюзовый", 12), ("#22D3EE", "#A5F3FC", "Голубой", 12), ("#FF3131", "#FF8F6B", "Красный", 10), ("#12071F", "#3B1A6B", "Тёмный", 6),
 ]
 
 
 def avatar_style(acc):
-    """Номер подложки: выбранный вручную, иначе считается из номера аккаунта (FNV-1a, как в Windows — цвет совпадает)."""
-    v = acc.get("avatar") if acc else None
-    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < len(AVATAR_PALETTES):
-        return v
+    """Какая подложка выпала аккаунту: бросок 0–99 из номера аккаунта (FNV-1a, как в Windows), дальше по шансам."""
     key = (acc or {}).get("id") or (acc or {}).get("name") or "?"
     h = 2166136261
     for ch in str(key):
         h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
-    return h % len(AVATAR_PALETTES)
+    roll, acc_sum = h % 100, 0
+    for i, p in enumerate(AVATAR_PALETTES):
+        acc_sum += p[3]
+        if roll < acc_sum:
+            return i
+    return len(AVATAR_PALETTES) - 1
+
+
+def avatar_rarity(style):
+    w = AVATAR_PALETTES[style][3]
+    return "обычный" if w >= 14 else "необычный" if w >= 10 else "редкий"
 
 
 def _account_file():
@@ -2002,19 +2011,10 @@ def read_account():
         out = {"kind": "email", "id": d["id"], "name": name[:40], "role": role}
         if d.get("paired") is True:
             out["paired"] = True
-        _read_avatar(d, out)
         return out
     if not (isinstance(d.get("token"), str) and _SAFE_RE.match(d["token"])):
         return None
-    out = {"kind": "token", "token": d["token"], "name": name[:40], "role": "token"}
-    _read_avatar(d, out)
-    return out
-
-
-def _read_avatar(d, out):
-    v = d.get("avatar")
-    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < len(AVATAR_PALETTES):
-        out["avatar"] = v
+    return {"kind": "token", "token": d["token"], "name": name[:40], "role": "token"}
 
 
 def write_account(acc):
@@ -2218,8 +2218,6 @@ def refresh_account():
         a2 = {"kind": "email", "id": a["id"], "name": prof["name"] or a["name"], "role": prof["role"]}
         if a.get("paired"):
             a2["paired"] = True
-        if "avatar" in a:
-            a2["avatar"] = a["avatar"]            # выбранный цвет аватарки не теряем при обновлении сведений
         a = a2
         write_account(a)
         return a
@@ -2866,12 +2864,10 @@ entry:focus { border-color: #F5C542; }
 .gav1 { background-image: linear-gradient(135deg, #F5C542, #FFE9A3); }
 .gav2 { background-image: linear-gradient(135deg, #FF8A3D, #FFD08A); }
 .gav3 { background-image: linear-gradient(135deg, #FF4D8D, #FFA3C4); }
-.gav4 { background-image: linear-gradient(135deg, #FF3131, #FF8F6B); }
-.gav5 { background-image: linear-gradient(135deg, #14B8A6, #86EFAC); }
-.gav6 { background-image: linear-gradient(135deg, #22D3EE, #A5F3FC); }
+.gav4 { background-image: linear-gradient(135deg, #14B8A6, #86EFAC); }
+.gav5 { background-image: linear-gradient(135deg, #22D3EE, #A5F3FC); }
+.gav6 { background-image: linear-gradient(135deg, #FF3131, #FF8F6B); }
 .gav7 { background-image: linear-gradient(135deg, #12071F, #3B1A6B); }
-.gavdot { border-radius: 999px; border: 2px solid #4A3A6C; min-width: 14px; min-height: 14px; }
-.gavdot-on { border-color: #F7F2FF; }
 .acc-err { color: #FF6B6B; }
 .acc-ok { color: #00BF63; }
 .dl-card { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; padding: 16px; }
@@ -3473,17 +3469,6 @@ def run_gui(on_ready=None):
                 box.pack_start(img, True, True, 0)
             return box
 
-        def on_avatar_pick(self, n):
-            if not self.account:
-                return False
-            self.account["avatar"] = n
-            try:
-                write_account(self.account)
-            except OSError:
-                pass
-            self.render()
-            return False
-
         def account_card(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
             box.get_style_context().add_class("acc-card")
@@ -3496,22 +3481,8 @@ def run_gui(on_ready=None):
                 head.pack_start(self.avatar_widget(avatar_style(a), 64), False, False, 0)
                 head.pack_start(lbl(a["name"] or "Вы вошли", "page-title"), False, False, 0)
                 box.pack_start(head, False, False, 0)
-                dots = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                dots.pack_start(lbl("Цвет аватарки", "muted"), False, False, 6)
-                cur = avatar_style(a)
-                for i, (_x, _y, nm) in enumerate(AVATAR_PALETTES):
-                    ev = Gtk.EventBox()
-                    ev.set_tooltip_text("Цвет аватарки: " + nm)
-                    dot = Gtk.Box()
-                    dot.set_size_request(18, 18)
-                    sc = dot.get_style_context()
-                    sc.add_class("gavdot"); sc.add_class("gav%d" % i)
-                    if i == cur:
-                        sc.add_class("gavdot-on")
-                    ev.add(dot)
-                    ev.connect("button-release-event", lambda _w, _e, n=i: self.on_avatar_pick(n))
-                    dots.pack_start(ev, False, False, 0)
-                box.pack_start(dots, False, False, 0)
+                st = avatar_style(a)
+                box.pack_start(lbl("Расцветка: %s (%s, шанс %d%%)" % (AVATAR_PALETTES[st][2], avatar_rarity(st), AVATAR_PALETTES[st][3]), "muted"), False, False, 0)
                 how = "по токену доступа" if a["kind"] == "token" else "по почте (номер %s)" % a["id"]
                 box.pack_start(lbl("%s · вход %s" % (self.ROLE_NAMES.get(a["role"], a["role"]), how), "muted", wrap=True), False, False, 0)
                 box.pack_start(lbl("Ghost Shell Terminal доступен всем: его можно установить и запустить в «Приложениях». Вход нужен внутри самой панели.", "muted", wrap=True), False, False, 4)
