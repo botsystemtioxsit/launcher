@@ -140,7 +140,18 @@ def main():
     w = trim(key_color(load("gs-wordmark"), (0x12, 0x07, 0x1F), (0xF5, 0xC5, 0x42)), 4)
     w.thumbnail((420, 185), Image.LANCZOS)
     w.save(out("Tools/ChatAccounts/assets/wordmark.png"), optimize=True)
+    ghostface()
     print("готово")
+
+
+def ghostface():
+    """Аватарка аккаунта в лаунчерах: талисман с ПРОЗРАЧНЫМ лицом — через лицо видно цвет подложки, у каждого аккаунта свой."""
+    face = trim(key_color(load("ghost-mascot-green"), (0x00, 0xBF, 0x63), (0x8B, 0x5C, 0xF6)), 8)
+    side = max(face.size)
+    sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    sq.alpha_composite(face, ((side - face.width) // 2, (side - face.height) // 2))
+    for path in ("Launcher/logos/ghostface.png", "Linux/icons/ghostface.png"):
+        sq.resize((256, 256), Image.LANCZOS).save(out(path), optimize=True)
 
 
 if __name__ == "__main__":

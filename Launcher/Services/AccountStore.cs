@@ -34,6 +34,7 @@ class Account
     public bool Paired { get; set; }               // подключён по коду: владелец может отозвать это устройство
     public string? TokenProtected { get; set; }    // только для Kind == token
     public long AddedAt { get; set; }
+    public int? AvatarStyle { get; set; }          // номер подложки аватарки (см. AvatarArt); пусто — по номеру аккаунта
 
     [JsonIgnore] public bool IsToken => Kind == KindToken;
     [JsonIgnore] public string Initials => (Name.Length > 0 ? Name : PlayerId.Length > 0 ? PlayerId : "??").Trim().PadRight(2)[..2].Trim().ToUpperInvariant();
@@ -64,6 +65,7 @@ class AccountStore
             var s = JsonSerializer.Deserialize<AccountStore>(File.ReadAllText(FilePath)) ?? new AccountStore();
             // файл могли править руками — выбрасываем всё, что не похоже на наш формат
             s.Accounts = s.Accounts.Where(a => Net.SafeId.IsMatch(a.Id) && (!a.IsToken || a.TokenProtected != null)).Take(Max).ToList();
+            foreach (var a in s.Accounts) if (a.AvatarStyle is int v && (v < 0 || v >= AvatarArt.Palettes.Length)) a.AvatarStyle = null;
             return s;
         }
         catch { return new AccountStore(); }
