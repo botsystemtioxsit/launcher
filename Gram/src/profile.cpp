@@ -1,4 +1,6 @@
 #include "profile.h"
+#include "sheet.h"
+#include "mobile.h"
 #include "mobile.h"
 #include "tabs.h"
 #include "emoji.h"
@@ -363,7 +365,9 @@ void ProfileDialog::addMenu(const QList<QPair<QString, std::function<void()>>> &
         auto fn = it.second;
         menu->addAction(it.first, this, [fn] { fn(); });
     }
-    b->setMenu(menu);
+    if (uiMobile()) {      // телефон: всплывающее окно меню «сдвигает» нажатия — показываем панель внутри окна
+        connect(b, &QPushButton::clicked, b, [b, menu] { if (QAction *a = sheetExec(menu, b)) a->trigger(); });
+    } else b->setMenu(menu);
     const int n = actions_->count(), cols = (embedded_ || uiMobile()) ? 2 : 3;   // в узкой колонке три кнопки в ряд не помещаются
     actions_->addWidget(b, n / cols, n % cols);
 }

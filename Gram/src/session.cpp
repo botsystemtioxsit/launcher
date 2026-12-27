@@ -427,6 +427,10 @@ void Session::afterReady() {
         learnUser(r);
         myId_ = i64(r.value("id"));
         myName_ = names_.value(myId_);
+        myPhone_ = s(r.value("phone_number"));
+        const QJsonArray un = r.value("usernames").toObject().value("active_usernames").toArray();
+        if (!un.isEmpty()) myUsername_ = s(un.first());
+        emit userPhotoChanged(myId_);
     });
     loadChatList(QJsonObject{{"@type", "chatListMain"}});
     loadStories();

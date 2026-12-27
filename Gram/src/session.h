@@ -45,6 +45,8 @@ public:
     QPair<QColor, QColor> profileColors(int id) const { return profileColors_.value(id); }
     QString userPhoto(qint64 id) const { return userPhotoPath_.value(id); }   // скачанное фото профиля (маленькое) или пусто
     QString myName() const { return myName_; }
+    QString myPhone() const { return myPhone_; }
+    QString myUsername() const { return myUsername_; }
     bool isMock() const { return be_->isMock(); }
 
     void setPhone(const QString &phone);
@@ -125,7 +127,7 @@ private:
     void loadChatList(const QJsonObject &list, int round = 0);
     void loadStories(int round = 0);
     void sortStories();
-    QString myName_;
+    QString myName_, myPhone_, myUsername_;
     bool active_ = true;
     bool loadingOlder_ = false;
     int emptyOlder_ = 0;
