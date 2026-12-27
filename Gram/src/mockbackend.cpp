@@ -39,6 +39,22 @@ MockBackend::MockBackend(QObject *parent) : Backend(parent) {
             e.save(Session::dataDir() + (k ? "/mock-emoji2.png" : "/mock-emoji1.png"));
         }
     }
+    {   // картинка для подставных историй (вертикальная, как у настоящих)
+        QImage st(540, 960, QImage::Format_ARGB32);
+        QPainter sp(&st);
+        QLinearGradient g(0, 0, 540, 960);
+        g.setColorAt(0, QColor("#3a1a78"));
+        g.setColorAt(1, QColor("#F5C542"));
+        sp.fillRect(st.rect(), g);
+        sp.setPen(Qt::white);
+        QFont sf;
+        sf.setPixelSize(56);
+        sf.setBold(true);
+        sp.setFont(sf);
+        sp.drawText(st.rect(), Qt::AlignCenter, "Пробная\nистория");
+        sp.end();
+        st.save(Session::dataDir() + "/mock-story.png");
+    }
     QTimer::singleShot(30, this, [this] {
         emit received({{"@type", "updateAuthorizationState"}, {"authorization_state", QJsonObject{{"@type", "authorizationStateWaitTdlibParameters"}}}});
     });
@@ -301,6 +317,10 @@ void MockBackend::send(const QJsonObject &req) {
             {"dark_theme_colors", QJsonObject{{"background_colors", QJsonArray{0xB45FE0, 0x7A66E8}}}}}}}});
     } else if (t == "downloadFile") {
         const int fid = req.value("file_id").toInt();
+        if (fid >= 9100 && fid < 9300) {
+            reply(req, {{"@type", "file"}, {"id", fid}, {"local", QJsonObject{{"path", Session::dataDir() + "/mock-story.png"}, {"is_downloading_completed", true}}}});
+            return;
+        }
         if (req.value("synchronous").toBool()) {
             reply(req, {{"@type", "file"}, {"id", fid}, {"local", QJsonObject{{"path", Session::dataDir() + (fid % 2 ? "/mock-emoji2.png" : "/mock-emoji1.png")}, {"is_downloading_completed", true}}}});
             return;
@@ -308,6 +328,36 @@ void MockBackend::send(const QJsonObject &req) {
         reply(req, {{"@type", "file"}, {"id", fid}});
         later(150, {{"@type", "updateFile"}, {"file", QJsonObject{{"@type", "file"}, {"id", fid},
             {"local", QJsonObject{{"path", fid >= 9000 ? Session::dataDir() + (fid % 2 ? "/mock-emoji2.png" : "/mock-emoji1.png") : photoPath_}, {"is_downloading_completed", true}}}}}});
+    } else if (t == "loadActiveStories") {
+        if (storiesSent_) { reply(req, {{"@type", "error"}, {"code", 404}, {"message", "Not Found"}}); return; }
+        storiesSent_ = true;
+        reply(req, {{"@type", "ok"}});
+        auto active = [&](qint64 cid, std::initializer_list<int> ids, qint64 maxRead, qint64 order) {
+            QJsonArray st;
+            for (int i : ids) st.push_back(QJsonObject{{"@type", "storyInfo"}, {"story_id", i}, {"date", double(now - 600)}});
+            later(40, {{"@type", "updateChatActiveStories"}, {"active_stories", QJsonObject{{"@type", "chatActiveStories"}, {"chat_id", double(cid)},
+                {"list", QJsonObject{{"@type", "storyListMain"}}}, {"order", double(order)}, {"max_read_story_id", double(maxRead)}, {"stories", st}}}});
+        };
+        active(2, {11, 12}, 0, 500);          // Мама: две непросмотренные
+        active(3, {21}, 21, 400);             // канал: всё просмотрено
+        active(5, {31, 32, 33}, 31, 300);     // Саша: есть новые
+        active(4, {41}, 0, 200);
+        active(6, {51}, 51, 100);
+    } else if (t == "getStory") {
+        const int sid = req.value("story_id").toInt();
+        if (sid == 12) {                      // одна из историй — видео (проверка обложки и кнопки)
+            reply(req, {{"@type", "story"}, {"id", sid}, {"content", QJsonObject{{"@type", "storyContentVideo"}, {"video", QJsonObject{{"@type", "storyVideo"}, {"duration", 7.0},
+                {"thumbnail", QJsonObject{{"@type", "thumbnail"}, {"file", QJsonObject{{"@type", "file"}, {"id", 9100}}}}}, {"video", QJsonObject{{"@type", "file"}, {"id", 9101}}}}}}},
+                {"caption", QJsonObject{{"@type", "formattedText"}, {"text", "Короткое видео с подписью"}}}});
+        } else if (sid == 999) {
+            reply(req, {{"@type", "error"}, {"code", 404}, {"message", "Story not found"}});
+        } else {
+            reply(req, {{"@type", "story"}, {"id", sid}, {"content", QJsonObject{{"@type", "storyContentPhoto"}, {"photo", QJsonObject{{"@type", "photo"},
+                {"sizes", QJsonArray{QJsonObject{{"@type", "photoSize"}, {"type", "x"}, {"photo", QJsonObject{{"@type", "file"}, {"id", 9200 + sid}}}, {"width", 540}, {"height", 960}}}}}}}},
+                {"caption", QJsonObject{{"@type", "formattedText"}, {"text", sid == 11 ? "Доброе утро! Это подпись к истории" : ""}}}});
+        }
+    } else if (t == "openStory") {
+        reply(req, {{"@type", "ok"}});
     } else if (t == "getGroupCall") {
         reply(req, {{"@type", "groupCall"}, {"id", req.value("group_call_id")}, {"is_active", true}, {"participant_count", 3}, {"record_duration", 4980}});
     } else if (t == "getChatPinnedMessage") {

@@ -277,6 +277,24 @@ void Session::handle(const QJsonObject &o) {
             QTimer::singleShot(6000, this, [this, chat, text] {      // Telegram не всегда присылает «перестал» — гасим сами
                 if (typing_.value(chat) == text) { typing_.remove(chat); emit typingChanged(chat, QString()); }
             });
+    } else if (t == "updateChatActiveStories") {
+        const QJsonObject a = o.value("active_stories").toObject();
+        const qint64 cid = a.contains("story_poster_chat_id") ? i64(a.value("story_poster_chat_id")) : i64(a.value("chat_id"));
+        const QString list = a.value("list").toObject().value("@type").toString();
+        QVector<qint64> ids;
+        for (const QJsonValue &v : a.value("stories").toArray()) ids.push_back(i64(v.toObject().value("story_id")));
+        std::sort(ids.begin(), ids.end());
+        for (int i = 0; i < stories.size(); ++i) if (stories[i].chatId == cid) { stories.remove(i); break; }
+        if (cid && !ids.isEmpty() && list == "storyListMain") {
+            StoryChat sc;
+            sc.chatId = cid;
+            sc.order = i64(a.value("order"));
+            sc.maxRead = i64(a.value("max_read_story_id"));
+            sc.ids = ids;
+            stories.push_back(sc);
+        }
+        sortStories();
+        emit storiesChanged();
     } else if (t == "updateFile") {
         fileUpdated(o.value("file").toObject());
     }
@@ -411,7 +429,32 @@ void Session::afterReady() {
         myName_ = names_.value(myId_);
     });
     loadChatList(QJsonObject{{"@type", "chatListMain"}});
+    loadStories();
     applyOnline();
+}
+
+// Истории приходят обновлениями updateChatActiveStories; порциями просим, пока Telegram не ответит 404 («всё загружено»)
+void Session::loadStories(int round) {
+    request({{"@type", "loadActiveStories"}, {"story_list", QJsonObject{{"@type", "storyListMain"}}}}, [this, round](const QJsonObject &r) {
+        if (r.value("@type").toString() == "error") return;
+        if (round < 8) loadStories(round + 1);
+    });
+}
+
+void Session::sortStories() {
+    std::stable_sort(stories.begin(), stories.end(), [this](const StoryChat &a, const StoryChat &b) {
+        const bool am = a.chatId == myId_, bm = b.chatId == myId_;
+        if (am != bm) return am;
+        if (a.unread() != b.unread()) return a.unread();
+        return a.order > b.order;
+    });
+}
+
+void Session::openStory(qint64 chatId, qint64 storyId) {
+    for (StoryChat &sc : stories)
+        if (sc.chatId == chatId && storyId > sc.maxRead) { sc.maxRead = storyId; sortStories(); emit storiesChanged(); break; }
+    if (Prefs::i().ghost()) return;                   // «Призрак»: человек не узнает, что вы смотрели его историю
+    request({{"@type", "openStory"}, {"story_poster_chat_id", double(chatId)}, {"story_sender_chat_id", double(chatId)}, {"story_id", double(storyId)}});
 }
 
 // ---------------------------------------------------------------- чаты и сообщения

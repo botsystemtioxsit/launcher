@@ -275,6 +275,16 @@ QPushButton#seg:hover { border-color: %ACC%; }
 QPushButton#seg:checked { background: %ACC%; border-color: %ACC%; color: %ON%; }
 QGroupBox { border: 1px solid #3B2A5C; border-radius: 8px; margin-top: 12px; padding: 12px 10px 8px 10px; }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; color: %ACC%; font-weight: 600; }
+/* телефон, макет владельца: три «полки» сверху и чёрное поле с чатами */
+QFrame#storyShelf, QFrame#topShelf { background: rgba(0,0,0,0.34); border: 1px solid rgba(255,255,255,0.10); border-radius: 26px; }
+QPushButton#pillIcon { background: transparent; border: none; padding: 0; margin: 0; }
+QPushButton#pillIcon:hover { background: rgba(255,255,255,0.10); border-radius: 16px; }
+QFrame#folderShelf { background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.16); border-radius: 17px; }   /* меньше половины высоты — иначе Qt рисует прямоугольник */
+QFrame#folderShelf QTabBar { background: transparent; }
+QFrame#folderShelf QTabBar::tab { background: rgba(0,0,0,0.58); color: #D8CCF0; padding: 6px 15px; margin: 2px 3px; border-radius: 12px; }
+QFrame#folderShelf QTabBar::tab:hover { color: #F7F2FF; }
+QFrame#folderShelf QTabBar::tab:selected { background: %ACC%; color: %ON%; font-weight: 600; }
+QFrame#chatShelf { background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.08); border-radius: 28px; }
 QListView { background: transparent; border: none; outline: none; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 1px 2px 1px; border: none; }
 QScrollBar::handle:vertical { background: rgba(255,255,255,0.16); border-radius: 4px; min-height: 36px; margin: 0 1px; }

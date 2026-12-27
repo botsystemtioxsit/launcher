@@ -30,6 +30,16 @@ public:
     qint64 myId() const { return myId_; }
     struct FolderInfo { int id = 0; QString name; qint64 emojiId = 0; };   // emojiId — кастомный эмодзи в названии (рисуется значком вкладки)
     QVector<FolderInfo> folders;           // папки с чатами (обновляет Telegram)
+    // Истории (короткие ролики и картинки): у кого они сейчас есть, в порядке показа — ваши, потом непросмотренные, потом остальные
+    struct StoryChat {
+        qint64 chatId = 0;
+        qint64 order = 0;
+        qint64 maxRead = 0;                // самая новая из просмотренных
+        QVector<qint64> ids;               // номера историй по возрастанию
+        bool unread() const { return !ids.isEmpty() && ids.last() > maxRead; }
+    };
+    QVector<StoryChat> stories;
+    void openStory(qint64 chatId, qint64 storyId);                // «просмотрено» (в режиме «Призрак» ничего не уходит)
     QString userName(qint64 id) const { return names_.value(id); }
     void requestEmoji(const QVector<qint64> &ids) { wantCustomEmoji(ids); }
     QPair<QColor, QColor> profileColors(int id) const { return profileColors_.value(id); }
@@ -95,6 +105,7 @@ signals:
     void pinnedList(const QVector<MsgInfo> &list);
     void callChanged();
     void foldersChanged();
+    void storiesChanged();                                      // список историй изменился
     void userPhotoChanged(qint64 userId);                        // фото профиля скачалось (аватарка у сообщений, своя аватарка)
     void emojiReady();                                           // картинка кастомного эмодзи скачалась
     void profileColorsReady();                                   // пришёл список цветов профиля (updateProfileAccentColors)
@@ -112,6 +123,8 @@ private:
     QHash<int, qint64> userPhotoFile_;       // номер файла фото → чей он
     QSet<int> folderLoaded_;                  // папки, чаты которых уже запрошены
     void loadChatList(const QJsonObject &list, int round = 0);
+    void loadStories(int round = 0);
+    void sortStories();
     QString myName_;
     bool active_ = true;
     bool loadingOlder_ = false;
