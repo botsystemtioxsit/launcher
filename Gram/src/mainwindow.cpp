@@ -3,6 +3,7 @@
 #include "tabs.h"
 #include "stories.h"
 #include "phonelist.h"
+#include "quicklist.h"
 #include "sheet.h"
 #include <QDrag>
 #include <QMimeData>
@@ -516,17 +517,33 @@ void MainWindow::buildChats() {
     panelLay->setSpacing(0);
     if (mobile_) {
         mobPages_ = new QStackedWidget;
-        phoneList_ = new PhoneList;                  // нарисован вручную, прокручивается своей инерцией: QListView на части телефонов рвал картинку
-        phoneList_->setObjectName("phoneList");
-        phoneList_->setModel(proxy_);
-        phoneList_->setDelegate(new ChatDelegate(this));
-        phoneList_->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(phoneList_, &PhoneList::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
+        QWidget *listW = nullptr;
+#ifdef GSG_QUICK_LIST
+        if (qEnvironmentVariableIntValue("GSG_NOQUICK") != 1) {       // список на видеокарте: ни лагов, ни «шва» из двух кадров
+            quick_ = new QuickChatList;
+            if (quick_->ok()) {
+                quick_->setModel(proxy_);
+                quick_->setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(quick_, &QuickChatList::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
+                connect(quick_, &QWidget::customContextMenuRequested, this, &MainWindow::chatMenu);
+                listW = quick_;
+            } else { qWarning("Gram: список на Qt Quick не запустился (%s) — беру обычный", qPrintable(quick_->error())); delete quick_; quick_ = nullptr; }
+        }
+#endif
+        if (!listW) {
+            phoneList_ = new PhoneList;                  // запасной: нарисован вручную, прокручивается своей инерцией
+            phoneList_->setObjectName("phoneList");
+            phoneList_->setModel(proxy_);
+            phoneList_->setDelegate(new ChatDelegate(this));
+            phoneList_->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(phoneList_, &PhoneList::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
+            listW = phoneList_;
+        }
         auto *chatShelf = new QFrame;                 // чёрное поле с чатами
         chatShelf->setObjectName("chatShelf");
         auto *csl = new QVBoxLayout(chatShelf);
         csl->setContentsMargins(0, 0, 0, 0);
-        csl->addWidget(phoneList_);
+        csl->addWidget(listW);
         mobPages_->addWidget(chatShelf);
         mobPages_->addWidget(mainPanel);
         rightCol->addWidget(mobPages_, 1);
@@ -1377,7 +1394,12 @@ void MainWindow::openMobileMenu() {
 void MainWindow::chatMenu(const QPoint &pos) {
     auto *lv = qobject_cast<QListView *>(sender());
     auto *pl = qobject_cast<PhoneList *>(sender());
-    const QModelIndex i = pl ? pl->indexAt(pos) : (lv ? lv : chatList_)->indexAt(pos);
+    QModelIndex i;
+#ifdef GSG_QUICK_LIST
+    if (auto *ql = qobject_cast<QuickChatList *>(sender())) i = ql->indexAt(pos);
+    else
+#endif
+    i = pl ? pl->indexAt(pos) : (lv ? lv : chatList_)->indexAt(pos);
     if (!i.isValid()) return;
     const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
     QMenu menu;

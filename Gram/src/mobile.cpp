@@ -24,7 +24,10 @@ public:
             QContextMenuEvent ev(QContextMenuEvent::Mouse, pos_, area_->viewport()->mapToGlobal(pos_));
             QApplication::sendEvent(area_->viewport(), &ev);
         });
+        frame_.setInterval(16);
+        connect(&frame_, &QTimer::timeout, this, [this] { if (area_ && area_->window()) area_->window()->update(); });
         connect(sc, &QScroller::stateChanged, this, [this](QScroller::State s) {
+            if (s == QScroller::Dragging || s == QScroller::Scrolling) frame_.start(); else frame_.stop();      // покадрово целым окном, пока палец тянет или список едет
             if (s != QScroller::Pressed) timer_.stop();
             // прокрутка кончилась — перерисовываем окно целиком: так исчезает любой «след» от частичного обновления (рваные строки на некоторых телефонах)
             if (s == QScroller::Inactive && area_) QTimer::singleShot(40, area_, [a = area_] { if (a && a->window()) a->window()->update(); });
@@ -42,7 +45,7 @@ private:
     QPointer<QAbstractScrollArea> area_;
     QScroller *sc_;
     QPoint pos_;
-    QTimer timer_;
+    QTimer timer_, frame_;
 };
 
 // Выпадающий список (QComboBox) на телефоне: его всплывающее окно «сдвигает» нажатия, как и меню. Вместо него — панель внутри окна.

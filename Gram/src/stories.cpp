@@ -29,7 +29,7 @@ public:
     std::function<void(qint64)> onOpen;
     StoryStrip() {
         kin_ = new Kinetic(Qt::Horizontal, this);
-        QObject::connect(kin_, &Kinetic::changed, this, qOverload<>(&QWidget::update));
+        QObject::connect(kin_, &Kinetic::changed, this, [this] { if (QWidget *w = window()) w->update(); else update(); });
         QObject::connect(kin_, &Kinetic::settled, this, [this] { update(); if (QWidget *w = window()) w->update(); });
     }
     void setItems(const QVector<Item> &v) { items_ = v; relayout(); update(); }

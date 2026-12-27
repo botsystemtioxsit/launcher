@@ -11,7 +11,9 @@
 
 PhoneList::PhoneList(QWidget *parent) : QWidget(parent) {
     kin_ = new Kinetic(Qt::Vertical, this);
-    connect(kin_, &Kinetic::changed, this, qOverload<>(&QWidget::update));
+    // Каждый кадр прокрутки перерисовывает окно ЦЕЛИКОМ: Qt на Android заливает в видеопамять только «грязный» прямоугольник,
+    // и если один такой кадр потерялся, на экране остаётся шов из двух разных кадров. Полный кадр шва не оставляет.
+    connect(kin_, &Kinetic::changed, this, [this] { if (QWidget *w = window()) w->update(); else update(); });
     // Когда прокрутка кончилась — перерисовываем окно целиком: если где-то остался «след» от частичного обновления, он исчезнет
     connect(kin_, &Kinetic::settled, this, [this] { update(); if (QWidget *w = window()) w->update(); });
     connect(kin_, &Kinetic::longPress, this, [this](QPoint at) {

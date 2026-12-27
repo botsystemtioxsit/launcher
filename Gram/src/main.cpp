@@ -28,6 +28,13 @@ int main(int argc, char **argv) {
         if ((a == "--selftest-td" || a == "--selftest-logic") && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
 #endif
     }
+    {   // телефон: весь интерфейс на ~13% мельче (QT_SCALE_FACTOR должен быть задан до создания QApplication); GSG_UI_SCALE — для проверок
+        const QByteArray sc = qgetenv("GSG_UI_SCALE");
+        if (!sc.isEmpty()) qputenv("QT_SCALE_FACTOR", sc);
+#ifdef Q_OS_ANDROID
+        else if (qEnvironmentVariableIsEmpty("QT_SCALE_FACTOR")) qputenv("QT_SCALE_FACTOR", "0.87");
+#endif
+    }
     QApplication app(argc, argv);
     app.setOrganizationName("GhostShell");
     app.setApplicationName("GhostShellGram");

@@ -5,6 +5,11 @@
 #include "theme.h"
 #include "kinetic.h"
 #include "phonelist.h"
+#ifdef GSG_QUICK_LIST
+#include "quicklist.h"
+#include <QQuickWidget>
+#include <QQuickItem>
+#endif
 #include "sheet.h"
 #include <QMenu>
 #include <QMouseEvent>
@@ -365,6 +370,26 @@ int runLogicSelfTest() {
         check(!pl.indexAt(QPoint(100, 590)).isValid() || pl.indexAt(QPoint(100, 590)).row() >= 0, "список чатов: ниже последней строки — не падает");
         QPixmap shot = pl.grab();
         check(!shot.isNull() && shot.width() >= 300, "список чатов: рисуется целиком");
+
+#ifdef GSG_QUICK_LIST
+        {   // список на видеокарте: загружается, строки находятся по точке, нажатие отдаёт нужный чат
+            QuickChatList ql;
+            if (!ql.ok()) printf("пропуск: список на Qt Quick не запустился здесь (%s)\n", qPrintable(ql.error()));
+            else {
+                ql.setModel(&s.chats);
+                ql.resize(360, 600);
+                ql.show();
+                wait(400);
+                check(ql.indexAt(QPoint(100, 20)).isValid(), "список на Qt Quick: по точке находится строка");
+                check(ql.indexAt(QPoint(100, 20)).row() == 0, "список на Qt Quick: сверху — первая строка");
+                QModelIndex got;
+                QObject::connect(&ql, &QuickChatList::clicked, &ql, [&got](const QModelIndex &i) { got = i; });
+                QMetaObject::invokeMethod(ql.quick()->rootObject(), "tapped", Q_ARG(int, 1));
+                check(got.isValid() && got.row() == 1, "список на Qt Quick: нажатие отдаёт строку из модели");
+                check(!ql.grab().isNull(), "список на Qt Quick: рисуется");
+            }
+        }
+#endif
 
         QWidget host;
         host.resize(390, 800);

@@ -1,6 +1,7 @@
 #include "tabs.h"
 #include "emoji.h"
 #include "theme.h"
+#include "mobile.h"
 #include <QDialog>
 #include <QLabel>
 #include <QDragEnterEvent>
@@ -26,6 +27,11 @@ std::function<void(QWidget *, const QString &)> g_openTab;
 
 void presentPanel(QDialog *d, const QString &title) {
     d->setWindowTitle(title);
+    if (uiMobile()) {                               // на телефоне окно настроек и прочих панелей — на весь экран, а не плавающая карточка посередине
+        d->setWindowModality(Qt::ApplicationModal);
+        d->showMaximized();
+        return;
+    }
     if (g_openTab) { d->setWindowFlags(Qt::Widget); g_openTab(d, title); }
     else d->open();
 }
