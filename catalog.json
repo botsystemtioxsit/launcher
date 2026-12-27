@@ -295,6 +295,18 @@
       "desc": "Стратегия в реальном времени: страны, регионы, политика. Один файл — откройте его в браузере телефона."
     },
     {
+      "id": "gram-android",
+      "name": "Ghost Shell Gram (Android)",
+      "package": "com.tioxsit.ghostshellgram",
+      "repo": "launcher",
+      "tag": "gram-android-latest",
+      "asset": "GhostShellGram.apk",
+      "gradle": "Gram/CMakeLists.txt",
+      "category": "net",
+      "kind": "apk",
+      "desc": "Свой клиент Telegram: темы, фон, профили, настройки. Новая программа — возможны ошибки, пишите, что не работает."
+    },
+    {
       "id": "gateway-plus-android",
       "name": "Gateway Plus (Android)",
       "package": "com.tioxsit.gatewayplus",
