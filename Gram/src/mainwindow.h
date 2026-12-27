@@ -37,6 +37,7 @@ protected:
 private:
     QStackedWidget *mobPages_ = nullptr;         // телефон: страница 0 — список чатов, страница 1 — переписка
     class PhoneList *phoneList_ = nullptr;
+    class QuickChatList *quick_ = nullptr;       // тот же список на видеокарте (Qt Quick); если он есть — phoneList_ не создаётся
     QPushButton *backBtn_ = nullptr;
     QWidget *mobHeader_ = nullptr, *mobSelf_ = nullptr, *folderShelf_ = nullptr;   // телефон: верхние «полки» (истории, аватар/призрак/поиск, папки)
     class StoriesBar *stories_ = nullptr;
