@@ -158,6 +158,9 @@ QPixmap Icons::pixmap(const QString &name, int px, const QColor &color) {
     } else if (name == "close") {
         g.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5));
         g.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
+    } else if (name == "back") {
+        g.drawLine(QPointF(15, 5.5), QPointF(8.5, 12));
+        g.drawLine(QPointF(8.5, 12), QPointF(15, 18.5));
     } else if (name == "winmin") {
         g.drawLine(QPointF(6, 12.5), QPointF(18, 12.5));
     } else if (name == "winmax") {
