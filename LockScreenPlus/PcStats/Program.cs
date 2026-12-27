@@ -60,6 +60,35 @@ internal static class Program
         tray?.ShowBalloonTip(8000, title, text, icon);
     }
 
+    // ---------- связь с Ghost Shell Launcher ----------
+    // Программа работает с правами администратора (датчики), а лаунчер — обычный процесс: события и мьютексы друг другу они не видят.
+    // Поэтому через папку %APPDATA%\BattleLauncher: раз в секунду пишем «я жив» (pcstats-alive.txt), а лаунчер перед обновлением
+    // кладёт pcstats-quit.txt — увидев его, программа выходит.
+    private static string LinkDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher");
+    private static System.Threading.Timer? linkTimer;
+
+    private static void StartLauncherLink()
+    {
+        string alive = Path.Combine(LinkDir, "pcstats-alive.txt");
+        string quit = Path.Combine(LinkDir, "pcstats-quit.txt");
+        try { Directory.CreateDirectory(LinkDir); File.Delete(quit); } catch { }
+        linkTimer = new System.Threading.Timer(_ =>
+        {
+            try
+            {
+                File.WriteAllText(alive, DateTime.UtcNow.Ticks.ToString());
+                if (File.Exists(quit))
+                {
+                    File.Delete(quit);
+                    try { File.Delete(alive); } catch { }
+                    ui?.Send(__ => { if (tray != null) tray.Visible = false; }, null);
+                    Environment.Exit(0);
+                }
+            }
+            catch { /* нет папки или доступа — лаунчер просто не увидит, что мы работаем */ }
+        }, null, 0, 1000);
+    }
+
     private static Icon AppIcon()
     {
         try { return Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath) ?? SystemIcons.Application; }
@@ -161,7 +190,11 @@ internal static class Program
         tray = new NotifyIcon { Icon = AppIcon(), Text = "Lock Screen PC Stats", ContextMenuStrip = menu, Visible = true };
         ui = SynchronizationContext.Current;
         autostart.Checked = AutostartOn();
-        autostart.Click += (_, _) => SetAutostart(autostart.Checked);
+        autostart.Click += (_, _) =>
+        {
+            SetAutostart(autostart.Checked);
+            try { Directory.CreateDirectory(LogDir); string offf = Path.Combine(LogDir, "autostart-off"); if (autostart.Checked) File.Delete(offf); else File.WriteAllText(offf, "1"); } catch { }
+        };
         showLog.Click += (_, _) =>
         {
             try { Directory.CreateDirectory(LogDir); if (!File.Exists(LogFile)) File.WriteAllText(LogFile, "Журнал пуст."); System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LogFile) { UseShellExecute = true }); }
@@ -173,13 +206,18 @@ internal static class Program
         // первый запуск: сразу включаем автозапуск (человек один раз запустил — дальше работает сам), но только один раз:
         // если потом выключили в меню, обратно само не включится
         string marker = Path.Combine(LogDir, "autostart-decided");
+        string off = Path.Combine(LogDir, "autostart-off");
         if (!File.Exists(marker))
         {
             try { Directory.CreateDirectory(LogDir); File.WriteAllText(marker, "1"); } catch { }
-            if (!args.Contains("--no-autostart")) { SetAutostart(true); autostart.Checked = AutostartOn(); }
             Notify("Lock Screen PC Stats работает", "Значок в трее. Запускается сам вместе с Windows; выключить — правой кнопкой по значку.", ToolTipIcon.Info);
         }
+        // Задача «при входе» создаётся (и чинится: пропала или указывает на другую копию программы), пока человек сам её не выключил.
+        // Запускаем в фоне: вызов планировщика занимает доли секунды. Так же лаунчер запускает программу без окна «Разрешить?».
+        if (!File.Exists(off) && !args.Contains("--no-autostart"))
+            Task.Run(() => { SetAutostart(true); ui?.Post(_ => autostart.Checked = AutostartOn(), null); });
 
+        StartLauncherLink();
         var worker = new Thread(() => { try { Work(args); } catch (Exception e) { Crash("рабочий поток", e); SetStatus("ошибка — смотрите журнал"); } }) { IsBackground = true, Name = "pcstats" };
         worker.Start();
         Application.Run();

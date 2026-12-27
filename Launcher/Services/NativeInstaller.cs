@@ -126,6 +126,7 @@ static class NativeInstaller
     // панели или обоев, нужно время — поэтому просим повторно (как Skin Loader), пока он не закроется, но не дольше 20 секунд.
     static void AskPluginToQuit(AppDef d, string exe)
     {
+        if (PcStatsLink.Is(exe)) { PcStatsLink.AskQuit(TimeSpan.FromSeconds(20)); return; }   // работает от администратора — просим через файл
         if (!d.IsPlugin || !IsRunning(exe)) return;
         var until = DateTime.UtcNow.AddSeconds(20);
         while (IsRunning(exe) && DateTime.UtcNow < until)
@@ -143,6 +144,7 @@ static class NativeInstaller
 
     internal static bool IsRunning(string exe)
     {
+        if (PcStatsLink.Is(exe) && PcStatsLink.Alive()) return true;
         try
         {
             return Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)).Any(p =>
@@ -160,6 +162,7 @@ static class NativeInstaller
 
     public static void Relaunch(AppDef d, string exe)
     {
+        if (PcStatsLink.Is(exe) && PcStatsLink.TryRunTask()) return;   // запуск от администратора без окна «Разрешить?»
         var psi = new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! };
         foreach (var a in RelaunchArgs(d)) psi.ArgumentList.Add(a);
         Process.Start(psi);
@@ -369,7 +372,13 @@ static class NativeInstaller
         void SetPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string f);
     }
 
-    public static void Launch(NativeInfo n) =>
+    public static void Launch(NativeInfo n)
+    {
+        if (PcStatsLink.Is(n.Exe) && PcStatsLink.TryRunTask()) return;
+        LaunchPlain(n);
+    }
+
+    static void LaunchPlain(NativeInfo n) =>
         Process.Start(new ProcessStartInfo(n.Exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(n.Exe)! });
 
     public static void Uninstall(AppDef d, Action<string>? phase = null)

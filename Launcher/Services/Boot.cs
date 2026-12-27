@@ -10,7 +10,7 @@ namespace BattleLauncher;
 static class Boot
 {
     // Плагины с режимом --background (применяют своё и сидят в фоне без окна)
-    public static readonly string[] BackgroundIds = { "ghost-style" };
+    public static readonly string[] BackgroundIds = { "ghost-style", "lockscreen-pcstats" };
     public const string RunName = "GhostShellLauncher";
     public const string Arg = "--boot";
 
@@ -94,6 +94,7 @@ static class Boot
 
     public static void Start(NativeInfo n)
     {
+        if (PcStatsLink.Is(n.Exe) && PcStatsLink.TryRunTask()) return;
         var psi = new ProcessStartInfo(n.Exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(n.Exe)! };
         psi.ArgumentList.Add("--background");
         Process.Start(psi);

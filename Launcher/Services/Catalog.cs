@@ -51,6 +51,8 @@ static class Catalog
     {
         new AppDef("ghost-style", "Ghost Style", "Всё оформление Windows в одном приложении (нативное, лёгкое): сезоны и праздники на окнах, свой курсор со шлейфом, один цвет для акцента и заголовков. Остальное добавляется в него по очереди.",
             "launcher", "Ghost Style", null, "GhostStyle.exe", "Ghost Style", IsPlugin: true),
+        new AppDef("lockscreen-pcstats", "Lock Screen PC Stats", "Показывает данные компьютера (процессор, видеокарта, память, сеть, FPS) на экране телефона с Lock Screen Plus. Живёт в трее и запускается сам вместе с Windows; нужен кабель и права администратора (один раз Windows спросит разрешение).",
+            "launcher", "Lock Screen PC Stats", null, "LockScreenPcStats.exe", "Lock Screen PC Stats", NativeTag: "pcstats-latest", IsPlugin: true, Category: "net"),
         new AppDef("dns-plus", "DNS Plus", "Защищённый DNS NextDNS для всей Windows: вставьте свой ID и нажмите «Включить». Сам сервис NextDNS (nextdns.io) бесплатный — профиль и фильтры настраиваются у них. Нужна Windows 11.",
             "launcher", "DNS Plus", null, "DnsPlus.exe", "DNS Plus", IsPlugin: true),
         new AppDef("gateway-plus", "Gateway Plus", "Личный VPN: мастер сам ставит на ваш сервер по SSH WireGuard или наш протокол GSP (лучше переносит потери связи), шлюз пускает через него весь интернет компьютера — сайты видят адрес и страну сервера. Нужен бесплатный аккаунт; только личное использование.",
