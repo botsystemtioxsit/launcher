@@ -1,4 +1,6 @@
 #include "mobile.h"
+#include "sheet.h"
+#include <QComboBox>
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -22,7 +24,11 @@ public:
             QContextMenuEvent ev(QContextMenuEvent::Mouse, pos_, area_->viewport()->mapToGlobal(pos_));
             QApplication::sendEvent(area_->viewport(), &ev);
         });
-        connect(sc, &QScroller::stateChanged, this, [this](QScroller::State s) { if (s != QScroller::Pressed) timer_.stop(); });
+        connect(sc, &QScroller::stateChanged, this, [this](QScroller::State s) {
+            if (s != QScroller::Pressed) timer_.stop();
+            // прокрутка кончилась — перерисовываем окно целиком: так исчезает любой «след» от частичного обновления (рваные строки на некоторых телефонах)
+            if (s == QScroller::Inactive && area_) QTimer::singleShot(40, area_, [a = area_] { if (a && a->window()) a->window()->update(); });
+        });
         a->viewport()->installEventFilter(this);
     }
     bool eventFilter(QObject *, QEvent *e) override {
@@ -39,10 +45,50 @@ private:
     QTimer timer_;
 };
 
+// Выпадающий список (QComboBox) на телефоне: его всплывающее окно «сдвигает» нажатия, как и меню. Вместо него — панель внутри окна.
+class ComboSheet : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        auto *cb = qobject_cast<QComboBox *>(o);
+        if (!cb || !cb->isEnabled()) return false;
+        if (e->type() == QEvent::MouseButtonPress) { pressed_ = true; return true; }
+        if (e->type() == QEvent::MouseButtonRelease && pressed_) {
+            pressed_ = false;
+            QPointer<QComboBox> p(cb);
+            QTimer::singleShot(0, cb, [p] {
+                if (!p) return;
+                QMenu m;
+                for (int i = 0; i < p->count(); ++i) {
+                    QAction *a = m.addAction(p->itemText(i));
+                    a->setCheckable(true);
+                    a->setChecked(i == p->currentIndex());
+                    a->setData(i);
+                }
+                if (QAction *r = sheetExec(&m, p)) {
+                    const int i = r->data().toInt();
+                    p->setCurrentIndex(i);
+                    emit p->activated(i);
+                    emit p->textActivated(p->itemText(i));
+                }
+            });
+            return true;
+        }
+        return false;
+    }
+private:
+    bool pressed_ = false;
+};
+
 // Ловит появление любой прокручиваемой области и учит её прокручиваться пальцем.
 class Filter : public QObject {
 public:
     bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::Polish) {
+            if (auto *cb = qobject_cast<QComboBox *>(o)) {
+                if (!cb->property("gsSheet").toBool()) { cb->setProperty("gsSheet", true); cb->installEventFilter(new ComboSheet(cb)); }
+            }
+        }
         if (e->type() == QEvent::Polish || e->type() == QEvent::Show) {
             if (auto *a = qobject_cast<QAbstractScrollArea *>(o)) touchify(a);
         }
