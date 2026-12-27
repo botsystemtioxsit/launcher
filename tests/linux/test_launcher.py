@@ -1278,5 +1278,63 @@ class T(unittest.TestCase):
         self.assertTrue(0 <= m.avatar_style({"kind": "token", "token": "t", "name": ""}) < 8)
 
 
+    def test_notification_hub_trays_and_autostart(self):
+        m = self.m
+        d = m.hub_dir()
+        os.makedirs(d, exist_ok=True)
+
+        def drop(name, obj, raw=None):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(raw if raw is not None else json.dumps(obj))
+        drop("a.json", {"app": "gram", "title": "Мама", "text": "Привет!\nКак дела?", "launch": "gram"})
+        drop("b.json", {"app": "pcstats", "title": "", "text": "Датчики не открылись"})
+        drop("c.json", {"app": "../etc", "title": "x", "text": "y"})            # чужое имя программы — отбрасывается
+        drop("d.json", None, raw="не json")                                      # мусор — отбрасывается
+        drop("e.json", {"app": "gram", "title": "", "text": ""})                 # пустое — отбрасывается
+        drop("f.json", {"app": "gram", "title": "Z" * 500, "text": "T" * 900})    # длинное — обрезается
+        drop("g.tmp", {"app": "gram", "title": "недописанный", "text": "x"})      # .tmp лаунчер не читает
+        got = m.hub_poll({})
+        self.assertEqual([g[2] for g in got], ["gram", "pcstats", "gram"])
+        self.assertEqual(got[0][0], "Ghost Shell Gram · Мама")
+        self.assertEqual(got[0][1], "Привет! Как дела?")                         # перевод строки в тексте превращён в пробел
+        self.assertEqual(got[1], ("Lock Screen PC Stats", "Датчики не открылись", "pcstats"))
+        self.assertLessEqual(len(got[2][0]), 60 + 20)
+        self.assertLessEqual(len(got[2][1]), 250)
+        self.assertEqual(sorted(os.listdir(d)), ["g.tmp"])                       # прочитанное удалено, .tmp не тронут
+        # слишком частые (больше 6 в минуту от одной программы) отбрасываются
+        for i in range(9):
+            drop("r%d.json" % i, {"app": "gram", "title": "t%d" % i, "text": "x"})
+        self.assertEqual(len(m.hub_poll({}, limit=20)), 6)
+        # старые файлы (старше 10 минут) и слишком большие не показываются
+        drop("old.json", {"app": "gram", "title": "давно", "text": "x"})
+        os.utime(os.path.join(d, "old.json"), (time.time() - 3600, time.time() - 3600))
+        drop("big.json", {"app": "gram", "title": "большое", "text": "x" * 20000})
+        self.assertEqual(m.hub_poll({}), [])
+        # номер запущенного окна лаунчера: свой не считается, чужого процесса нет — пусто
+        m.hub_pid_write()
+        self.assertEqual(m.other_launcher_pid(), 0)
+        m.hub_pid_remove()
+        self.assertFalse(os.path.exists(m.hub_pid_path()))
+        # фон и автозапуск
+        auto = os.path.join(self.tmp, "autostart")
+        os.environ["GSL_AUTOSTART"] = auto
+        try:
+            self.assertTrue(m.tray_wanted())                                     # по умолчанию включено
+            m.tray_decide_once()
+            self.assertTrue(m.autostart_on())
+            txt = open(m.autostart_path(), encoding="utf-8").read()
+            self.assertIn("--tray", txt)
+            self.assertIn("Type=Application", txt)
+            m.tray_save(False); m.autostart_set(False)
+            self.assertFalse(m.tray_wanted()); self.assertFalse(m.autostart_on())
+            m.tray_decide_once()                                                 # решение принято один раз: само не включится
+            self.assertFalse(m.autostart_on())
+            self.assertTrue(m.autostart_set(True)); self.assertTrue(m.autostart_on())
+            self.assertEqual(m.cli(["autostart", "off"]), 0)
+            self.assertFalse(m.autostart_on())
+        finally:
+            os.environ.pop("GSL_AUTOSTART", None)
+
+
 if __name__ == "__main__":
     unittest.main()

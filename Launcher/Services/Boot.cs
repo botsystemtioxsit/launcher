@@ -17,6 +17,8 @@ static class Boot
     public class Config
     {
         public bool Autostart { get; set; }
+        /// Лаунчер работает в трее: стартует вместе с Windows без окна, закрытие окна его не выключает, уведомления приходят всегда.
+        public bool Tray { get; set; } = true;
         public List<string> Items { get; set; } = new();
     }
 
@@ -39,7 +41,24 @@ static class Boot
         if (AccountStore.NoDisk) return;
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         File.WriteAllText(FilePath, JsonSerializer.Serialize(c));
-        SetAutostart(c.Autostart);
+        SetAutostart(c.Autostart || c.Tray);
+    }
+
+    static string TrayMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "tray-decided");
+
+    /// Один раз при первом запуске новой версии включает «работу в трее» (человек просил, чтобы уведомления приходили всегда).
+    /// Если потом выключил — само обратно не включается.
+    public static void DecideTrayOnce()
+    {
+        if (AccountStore.NoDisk || File.Exists(TrayMarker)) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TrayMarker)!);
+            File.WriteAllText(TrayMarker, "1");
+            var c = Load();
+            if (c.Tray) Save(c);
+        }
+        catch { }
     }
 
     public static bool AutostartEnabled()

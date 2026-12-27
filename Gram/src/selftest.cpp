@@ -1,5 +1,6 @@
 #include "mockbackend.h"
 #include "prefs.h"
+#include "notifyhub.h"
 #include "profilepanel.h"
 #include "session.h"
 #include "theme.h"
@@ -59,6 +60,9 @@ int runLogicSelfTest() {
     wait(1800);
     check(s.auth() == Session::Ready, "вход по коду и список чатов загружены");
     check(s.chats.rowOf(1) >= 0 && s.chats.rowOf(2) >= 0, "чаты появились в списке");
+
+    // --- уведомления через лаунчер: лаунчера нет — своё показываем сами (send вернул false), в общую папку ничего не кладём
+    check(!NotifyHub::launcherRunning() && !NotifyHub::send("gram", "t", "t", "gram"), "уведомления: нет лаунчера — Gram показывает своё");
 
     // --- экономия трафика: фото по нажатию (до того, как фото где-то уже скачано)
     P.setSaveTraffic(true);

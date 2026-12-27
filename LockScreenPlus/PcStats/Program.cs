@@ -39,6 +39,27 @@ internal static class Program
         }
     }
 
+    // Уведомления идут через Ghost Shell Launcher (он работает в трее и показывает их одним значком).
+    // Нет запущенного лаунчера — показываем своё, как раньше.
+    private static void Notify(string title, string text, ToolTipIcon icon)
+    {
+        try
+        {
+            if (Mutex.TryOpenExisting("BattleLauncher.SingleInstance", out var m))
+            {
+                m.Dispose();
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BattleLauncher", "notify");
+                Directory.CreateDirectory(dir);
+                string tmp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(tmp, System.Text.Json.JsonSerializer.Serialize(new { app = "pcstats", title, text }));
+                File.Move(tmp, Path.ChangeExtension(tmp, ".json"));
+                return;
+            }
+        }
+        catch { /* не вышло передать лаунчеру — покажем сами */ }
+        tray?.ShowBalloonTip(8000, title, text, icon);
+    }
+
     private static NotifyIcon? tray;
     private static ToolStripMenuItem? statusItem;
 
@@ -127,7 +148,7 @@ internal static class Program
         {
             try { Directory.CreateDirectory(LogDir); File.WriteAllText(marker, "1"); } catch { }
             if (!args.Contains("--no-autostart")) { SetAutostart(true); autostart.Checked = AutostartOn(); }
-            tray.ShowBalloonTip(5000, "Lock Screen PC Stats работает", "Значок в трее. Запускается сам вместе с Windows; выключить — правой кнопкой по значку.", ToolTipIcon.Info);
+            Notify("Lock Screen PC Stats работает", "Значок в трее. Запускается сам вместе с Windows; выключить — правой кнопкой по значку.", ToolTipIcon.Info);
         }
 
         var worker = new Thread(() => Work(args)) { IsBackground = true, Name = "pcstats" };
@@ -157,7 +178,7 @@ internal static class Program
         {
             Log("Не удалось открыть датчики: " + e.Message + " (нужен запуск от имени администратора)");
             SetStatus("не открылись датчики — запустите от имени администратора");
-            tray?.ShowBalloonTip(8000, "Lock Screen PC Stats", "Не удалось открыть датчики. Запустите программу от имени администратора.", ToolTipIcon.Error);
+            Notify("Lock Screen PC Stats", "Не удалось открыть датчики. Запустите программу от имени администратора.", ToolTipIcon.Error);
             return;
         }
 
