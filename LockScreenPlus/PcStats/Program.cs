@@ -60,6 +60,12 @@ internal static class Program
         tray?.ShowBalloonTip(8000, title, text, icon);
     }
 
+    private static Icon AppIcon()
+    {
+        try { return Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath) ?? SystemIcons.Application; }
+        catch { return SystemIcons.Application; }
+    }
+
     private static NotifyIcon? tray;
     private static ToolStripMenuItem? statusItem;
 
@@ -97,7 +103,7 @@ internal static class Program
             if (on)
             {
                 string exe = Environment.ProcessPath ?? Application.ExecutablePath;
-                Schtasks("/Create /TN \"" + TaskName + "\" /TR \"\\\"" + exe + "\\\" \" /SC ONLOGON /RL HIGHEST /F");
+                Schtasks("/Create /TN \"" + TaskName + "\" /TR \"\\\"" + exe + "\\\" --no-update\" /SC ONLOGON /RL HIGHEST /F");
             }
             else Schtasks("/Delete /TN \"" + TaskName + "\" /F");
         }
@@ -113,8 +119,31 @@ internal static class Program
         return p.ExitCode;
     }
 
+    private static void Crash(string where, Exception? e)
+    {
+        try
+        {
+            Directory.CreateDirectory(LogDir);
+            File.AppendAllText(Path.Combine(LogDir, "crash.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + where + Environment.NewLine + e + Environment.NewLine + Environment.NewLine);
+            Log("Ошибка (" + where + "): " + (e?.Message ?? "?"));
+        }
+        catch { }
+    }
+
     [STAThread]
     private static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, ev) => Crash("неперехваченная ошибка", ev.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, ev) => { Crash("ошибка в фоновой задаче", ev.Exception); ev.SetObserved(); };
+        try { return Run(args); }
+        catch (Exception e)
+        {
+            Crash("запуск", e);
+            return 2;
+        }
+    }
+
+    private static int Run(string[] args)
     {
         // одна копия: второй запуск молча выходит (значок в трее уже есть)
         using var single = new Mutex(true, "Local\\GhostShellLockScreenPcStats", out bool first);
@@ -129,7 +158,7 @@ internal static class Program
         var exit = new ToolStripMenuItem("Выйти");
         var menu = new ContextMenuStrip();
         menu.Items.AddRange(new ToolStripItem[] { statusItem, new ToolStripSeparator(), autostart, showLog, new ToolStripSeparator(), exit });
-        tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application, Text = "Lock Screen PC Stats", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Icon = AppIcon(), Text = "Lock Screen PC Stats", ContextMenuStrip = menu, Visible = true };
         ui = SynchronizationContext.Current;
         autostart.Checked = AutostartOn();
         autostart.Click += (_, _) => SetAutostart(autostart.Checked);
@@ -151,7 +180,7 @@ internal static class Program
             Notify("Lock Screen PC Stats работает", "Значок в трее. Запускается сам вместе с Windows; выключить — правой кнопкой по значку.", ToolTipIcon.Info);
         }
 
-        var worker = new Thread(() => Work(args)) { IsBackground = true, Name = "pcstats" };
+        var worker = new Thread(() => { try { Work(args); } catch (Exception e) { Crash("рабочий поток", e); SetStatus("ошибка — смотрите журнал"); } }) { IsBackground = true, Name = "pcstats" };
         worker.Start();
         Application.Run();
         return 0;
