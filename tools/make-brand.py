@@ -141,7 +141,15 @@ def main():
     w.thumbnail((420, 185), Image.LANCZOS)
     w.save(out("Tools/ChatAccounts/assets/wordmark.png"), optimize=True)
     ghostface()
+    android_logos()
     print("готово")
+
+
+def android_logos():
+    """Круглые логотипы приложений для карточек Android-лаунчера (res/drawable-nodpi/logo_<имя>.png) и призрак для аватарки."""
+    for name, src in (("tub", "tub"), ("gst", "gst"), ("gp", "gp"), ("lsp", "lsp"), ("wd", "wd"), ("gsl", "gsl"), ("ghost", "ghost-mascot-green")):
+        save_png(circle(load(src)), "Android/app/src/main/res/drawable-nodpi/logo_%s.png" % name, 192)
+    Image.open(out("Launcher/logos/ghostface.png")).convert("RGBA").save(out("Android/app/src/main/res/drawable-nodpi/ghostface.png"), optimize=True)
 
 
 def ghostface():

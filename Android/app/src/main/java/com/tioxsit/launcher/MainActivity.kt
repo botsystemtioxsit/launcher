@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -143,8 +144,9 @@ class MainActivity : Activity() {
         isAllCaps = false
         textSize = 14f
         setTextColor(if (primary) ON_ACCENT else if (danger) RED else TEXT)
-        background = shape(if (primary) ACCENT else PANEL2, 10, if (primary) null else LINE)
-        setPadding(dp(16), dp(10), dp(16), dp(10))
+        background = shape(if (primary) ACCENT else PANEL2, 24, if (primary) null else LINE)
+        if (primary) setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(18), dp(10), dp(18), dp(10))
         stateListAnimator = null
         setOnClickListener { onClick() }
     }
@@ -163,8 +165,36 @@ class MainActivity : Activity() {
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = shape(PANEL, 14, LINE)
+        background = shape(PANEL, 22, LINE)
         setPadding(dp(16), dp(14), dp(16), dp(14))
+    }
+
+    // Карточка приложения по макету владельца: слева большой круглый логотип, справа название, статус и кнопки.
+    // Возвращает (сама карточка, колонка справа — в неё кладётся всё остальное).
+    private fun cardRow(logoId: String): Pair<LinearLayout, LinearLayout> {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = shape(PANEL, 22, LINE)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        outer.addView(logoView(logoId, 64), LinearLayout.LayoutParams(dp(64), dp(64)).apply { rightMargin = dp(14) })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        outer.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return outer to col
+    }
+
+    private fun logoView(id: String, sizeDp: Int): View = android.widget.ImageView(this).apply {
+        setImageResource(when (id) {
+            "troll-battle" -> R.drawable.logo_tub
+            "battle-admin" -> R.drawable.logo_gst
+            "gateway-plus-android" -> R.drawable.logo_gp
+            "lockscreen-plus" -> R.drawable.logo_lsp
+            "ai-plus" -> R.drawable.logo_ghost
+            "world-domination-phone" -> R.drawable.logo_wd
+            else -> R.drawable.logo_gsl
+        })
+        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
     }
 
     private fun lp(top: Int = 0, width: Int = ViewGroup.LayoutParams.MATCH_PARENT) =
@@ -393,23 +423,24 @@ class MainActivity : Activity() {
         contentBox = content
         val scroll = ScrollView(this).apply { addView(content) }
 
-        // нижнее меню: Приложения / Аккаунт
+        // нижняя панель по макету: слева маленькая кнопка (аккаунт — призрак на цветной подложке), справа широкая «таблетка»
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(PANEL)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(BG)
+            setPadding(dp(14), dp(10), dp(14), dp(12))
         }
-        fun navBtn(id: String, label: String): TextView = TextView(this).apply {
-            text = label
-            gravity = Gravity.CENTER
-            textSize = 14f
-            setPadding(0, dp(12), 0, dp(12))
-            setTextColor(if (tab == id) ACCENT else MUTED)
-            if (tab == id) setTypeface(typeface, Typeface.BOLD)
-            setOnClickListener { if (tab != id) { tab = id; showMain() } }
+        val meBtn = FrameLayout(this).apply {
+            background = shape(PANEL2, 16, if (tab == "account") ACCENT else LINE)
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            addView(avatarView(me, 42))
+            setOnClickListener { tab = if (tab == "account") "apps" else "account"; showMain() }
         }
-        nav.addView(navBtn("apps", "Приложения"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        nav.addView(navBtn("account", "Аккаунт"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        nav.addView(meBtn, LinearLayout.LayoutParams(dp(54), dp(54)))
+        val wide = button(if (tab == "apps") "Проверить обновления" else "К приложениям", primary = true) {
+            if (tab == "apps") loadApps(true) else { tab = "apps"; showMain() }
+        }
+        nav.addView(wide, LinearLayout.LayoutParams(0, dp(54), 1f).apply { leftMargin = dp(12) })
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -430,12 +461,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun avatarView(a: Account, sizeDp: Int): TextView = TextView(this).apply {
-        text = a.display.trim().take(2).uppercase()
-        setTextColor(ON_ACCENT); setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-        background = shape(ACCENT, sizeDp / 2)
-        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
-    }
+    // Призрак на цветной подложке (цвет выпадает случайно и не меняется)
+    private fun avatarView(a: Account, sizeDp: Int): View = AvatarArt.view(this, a, sizeDp)
 
     private fun showAppsTab(col: LinearLayout, me: Account) {
         val banner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -461,6 +488,7 @@ class MainActivity : Activity() {
         val who = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
         who.addView(tv(me.display, 16f, TEXT, true))
         who.addView(tv(me.roleName + if (me.playerId.isNotEmpty()) " · " + me.playerId else "", 13f, MUTED))
+        AvatarArt.styleOf(me).let { st -> who.addView(tv("Расцветка: ${AvatarArt.palettes[st].name} (${AvatarArt.rarity(st)}, шанс ${AvatarArt.palettes[st].weight}%)", 12f, MUTED), lp(4)) }
         head.addView(who)
         meCard.addView(head)
         col.addView(meCard, lp(14))
@@ -565,7 +593,7 @@ class MainActivity : Activity() {
     }
 
     private fun downloadCard(d: DownloadDef): View {
-        val c = card()
+        val (outer, c) = cardRow(d.id)
         c.addView(tv(d.name, 17f, TEXT, true))
         c.addView(tv(d.desc, 13f, MUTED), lp(3))
         c.addView(tv(d.platform, 12f, MUTED), lp(6))
@@ -579,11 +607,11 @@ class MainActivity : Activity() {
         c.addView(button(if (inst != null) "Скачать новую версию" else "Скачать", primary = inst == null) {
             try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d.url))) } catch (_: Exception) { toast("Не удалось открыть браузер") }
         }, lp(8))
-        return c
+        return outer
     }
 
     private fun appCard(r: Row): View {
-        val c = card()
+        val (outer, c) = cardRow(r.def.id)
         c.addView(tv(r.def.name, 17f, TEXT, true))
         c.addView(tv(r.def.desc, 13f, MUTED), lp(3))
         val pkg = r.def.pkg
@@ -598,7 +626,7 @@ class MainActivity : Activity() {
             c.addView(tv("Android-версии (APK) пока нет — кнопка включится сама, когда она выйдет. Обновлять лаунчер для этого не нужно.", 13f, MUTED), lp(10))
             c.addView(button("🔒 Установить Android-версию (APK)") { }.apply { isEnabled = false; alpha = 0.45f }, lp(10))
             liteButton()
-            return c
+            return outer
         }
         val installed = r.installed
         val latest = r.latest
@@ -612,7 +640,7 @@ class MainActivity : Activity() {
         c.addView(tv(stateText ?: "", 13f, if (r.error != null) RED else if (installed != null && latest != null && Net.compareVersions(latest.version, installed) > 0) ACCENT else GREEN), lp(8))
         if (r.progress != null) {
             c.addView(tv("Скачиваю… ${r.progress}%", 13f, ACCENT), lp(8))
-            return c
+            return outer
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun add(b: Button) = row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(6) })
@@ -632,7 +660,7 @@ class MainActivity : Activity() {
         }
         c.addView(row, lp(10))
         liteButton()
-        return c
+        return outer
     }
 
     private fun installRelease(rel: ApkRelease, row: Row?, okText: String = "") {
