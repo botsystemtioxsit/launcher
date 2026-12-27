@@ -369,53 +369,47 @@ int runLogicSelfTest() {
         QWidget host;
         host.resize(390, 800);
         host.show();
+        wait(150);
+        const int H = host.height(), cx = host.width() / 2;      // окно может оказаться ниже заказанного (экран у сборочной машины маленький) — считаем по настоящему
         QMenu m;
         QAction *a1 = m.addAction("Первый");
         m.addSeparator();
         QAction *a2 = m.addAction("Второй");
         QMenu *sub = m.addMenu("Ещё");
         QAction *deep = sub->addAction("Глубокий");
-        auto tapAt = [&](int y) {
-            QTimer::singleShot(250, &host, [&host, y] {
-                for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
-                    if (!w->isVisible() || w->width() < 300) continue;
-                    QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                    QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-                    QCoreApplication::sendEvent(w, &pr);
-                    QCoreApplication::sendEvent(w, &re);
-                    break;
-                }
-            });
+        auto overlay = [&host]() -> QWidget * {
+            for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+                if (w->isVisible() && w->width() >= 300 && w->metaObject()->className() == QByteArray("SheetView")) return w;
+            return nullptr;
         };
-        // панель снизу: высота = (54 + 14 + 54 + 54) + 16 = 192, стоит у нижнего края с отступом 10 → верх на 800-192-10 = 598; первая строка 598+8..+54
-        tapAt(598 + 8 + 20);
-        check(sheetExec(&m, &host) == a1, "меню-панель: нажатие в первый пункт выбирает именно его");
-        tapAt(598 + 8 + 54 + 14 + 20);
-        check(sheetExec(&m, &host) == a2, "меню-панель: нажатие во второй пункт (после разделителя) выбирает именно его");
-        tapAt(5);
-        check(sheetExec(&m, &host) == nullptr, "меню-панель: нажатие мимо закрывает без выбора");
-        // подменю: «Ещё» открывает вторую панель, в ней единственный пункт
-        QTimer::singleShot(250, &host, [&] {
-            for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
-                if (!w->isVisible() || w->width() < 300) continue;
-                const int y = 598 + 8 + 54 + 14 + 54 + 20;
-                QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        auto tap = [&](int y) {
+            if (QWidget *w = overlay()) {
+                QMouseEvent pr(QEvent::MouseButtonPress, QPointF(cx, y), QPointF(cx, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent re(QEvent::MouseButtonRelease, QPointF(cx, y), QPointF(cx, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
                 QCoreApplication::sendEvent(w, &pr);
                 QCoreApplication::sendEvent(w, &re);
-                break;
             }
-            QTimer::singleShot(300, &host, [&host] {
-                for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
-                    if (!w->isVisible() || w->width() < 300) continue;
-                    const int y = 800 - (54 + 16) - 10 + 8 + 20;
-                    QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                    QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
-                    QCoreApplication::sendEvent(w, &pr);
-                    QCoreApplication::sendEvent(w, &re);
-                    break;
-                }
+        };
+        auto guard = [&] {                                       // страховка: если нажатие не дошло, панель закрывается сама — проверка упадёт, но не зависнет
+            QTimer::singleShot(3500, &host, [overlay] {
+                if (QWidget *w = overlay()) { QKeyEvent ke(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier); QCoreApplication::sendEvent(w, &ke); }
             });
+        };
+        const int ph = qMin(192, int(H * 0.74)), top = H - ph - 10;      // высота панели: 8 + 54 + 14 + 54 + 54 + 8 = 192, стоит у нижнего края с отступом 10
+        guard();
+        QTimer::singleShot(250, &host, [&] { tap(top + 8 + 20); });
+        check(sheetExec(&m, &host) == a1, "меню-панель: нажатие в первый пункт выбирает именно его");
+        guard();
+        QTimer::singleShot(250, &host, [&] { tap(top + 8 + 54 + 14 + 20); });
+        check(sheetExec(&m, &host) == a2, "меню-панель: нажатие во второй пункт (после разделителя) выбирает именно его");
+        guard();
+        QTimer::singleShot(250, &host, [&] { tap(5); });
+        check(sheetExec(&m, &host) == nullptr, "меню-панель: нажатие мимо закрывает без выбора");
+        // подменю: «Ещё» открывает вторую панель, в ней единственный пункт
+        guard();
+        QTimer::singleShot(250, &host, [&] {
+            tap(top + 8 + 54 + 14 + 54 + 20);
+            QTimer::singleShot(350, &host, [&] { tap(H - 70 - 10 + 8 + 20); });
         });
         check(sheetExec(&m, &host) == deep, "меню-панель: пункт с подменю открывает вложенную панель и возвращает её пункт");
     }
