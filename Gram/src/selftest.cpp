@@ -6,7 +6,9 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
+#include <QElapsedTimer>
 #include <QJsonArray>
+#include <QPainter>
 #include <QTimer>
 
 // Проверка «умной» части без окна и без сети: подставной Telegram записывает, что у него просили.
@@ -269,6 +271,24 @@ int runLogicSelfTest() {
         check(count(be, "getUserFullInfo") == again, "панель профиля не обновляется чаще раза в минуту");
         QJsonObject gi = last(be, "getReceivedGifts");
         check(gi.value("owner_id").toObject().value("@type").toString() == "messageSenderUser" && qint64(gi.value("owner_id").toObject().value("user_id").toDouble()) == s.myId(), "подарки: запрос про вас");
+    }
+
+    // --- аватар рисуется один раз, а не при каждой перерисовке строки списка (на телефоне это и было «зависанием» сверху списка)
+    {
+        QPixmap big(400, 400);
+        big.fill(QColor("#336699"));
+        { QPainter pp(&big); pp.setPen(Qt::white); pp.drawText(QRect(0, 0, 400, 400), Qt::AlignCenter, "photo"); }
+        const QPixmap a1 = Theme::avatar("Тест", 4242, 46, big, true);
+        QElapsedTimer t;
+        t.start();
+        QPixmap a2;
+        for (int i = 0; i < 2000; ++i) a2 = Theme::avatar("Тест", 4242, 46, big, true);
+        const qint64 ms = t.elapsed();
+        printf("   2000 вызовов Theme::avatar с фото: %lld мс\n", ms);
+        check(a1.cacheKey() == a2.cacheKey(), "аватар берётся из кэша, а не рисуется заново");
+        check(ms < 300, "2000 вызовов Theme::avatar укладываются в 300 мс");
+        check(Theme::avatar("Тест", 4242, 46, big, false).cacheKey() != a1.cacheKey(), "аватар без точки «в сети» — другая картинка");
+        check(Theme::avatar("Тест", 4243, 46, QPixmap(), false).cacheKey() != Theme::avatar("Тест", 4242, 46, QPixmap(), false).cacheKey(), "у каждого чата свой цвет аватара");
     }
 
     be.deleteLater();

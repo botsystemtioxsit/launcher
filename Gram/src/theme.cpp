@@ -1,4 +1,6 @@
 #include "theme.h"
+#include <QCache>
+#include <QStringBuilder>
 #include "mobile.h"
 #include "prefs.h"
 #include <cmath>
@@ -380,6 +382,19 @@ QColor Theme::colorFor(qint64 id) {
 }
 
 QPixmap Theme::avatar(const QString &title, qint64 id, int size, const QPixmap &photo, bool online) {
+    // Список чатов перерисовывается на каждый сдвиг пальца, а аватар у строки не меняется: рисуем его один раз.
+    // (Без кэша у строк с фото на каждый кадр шло сглаженное масштабирование — на телефоне верх списка «зависал».)
+    static QCache<QString, QPixmap> cache(24 * 1024);                     // ≈24 МБ картинок
+    const QString key = QString::number(id) % QLatin1Char('|') % title.trimmed().left(1) % QLatin1Char('|') % QString::number(size)
+                        % QLatin1Char('|') % QString::number(photo.isNull() ? 0 : photo.cacheKey()) % QLatin1Char('|')
+                        % QLatin1Char(online ? '1' : '0') % QLatin1Char('|') % QString::number(int(roundK() * 100));
+    if (const QPixmap *hit = cache.object(key)) return *hit;
+    const QPixmap made = drawAvatar(title, id, size, photo, online);
+    cache.insert(key, new QPixmap(made), qMax(1, made.width() * made.height() * 4 / 1024));
+    return made;
+}
+
+QPixmap Theme::drawAvatar(const QString &title, qint64 id, int size, const QPixmap &photo, bool online) {
     const qreal dpr = 2.0;
     QPixmap pm(int(size * dpr), int(size * dpr));
     pm.fill(Qt::transparent);

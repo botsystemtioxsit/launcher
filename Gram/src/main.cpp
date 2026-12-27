@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QFont>
+#include <QPixmapCache>
 #include <QTimer>
 #include <thread>
 #ifdef Q_OS_WIN
@@ -69,6 +70,7 @@ int main(int argc, char **argv) {
         td.shutdown();
         return rc;
     }
+    QPixmapCache::setCacheLimit(48 * 1024);   // фото чатов и сообщений: стандартных 10 МБ не хватает на длинный список, и их декодировали бы заново при каждой прокрутке
     Backend *be = nullptr;
     if (mock) {
         be = new MockBackend;
