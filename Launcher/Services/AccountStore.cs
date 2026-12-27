@@ -25,6 +25,7 @@ class Account
 {
     public const string KindAccount = "account"; // обычный аккаунт игры (вход по почте или по коду)
     public const string KindToken = "token";     // сессия по токену доступа, без аккаунта
+    public const int AvatarCount = 8;            // сколько расцветок у аватарки (должно равняться AvatarArt.Palettes.Length; этот файл подключён и в Терминал, где AvatarArt нет)
 
     public string Id { get; set; } = "";
     public string Kind { get; set; } = KindAccount;
@@ -65,7 +66,7 @@ class AccountStore
             var s = JsonSerializer.Deserialize<AccountStore>(File.ReadAllText(FilePath)) ?? new AccountStore();
             // файл могли править руками — выбрасываем всё, что не похоже на наш формат
             s.Accounts = s.Accounts.Where(a => Net.SafeId.IsMatch(a.Id) && (!a.IsToken || a.TokenProtected != null)).Take(Max).ToList();
-            foreach (var a in s.Accounts) if (a.AvatarStyle is int v && (v < 0 || v >= AvatarArt.Palettes.Length)) a.AvatarStyle = null;
+            foreach (var a in s.Accounts) if (a.AvatarStyle is int v && (v < 0 || v >= Account.AvatarCount)) a.AvatarStyle = null;
             return s;
         }
         catch { return new AccountStore(); }
