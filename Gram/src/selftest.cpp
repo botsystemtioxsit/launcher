@@ -3,6 +3,12 @@
 #include "profilepanel.h"
 #include "session.h"
 #include "theme.h"
+#include "kinetic.h"
+#include "phonelist.h"
+#include "sheet.h"
+#include <QMenu>
+#include <QMouseEvent>
+#include <QWidget>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
@@ -319,6 +325,99 @@ int runLogicSelfTest() {
         emit be.received({{"@type", "updateChatActiveStories"}, {"active_stories", QJsonObject{{"@type", "chatActiveStories"}, {"chat_id", 6}, {"list", QJsonObject{{"@type", "storyListArchive"}}}, {"order", 5}, {"stories", QJsonArray{QJsonObject{{"story_id", 1}}}}}}});
         wait(30);
         check(s.stories.size() == 3, "истории: из архива в полосу не попадают");
+    }
+
+    // --- прокрутка пальцем (Kinetic), самодельный список чатов и меню-панель телефона
+    {
+        Kinetic k(Qt::Vertical);
+        k.setMax(1000);
+        k.press(QPoint(50, 400));
+        k.move(QPoint(50, 396));
+        check(k.offset() == 0 && !k.dragging(), "прокрутка: маленькая дрожь пальца — ещё не прокрутка");
+        k.move(QPoint(50, 300));
+        check(k.dragging() && qFuzzyCompare(k.offset() + 1, 100 + 1), "прокрутка: палец вверх на 100 — список сдвинулся на 100");
+        k.move(QPoint(50, 0));
+        k.move(QPoint(50, -2000));
+        check(k.offset() == 1000, "прокрутка: дальше края не уходит");
+        k.release(QPoint(50, -2000));
+        Kinetic t(Qt::Vertical);
+        t.setMax(500);
+        t.press(QPoint(10, 10));
+        check(t.release(QPoint(10, 10)), "прокрутка: короткое нажатие — это нажатие");
+        Kinetic f(Qt::Vertical);
+        f.setMax(100000);
+        int settled = 0;
+        QObject::connect(&f, &Kinetic::settled, [&] { ++settled; });
+        f.press(QPoint(5, 800));
+        for (int y = 780; y >= 500; y -= 20) { f.move(QPoint(5, y)); wait(8); }
+        const qreal at = f.offset();
+        f.release(QPoint(5, 500));
+        check(f.flying(), "прокрутка: после рывка список едет по инерции");
+        wait(900);
+        check(f.offset() > at + 50, "прокрутка: инерция сдвинула список дальше");
+        wait(2500);
+        check(!f.flying() && settled >= 1, "прокрутка: инерция сама затихает");
+
+        PhoneList pl;
+        pl.setModel(&s.chats);
+        pl.resize(360, 600);
+        check(pl.indexAt(QPoint(100, 20)).isValid(), "список чатов: по нажатию находится строка");
+        check(!pl.indexAt(QPoint(100, 590)).isValid() || pl.indexAt(QPoint(100, 590)).row() >= 0, "список чатов: ниже последней строки — не падает");
+        QPixmap shot = pl.grab();
+        check(!shot.isNull() && shot.width() >= 300, "список чатов: рисуется целиком");
+
+        QWidget host;
+        host.resize(390, 800);
+        host.show();
+        QMenu m;
+        QAction *a1 = m.addAction("Первый");
+        m.addSeparator();
+        QAction *a2 = m.addAction("Второй");
+        QMenu *sub = m.addMenu("Ещё");
+        QAction *deep = sub->addAction("Глубокий");
+        auto tapAt = [&](int y) {
+            QTimer::singleShot(250, &host, [&host, y] {
+                for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+                    if (!w->isVisible() || w->width() < 300) continue;
+                    QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(w, &pr);
+                    QCoreApplication::sendEvent(w, &re);
+                    break;
+                }
+            });
+        };
+        // панель снизу: высота = (54 + 14 + 54 + 54) + 16 = 192, стоит у нижнего края с отступом 10 → верх на 800-192-10 = 598; первая строка 598+8..+54
+        tapAt(598 + 8 + 20);
+        check(sheetExec(&m, &host) == a1, "меню-панель: нажатие в первый пункт выбирает именно его");
+        tapAt(598 + 8 + 54 + 14 + 20);
+        check(sheetExec(&m, &host) == a2, "меню-панель: нажатие во второй пункт (после разделителя) выбирает именно его");
+        tapAt(5);
+        check(sheetExec(&m, &host) == nullptr, "меню-панель: нажатие мимо закрывает без выбора");
+        // подменю: «Ещё» открывает вторую панель, в ней единственный пункт
+        QTimer::singleShot(250, &host, [&] {
+            for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+                if (!w->isVisible() || w->width() < 300) continue;
+                const int y = 598 + 8 + 54 + 14 + 54 + 20;
+                QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(w, &pr);
+                QCoreApplication::sendEvent(w, &re);
+                break;
+            }
+            QTimer::singleShot(300, &host, [&host] {
+                for (QWidget *w : host.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+                    if (!w->isVisible() || w->width() < 300) continue;
+                    const int y = 800 - (54 + 16) - 10 + 8 + 20;
+                    QMouseEvent pr(QEvent::MouseButtonPress, QPointF(195, y), QPointF(195, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                    QMouseEvent re(QEvent::MouseButtonRelease, QPointF(195, y), QPointF(195, y), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                    QCoreApplication::sendEvent(w, &pr);
+                    QCoreApplication::sendEvent(w, &re);
+                    break;
+                }
+            });
+        });
+        check(sheetExec(&m, &host) == deep, "меню-панель: пункт с подменю открывает вложенную панель и возвращает её пункт");
     }
 
     be.deleteLater();

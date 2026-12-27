@@ -1,4 +1,5 @@
 #include "stories.h"
+#include "kinetic.h"
 #include "mobile.h"
 #include "prefs.h"
 #include "session.h"
@@ -10,50 +11,67 @@
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QListView>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
-#include <QStandardItemModel>
-#include <QStyledItemDelegate>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 namespace {
-enum { RChat = Qt::UserRole + 1, RTitle, RPhoto, RUnread, RMine };
-
-class StoryDelegate : public QStyledItemDelegate {
+// Полоса кружков: нарисована вручную и прокручивается пальцем по горизонтали (Kinetic) — без QListView/QScroller.
+class StoryStrip : public QWidget {
 public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return QSize(58, 56); }
-    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &ix) const override {
-        const QRect r = opt.rect;
-        const int d = 46;
-        const QRectF ring(r.center().x() - d / 2.0 - 3, r.center().y() - d / 2.0 - 3, d + 6, d + 6);
-        p->save();
-        p->setRenderHint(QPainter::Antialiasing);
-        const bool unread = ix.data(RUnread).toBool();
-        if (unread) {
-            QLinearGradient g(ring.topLeft(), ring.bottomRight());
-            g.setColorAt(0, Theme::accent());
-            g.setColorAt(1, Theme::purple());
-            p->setPen(QPen(QBrush(g), 3));
-        } else {
-            p->setPen(QPen(QColor(255, 255, 255, 70), 2));
-        }
-        p->setBrush(Qt::NoBrush);
-        const qreal k = Theme::roundK();
-        p->drawRoundedRect(ring.adjusted(1.5, 1.5, -1.5, -1.5), ring.width() / 2 * k, ring.width() / 2 * k);
-        const QString photo = ix.data(RPhoto).toString();
-        QPixmap ph;
-        if (!photo.isEmpty()) ph.load(photo);
-        p->drawPixmap(QPointF(ring.center().x() - d / 2.0, ring.center().y() - d / 2.0),
-                      Theme::avatar(ix.data(RTitle).toString(), ix.data(RChat).toLongLong(), d, ph, false));
-        p->restore();
+    struct Item { qint64 chat = 0; QString title, photo; bool unread = false; };
+    std::function<void(qint64)> onOpen;
+    StoryStrip() {
+        kin_ = new Kinetic(Qt::Horizontal, this);
+        QObject::connect(kin_, &Kinetic::changed, this, qOverload<>(&QWidget::update));
+        QObject::connect(kin_, &Kinetic::settled, this, [this] { update(); if (QWidget *w = window()) w->update(); });
     }
+    void setItems(const QVector<Item> &v) { items_ = v; relayout(); update(); }
+    int count() const { return items_.size(); }
+protected:
+    void resizeEvent(QResizeEvent *) override { relayout(); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const int d = 46, cell = 58;
+        const int off = qRound(kin_->offset());
+        for (int i = 0; i < items_.size(); ++i) {
+            const int x = i * cell - off;
+            if (x + cell < 0 || x > width()) continue;
+            const QRectF ring(x + (cell - d) / 2.0 - 3, (height() - d) / 2.0 - 3, d + 6, d + 6);
+            if (items_[i].unread) {
+                QLinearGradient g(ring.topLeft(), ring.bottomRight());
+                g.setColorAt(0, Theme::accent());
+                g.setColorAt(1, Theme::purple());
+                p.setPen(QPen(QBrush(g), 3));
+            } else p.setPen(QPen(QColor(255, 255, 255, 70), 2));
+            p.setBrush(Qt::NoBrush);
+            const qreal k = Theme::roundK();
+            p.drawRoundedRect(ring.adjusted(1.5, 1.5, -1.5, -1.5), ring.width() / 2 * k, ring.width() / 2 * k);
+            QPixmap ph;
+            if (!items_[i].photo.isEmpty()) ph.load(items_[i].photo);
+            p.drawPixmap(QPointF(ring.center().x() - d / 2.0, ring.center().y() - d / 2.0), Theme::avatar(items_[i].title, items_[i].chat, d, ph, false));
+        }
+    }
+    void mousePressEvent(QMouseEvent *e) override { kin_->press(e->position().toPoint()); }
+    void mouseMoveEvent(QMouseEvent *e) override { kin_->move(e->position().toPoint()); }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        const QPoint pt = e->position().toPoint();
+        if (!kin_->release(pt)) return;
+        const int i = (pt.x() + qRound(kin_->offset())) / 58;
+        if (i >= 0 && i < items_.size() && onOpen) onOpen(items_[i].chat);
+    }
+    void wheelEvent(QWheelEvent *e) override { kin_->wheel(e->angleDelta().y() / 120.0 * 60); }
+private:
+    Kinetic *kin_;
+    QVector<Item> items_;
+    void relayout() { kin_->setMax(items_.size() * 58 - width()); }
 };
 }
 
@@ -62,29 +80,15 @@ StoriesBar::StoriesBar(Session *s, QWidget *parent) : QFrame(parent), s_(s) {
     setFixedHeight(66);
     auto *l = new QVBoxLayout(this);
     l->setContentsMargins(8, 3, 8, 3);
-    model_ = new QStandardItemModel(this);
-    list_ = new QListView;
-    list_->setModel(model_);
-    list_->setItemDelegate(new StoryDelegate(list_));
-    list_->setFlow(QListView::LeftToRight);
-    list_->setWrapping(false);
-    list_->setSpacing(2);
-    list_->setFrameShape(QFrame::NoFrame);
-    list_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
-    list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    list_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    list_->setSelectionMode(QAbstractItemView::NoSelection);
-    list_->setStyleSheet("QListView { background: transparent; }");
-    list_->viewport()->setAutoFillBackground(false);
-    touchify(list_);
-    l->addWidget(list_);
+    auto *strip = new StoryStrip;
+    strip->onOpen = [this](qint64 chat) { if (onOpen) onOpen(chat); };
+    strip_ = strip;
+    l->addWidget(strip_);
     empty_ = new QLabel("Здесь появятся истории ваших контактов и каналов");
     empty_->setObjectName("muted");
     empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true);
     l->addWidget(empty_);
-    connect(list_, &QListView::clicked, this, [this](const QModelIndex &i) { if (onOpen) onOpen(i.data(RChat).toLongLong()); });
     connect(s_, &Session::storiesChanged, this, &StoriesBar::refresh);
     connect(s_, &Session::userPhotoChanged, this, &StoriesBar::refresh);
     // чат с историей и его фото могут появиться в списке позже самого обновления об историях — перерисовываем (не чаще раза в 120 мс)
@@ -102,20 +106,20 @@ StoriesBar::StoriesBar(Session *s, QWidget *parent) : QFrame(parent), s_(s) {
 }
 
 void StoriesBar::refresh() {
-    model_->clear();
+    QVector<StoryStrip::Item> items;
     for (const Session::StoryChat &sc : s_->stories) {
         const ChatInfo *c = s_->chats.find(sc.chatId);
         if (!c) continue;
-        auto *it = new QStandardItem;
-        it->setData(qint64(sc.chatId), RChat);
-        it->setData(sc.chatId == s_->myId() ? QStringLiteral("Вы") : c->title, RTitle);
-        it->setData(c->photoPath, RPhoto);
-        it->setData(sc.unread(), RUnread);
-        it->setToolTip(c->title);
-        model_->appendRow(it);
+        StoryStrip::Item it;
+        it.chat = sc.chatId;
+        it.title = sc.chatId == s_->myId() ? QStringLiteral("Вы") : c->title;
+        it.photo = c->photoPath;
+        it.unread = sc.unread();
+        items.push_back(it);
     }
-    const bool any = model_->rowCount() > 0;
-    list_->setVisible(any);
+    static_cast<StoryStrip *>(strip_)->setItems(items);
+    const bool any = !items.isEmpty();
+    strip_->setVisible(any);
     empty_->setVisible(!any);
 }
 

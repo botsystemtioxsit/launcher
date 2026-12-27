@@ -2,6 +2,8 @@
 #include "mobile.h"
 #include "tabs.h"
 #include "stories.h"
+#include "phonelist.h"
+#include "sheet.h"
 #include <QDrag>
 #include <QMimeData>
 #include <QScreen>
@@ -419,7 +421,7 @@ void MainWindow::buildChats() {
     if (mobile_) {            // по макету владельца: кружок аккаунта, кружок «Призрак» и длинная «пилюля» поиска (карандаш «новый чат» — внутри неё)
         auto *ma = new MobAvatar;
         mobSelf_ = ma;
-        ma->onTap = [this, menu] { menu->exec(mobSelf_->mapToGlobal(QPoint(0, mobSelf_->height()))); };
+        ma->onTap = [this] { openMobileMenu(); };
         top->addWidget(ma);
         top->addWidget(ghostBtn_);
         newBtn->setObjectName("pillIcon");
@@ -514,22 +516,16 @@ void MainWindow::buildChats() {
     panelLay->setSpacing(0);
     if (mobile_) {
         mobPages_ = new QStackedWidget;
-        phoneList_ = new QListView;
+        phoneList_ = new PhoneList;                  // нарисован вручную, прокручивается своей инерцией: QListView на части телефонов рвал картинку
         phoneList_->setObjectName("phoneList");
         phoneList_->setModel(proxy_);
-        phoneList_->setItemDelegate(new ChatDelegate(this));
-        phoneList_->setFrameShape(QFrame::NoFrame);
-        phoneList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        phoneList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        phoneList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        phoneList_->setStyleSheet("QListView { background: transparent; }");
-        phoneList_->viewport()->setAutoFillBackground(false);
+        phoneList_->setDelegate(new ChatDelegate(this));
         phoneList_->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(phoneList_, &QListView::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
+        connect(phoneList_, &PhoneList::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
         auto *chatShelf = new QFrame;                 // чёрное поле с чатами
         chatShelf->setObjectName("chatShelf");
         auto *csl = new QVBoxLayout(chatShelf);
-        csl->setContentsMargins(4, 8, 4, 8);
+        csl->setContentsMargins(0, 0, 0, 0);
         csl->addWidget(phoneList_);
         mobPages_->addWidget(chatShelf);
         mobPages_->addWidget(mainPanel);
@@ -1350,9 +1346,38 @@ void MainWindow::runEmbedTest(const QString &dir) {
     QTimer::singleShot(21000, this, [] { qApp->quit(); });
 }
 
+QAction *MainWindow::popup(QMenu &menu, const QPoint &global) {
+    return mobile_ ? sheetExec(&menu, this) : menu.exec(global);
+}
+
+// Телефон: меню аккаунта выезжает слева (как в Telegram): шапка с аватаром, именем и номером, ниже крупные пункты со значками.
+void MainWindow::openMobileMenu() {
+    QMenu m;
+    const QColor c = Theme::text();
+    m.addAction(Icons::icon("user", 24, c), "Мой профиль", this, [this] { openProfile(0, s_->myId()); });
+    m.addAction(Icons::icon("file", 24, c), "Папки с чатами", this, [this] { showFolders(s_, this); });
+    m.addAction(Icons::icon("gear", 24, c), "Настройки", this, &MainWindow::openSettings);
+    m.addAction(Icons::icon("device", 24, c), "Прокси", this, &MainWindow::editProxy);
+    m.addAction(Icons::icon("info", 24, c), "О программе", this, &MainWindow::showAbout);
+    m.addSeparator();
+    m.addAction(Icons::icon("exit", 24, c), "Выйти из аккаунта", this, [this] {
+        if (QMessageBox::question(this, "Выход", "Выйти из аккаунта на этом телефоне?") == QMessageBox::Yes) s_->logOut();
+    });
+    SheetHeader h;
+    h.name = s_->userName(s_->myId());
+    if (h.name.isEmpty()) h.name = s_->myName();
+    h.sub = s_->myPhone().isEmpty() ? QString() : "+" + s_->myPhone();
+    if (!s_->myUsername().isEmpty()) h.sub += (h.sub.isEmpty() ? "" : "  ·  ") + QStringLiteral("@") + s_->myUsername();
+    QPixmap ph;
+    if (!s_->userPhoto(s_->myId()).isEmpty()) ph.load(s_->userPhoto(s_->myId()));
+    h.avatar = Theme::avatar(h.name.isEmpty() ? QStringLiteral("…") : h.name, s_->myId() ? s_->myId() : 7, 64, ph, false);
+    if (QAction *a = sheetExec(&m, this, &h)) a->trigger();
+}
+
 void MainWindow::chatMenu(const QPoint &pos) {
     auto *lv = qobject_cast<QListView *>(sender());
-    const QModelIndex i = (lv ? lv : chatList_)->indexAt(pos);
+    auto *pl = qobject_cast<PhoneList *>(sender());
+    const QModelIndex i = pl ? pl->indexAt(pos) : (lv ? lv : chatList_)->indexAt(pos);
     if (!i.isValid()) return;
     const ChatInfo c = i.data(ChatModel::InfoRole).value<ChatInfo>();
     QMenu menu;
@@ -1369,7 +1394,7 @@ void MainWindow::chatMenu(const QPoint &pos) {
     QAction *hide = nullptr, *unhide = nullptr;
     if (Prefs::i().isHidden(c.id)) unhide = menu.addAction("Вернуть из скрытых");
     else hide = menu.addAction("Скрыть чат (по коду)");
-    QAction *chosen = menu.exec(chatList_->viewport()->mapToGlobal(pos));
+    QAction *chosen = popup(menu, (pl ? static_cast<QWidget *>(pl) : chatList_->viewport())->mapToGlobal(pos));
     if (chosen && chosen == tabA) { openChatTab(c.id); return; }
     if (!chosen) return;
     if (chosen == pinA) { s_->setChatPinned(c.id, !c.pinned); return; }
@@ -1447,7 +1472,7 @@ void MainWindow::messageMenu(const QPoint &pos) {
         sub->setToolTip("Команды боту «Терминал» ответом на это сообщение. Сработают, если вы администратор чата.");
         for (const Tool &t : tools) acts.push_back({sub->addAction(QString::fromUtf8(t.title)), &t});
     }
-    QAction *pick = menu.exec(msgView_->viewport()->mapToGlobal(pos));
+    QAction *pick = popup(menu, msgView_->viewport()->mapToGlobal(pos));
     if (!pick) return;
     if (pick == copy) { QApplication::clipboard()->setText(m.text); return; }
     if (pick == reply) {
@@ -1491,7 +1516,7 @@ void MainWindow::newChatMenu(QWidget *anchor) {
     menu.addSeparator();
     QAction *group = menu.addAction("Новая группа…");
     QAction *channel = menu.addAction("Новый канал…");
-    QAction *pick = menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
+    QAction *pick = popup(menu, anchor->mapToGlobal(QPoint(0, anchor->height())));
     if (!pick) return;
     if (pick == saved) { s_->openSaved(); return; }
     if (pick == find) {
@@ -1566,6 +1591,11 @@ void MainWindow::runShots(const QString &dir) {
                 QTimer::singleShot(900, this, [this, dir] {
                     for (auto *v : findChildren<StoryViewer *>()) { v->grab().save(dir + "/5c-story-video.png"); v->close(); }
                 });
+            }
+            if (mobile_) {                                        // меню аккаунта (выезжает слева, как в Telegram) и контекстное меню чата (снизу)
+                QTimer::singleShot(1100, this, [this, dir] { QTimer::singleShot(450, this, [this, dir] {
+                    for (auto *w : findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) if (w->metaObject()->className() == QByteArray("SheetView")) { w->grab().save(dir + "/5d-drawer.png"); QKeyEvent ke(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier); QCoreApplication::sendEvent(w, &ke); }
+                }); openMobileMenu(); });
             }
             openRow(0); break;
         case 5: shot("6-chat.png");

@@ -7,9 +7,7 @@
 #include <QVector>
 
 class Session;
-class QListView;
 class QLabel;
-class QStandardItemModel;
 
 // Полоса историй (короткие ролики и картинки, которые выкладывают люди и каналы) — самая верхняя «полка» телефонного экрана.
 // Кружок с кольцом: яркое — есть непросмотренные, серое — всё посмотрено. Нажатие открывает просмотр.
@@ -21,8 +19,7 @@ public:
     std::function<void(qint64 chat)> onOpen;         // нажали на кружок
 private:
     Session *s_;
-    QListView *list_;
-    QStandardItemModel *model_;
+    QWidget *strip_;
     QLabel *empty_;
 };
 

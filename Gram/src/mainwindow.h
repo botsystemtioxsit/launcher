@@ -36,7 +36,7 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
 private:
     QStackedWidget *mobPages_ = nullptr;         // телефон: страница 0 — список чатов, страница 1 — переписка
-    QListView *phoneList_ = nullptr;
+    class PhoneList *phoneList_ = nullptr;
     QPushButton *backBtn_ = nullptr;
     QWidget *mobHeader_ = nullptr, *mobSelf_ = nullptr, *folderShelf_ = nullptr;   // телефон: верхние «полки» (истории, аватар/призрак/поиск, папки)
     class StoriesBar *stories_ = nullptr;
@@ -123,6 +123,8 @@ private:
     void showCompose(const QString &label);
     void clearCompose();
     void newChatMenu(QWidget *anchor);
+    void openMobileMenu();                                  // телефон: меню аккаунта выезжает слева, как в Telegram
+    QAction *popup(QMenu &menu, const QPoint &global);      // меню: на телефоне — панелью внутри окна (QMenu-окошко на Android «сдвигает» нажатия)
     void forwardTo(const MsgInfo &m);
     void chatMenu(const QPoint &pos);
     void messageMenu(const QPoint &pos);
