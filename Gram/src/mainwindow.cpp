@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "mobile.h"
 #include "tabs.h"
+#include "stories.h"
 #include <QDrag>
 #include <QMimeData>
 #include <QScreen>
@@ -117,6 +118,40 @@ protected:
         if (QLineF(e->position(), QPointF(66, 66)).length() < 17) { if (onGear) onGear(); }
         else if (onAvatar) onAvatar();
     }
+private:
+    QPixmap pm_;
+    QString name_, photo_;
+    qint64 id_ = -1;
+    int rk_ = -1;
+};
+
+// Телефон: ваш аватар в верхней строке (кружок слева) — нажатие открывает меню: профиль, настройки, папки…
+class MobAvatar : public QWidget {
+public:
+    std::function<void()> onTap;
+    MobAvatar() {
+        setFixedSize(44, 44);
+        setCursor(Qt::PointingHandCursor);
+    }
+    void setIdentity(const QString &name, qint64 id, const QString &photo) {
+        if (name == name_ && id == id_ && photo == photo_ && rk_ == Prefs::i().round() && !pm_.isNull()) return;
+        name_ = name; id_ = id; photo_ = photo; rk_ = Prefs::i().round();
+        QPixmap ph;
+        if (!photo.isEmpty()) ph.load(photo);
+        pm_ = Theme::avatar(name.isEmpty() ? QStringLiteral("…") : name, id ? id : 7, 40, ph, false);
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (!pm_.isNull()) p.drawPixmap(2, 2, pm_);
+        p.setPen(QPen(Theme::bg(), 2));
+        p.setBrush(Theme::panel2());
+        p.drawRoundedRect(QRectF(27, 27, 16, 16), 8 * Theme::roundK(), 8 * Theme::roundK());
+        p.drawPixmap(QPointF(35 - 5, 35 - 5), Icons::pixmap("gear", 10, Theme::text()));
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { if (onTap) onTap(); }
 private:
     QPixmap pm_;
     QString name_, photo_;
@@ -371,43 +406,76 @@ void MainWindow::buildChats() {
     search_->setPlaceholderText("/ поиск");
     search_->installEventFilter(this);
     sbl->addWidget(search_);
-    if (mobile_) {                                   // меню (папки, настройки, профиль…) — кнопкой слева от поиска
-        menuBtn_ = new QPushButton;
-        menuBtn_->setObjectName("roundBtn");
-        menuBtn_->setIcon(Icons::icon("more", 20, Theme::text()));
-        connect(menuBtn_, &QPushButton::clicked, this, [this, menu] { menu->exec(menuBtn_->mapToGlobal(QPoint(0, menuBtn_->height()))); });
-        top->addWidget(menuBtn_);
-    }
-    top->addWidget(searchBox, 1);
     auto *newBtn = new QPushButton;
-    newBtn->setObjectName("roundBtn");
+    newBtn->setObjectName(mobile_ ? "flat" : "roundBtn");
     newBtn_ = newBtn;
     newBtn->setToolTip("Новый чат: найти по @имени, контакты, группа, канал, Избранное");
     connect(newBtn, &QPushButton::clicked, this, [this, newBtn] { newChatMenu(newBtn); });
-    top->addWidget(newBtn);
     ghostBtn_ = new QPushButton;
     ghostBtn_->setObjectName("roundBtn");
     ghostBtn_->setToolTip("Режим «Призрак»: читать, оставаясь невидимым");
     ghostBtn_->setProperty("on", Prefs::i().ghost());
     connect(ghostBtn_, &QPushButton::clicked, this, &MainWindow::toggleGhost);
-    top->addWidget(ghostBtn_);
-    top->addStretch(1);
+    if (mobile_) {            // по макету владельца: кружок аккаунта, кружок «Призрак» и длинная «пилюля» поиска (карандаш «новый чат» — внутри неё)
+        auto *ma = new MobAvatar;
+        mobSelf_ = ma;
+        ma->onTap = [this, menu] { menu->exec(mobSelf_->mapToGlobal(QPoint(0, mobSelf_->height()))); };
+        top->addWidget(ma);
+        top->addWidget(ghostBtn_);
+        newBtn->setObjectName("pillIcon");
+        newBtn->setFixedSize(32, 32);
+        sbl->addWidget(newBtn, 0, Qt::AlignVCenter);
+        top->addWidget(searchBox, 1);
+    } else {
+        top->addWidget(searchBox, 1);
+        top->addWidget(newBtn);
+        top->addWidget(ghostBtn_);
+        top->addStretch(1);
+    }
     connLabel_ = new QLabel;
     connLabel_->setObjectName("warn");
     connLabel_->hide();
     top->addWidget(connLabel_);
-    relockBtn_ = new QPushButton("Скрыть чаты снова");
+    relockBtn_ = new QPushButton(mobile_ ? "Скрыть" : "Скрыть чаты снова");
     relockBtn_->setObjectName("flat");
     relockBtn_->hide();
     connect(relockBtn_, &QPushButton::clicked, this, [] { Prefs::i().setRevealed(false); });
     top->addWidget(relockBtn_);
-    rightCol->addLayout(top);
     folderBar_ = new QTabBar;
     folderBar_->setDrawBase(false);
     folderBar_->setExpanding(false);
     folderBar_->setUsesScrollButtons(true);
     folderBar_->hide();
-    rightCol->addWidget(folderBar_);
+    if (mobile_) {
+        // Телефон, три «полки» сверху (макет владельца): истории · аккаунт, «Призрак», поиск · папки-«таблетки»; ниже — чёрное поле с чатами
+        mobHeader_ = new QWidget;
+        auto *mv = new QVBoxLayout(mobHeader_);
+        mv->setContentsMargins(0, 0, 0, 0);
+        mv->setSpacing(8);
+        stories_ = new StoriesBar(s_);
+        stories_->onOpen = [this](qint64 chat) {
+            auto *v = new StoryViewer(s_, chat, this);
+            v->open();
+        };
+        mv->addWidget(stories_);
+        auto *topShelf = new QFrame;
+        topShelf->setObjectName("topShelf");
+        top->setContentsMargins(8, 6, 8, 6);
+        top->setSpacing(8);
+        topShelf->setLayout(top);
+        mv->addWidget(topShelf);
+        folderShelf_ = new QFrame;
+        folderShelf_->setObjectName("folderShelf");
+        auto *fl = new QHBoxLayout(folderShelf_);
+        fl->setContentsMargins(6, 3, 6, 3);
+        fl->addWidget(folderBar_);
+        folderShelf_->hide();
+        mv->addWidget(folderShelf_);
+        rightCol->addWidget(mobHeader_);
+    } else {
+        rightCol->addLayout(top);
+        rightCol->addWidget(folderBar_);
+    }
     // выпадающий список результатов поиска: названия чатов (лента слева показывает только аватарки)
     searchProxy_ = new ChatFilter(this);
     searchProxy_->setSourceModel(&s_->chats);
@@ -458,7 +526,12 @@ void MainWindow::buildChats() {
         phoneList_->viewport()->setAutoFillBackground(false);
         phoneList_->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(phoneList_, &QListView::clicked, this, [this](const QModelIndex &i) { openChatId(i.data(ChatModel::InfoRole).value<ChatInfo>().id); });
-        mobPages_->addWidget(phoneList_);
+        auto *chatShelf = new QFrame;                 // чёрное поле с чатами
+        chatShelf->setObjectName("chatShelf");
+        auto *csl = new QVBoxLayout(chatShelf);
+        csl->setContentsMargins(4, 8, 4, 8);
+        csl->addWidget(phoneList_);
+        mobPages_->addWidget(chatShelf);
         mobPages_->addWidget(mainPanel);
         rightCol->addWidget(mobPages_, 1);
     } else rightCol->addWidget(mainPanel, 1);
@@ -651,7 +724,7 @@ void MainWindow::buildChats() {
     pl->addWidget(bar);
     right_->addWidget(panel);
     panelLay->addWidget(right_);
-    if (mobile_) connect(right_, &QStackedWidget::currentChanged, this, [this](int i) { mobPages_->setCurrentIndex(i == 1 ? 1 : 0); });
+    if (mobile_) connect(right_, &QStackedWidget::currentChanged, this, [this](int i) { mobPages_->setCurrentIndex(i == 1 ? 1 : 0); if (mobHeader_) mobHeader_->setVisible(i != 1); });
 
     // ---- связи
     connect(chatList_->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &cur) {
@@ -817,6 +890,7 @@ void MainWindow::rebuildFolderTabs() {
     }
     folderBar_->setCurrentIndex(sel);
     folderBar_->setVisible(!s_->folders.isEmpty());
+    if (folderShelf_) folderShelf_->setVisible(!s_->folders.isEmpty());
     proxy_->setFolder(sel > 0 ? keep : 0);
 }
 
@@ -1047,6 +1121,7 @@ void MainWindow::refreshExtras() {
     noteBtn_->style()->polish(noteBtn_);
     refreshButtonIcons();
     static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId(), s_->userPhoto(s_->myId()));
+    if (mobSelf_) static_cast<MobAvatar *>(mobSelf_)->setIdentity(s_->userName(s_->myId()), s_->myId(), s_->userPhoto(s_->myId()));
     updateCallLabel();
 }
 
@@ -1478,7 +1553,21 @@ void MainWindow::runShots(const QString &dir) {
         case 1: shot("2-code.png"); login_->code->setText("00000"); login_->codeBtn->click(); break;
         case 2: shot("3-wrong-code.png"); login_->code->setText("11111"); login_->codeBtn->click(); break;
         case 3: shot("4-password.png"); login_->pass->setText("pass"); login_->passBtn->click(); break;
-        case 4: shot("5-chats.png"); openRow(0); break;
+        case 4: shot("5-chats.png");
+            if (mobile_ && stories_ && stories_->onOpen) {        // просмотр истории: фото с подписью, потом видео
+                stories_->onOpen(2);
+                QTimer::singleShot(450, this, [this, dir] {
+                    for (auto *v : findChildren<StoryViewer *>()) {
+                        v->grab().save(dir + "/5b-story-photo.png");
+                        QKeyEvent ke(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+                        QCoreApplication::sendEvent(v, &ke);
+                    }
+                });
+                QTimer::singleShot(900, this, [this, dir] {
+                    for (auto *v : findChildren<StoryViewer *>()) { v->grab().save(dir + "/5c-story-video.png"); v->close(); }
+                });
+            }
+            openRow(0); break;
         case 5: shot("6-chat.png");
             {   // высокое окно: видна вся ветка ответов (красные линии)
                 resize(1100, 1060);

@@ -37,7 +37,9 @@ protected:
 private:
     QStackedWidget *mobPages_ = nullptr;         // телефон: страница 0 — список чатов, страница 1 — переписка
     QListView *phoneList_ = nullptr;
-    QPushButton *backBtn_ = nullptr, *menuBtn_ = nullptr;
+    QPushButton *backBtn_ = nullptr;
+    QWidget *mobHeader_ = nullptr, *mobSelf_ = nullptr, *folderShelf_ = nullptr;   // телефон: верхние «полки» (истории, аватар/призрак/поиск, папки)
+    class StoriesBar *stories_ = nullptr;
     void mobileBack();
     class ChatFilter;
     Session *s_;

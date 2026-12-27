@@ -291,6 +291,36 @@ int runLogicSelfTest() {
         check(Theme::avatar("Тест", 4243, 46, QPixmap(), false).cacheKey() != Theme::avatar("Тест", 4242, 46, QPixmap(), false).cacheKey(), "у каждого чата свой цвет аватара");
     }
 
+    // --- истории: полоса сверху телефонного экрана
+    {
+        wait(500);
+        check(s.stories.size() == 5, "истории: пять человек и каналов получены");
+        check(!s.stories.isEmpty() && s.stories.first().chatId == 2 && s.stories.first().unread(), "истории: непросмотренные идут первыми");
+        bool readOk = false;
+        for (const Session::StoryChat &sc : s.stories) if (sc.chatId == 3) readOk = !sc.unread();
+        check(readOk, "истории: просмотренные помечены");
+        check(count(be, "loadActiveStories") >= 2, "истории: просим порциями, пока Telegram не скажет «всё»");
+        P.setGhost(false);
+        const int before = count(be, "openStory");
+        s.openStory(2, 11);
+        wait(60);
+        check(count(be, "openStory") == before + 1, "истории: просмотр уходит в Telegram");
+        P.setGhost(true);
+        s.openStory(2, 12);
+        wait(60);
+        check(count(be, "openStory") == before + 1, "истории: в режиме «Призрак» просмотр не отправляется");
+        bool localRead = false;
+        for (const Session::StoryChat &sc : s.stories) if (sc.chatId == 2) localRead = !sc.unread();
+        check(localRead, "истории: у вас они всё равно отмечены просмотренными");
+        P.setGhost(false);
+        emit be.received({{"@type", "updateChatActiveStories"}, {"active_stories", QJsonObject{{"@type", "chatActiveStories"}, {"chat_id", 5}, {"list", QJsonObject{{"@type", "storyListMain"}}}, {"order", 0}, {"stories", QJsonArray()}}}});
+        wait(30);
+        check(s.stories.size() == 4, "истории: пропали у человека — пропали из полосы");
+        emit be.received({{"@type", "updateChatActiveStories"}, {"active_stories", QJsonObject{{"@type", "chatActiveStories"}, {"chat_id", 6}, {"list", QJsonObject{{"@type", "storyListArchive"}}}, {"order", 5}, {"stories", QJsonArray{QJsonObject{{"story_id", 1}}}}}}});
+        wait(30);
+        check(s.stories.size() == 3, "истории: из архива в полосу не попадают");
+    }
+
     be.deleteLater();
     printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);
     return failed ? 1 : 0;

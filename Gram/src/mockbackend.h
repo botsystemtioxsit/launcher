@@ -14,6 +14,7 @@ public:
 private:
     qint64 nextId_ = 9000LL * 1048576;
     QString photoPath_;
+    bool storiesSent_ = false;
     QVector<QJsonObject> log_;
     void later(int ms, const QJsonObject &o);
     void reply(const QJsonObject &req, QJsonObject res);
