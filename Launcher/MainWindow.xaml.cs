@@ -1326,6 +1326,7 @@ public partial class MainWindow : Window
                     pendingUpdate = u;
                     UpdateText.Text = $"Вышел лаунчер {u.Version}";
                     UpdateBar.Visibility = Visibility.Visible;
+                    if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить сейчас» вверху окна.");
                 }
             }
             catch (Exception ex)
@@ -1359,6 +1360,19 @@ public partial class MainWindow : Window
         catch { /* мигание — только приятное дополнение */ }
     }
 
+    // Говорит о новом обновлении: сообщение в окне, мигание значка и системное уведомление Windows. Ничего не обновляет само.
+    void AnnounceUpdate(string text)
+    {
+        Toast(text);
+        FlashTaskbar();
+        SysNotify.Clicked ??= () => Dispatcher.Invoke(() =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Show(); Activate();
+        });
+        SysNotify.Show("Ghost Shell Launcher — вышло обновление", text);
+    }
+
     async Task CheckAppUpdatesLoop()
     {
         if (App.ScreenshotDir != null) return;
@@ -1382,11 +1396,20 @@ public partial class MainWindow : Window
                     }
                     apps = list;
                     if (AppsView.Visibility == Visibility.Visible && busy.Count == 0) RenderApps();
-                    if (news.Count > 0)
+                    // плагины (Ghost Style, Gram, Gateway Plus…) и расширения для браузера: раньше о них не говорили вовсе
+                    foreach (var def in Catalog.Plugins)
                     {
-                        Toast("Новое: " + string.Join(", ", news) + ". Открой «Приложения» и обнови.");
-                        FlashTaskbar();
+                        try
+                        {
+                            var cur = await Task.Run(() => NativeInstaller.Find(def));
+                            if (cur == null) continue;
+                            var last = await NativeInstaller.Latest(def, false);
+                            if (last != null && cur.Sha != last.Sha && notified.Add($"{def.Id}:plugin:{last.Sha}")) news.Add(def.Name);
+                        }
+                        catch { /* нет связи с одним плагином — остальные проверим */ }
                     }
+                    if (news.Count > 0)
+                        AnnounceUpdate("Вышло обновление: " + string.Join(", ", news) + ". Откройте лаунчер и нажмите «Обновить» (или «Обновить все»).");
                 }
             }
             catch { /* нет связи — попробуем через полчаса */ }

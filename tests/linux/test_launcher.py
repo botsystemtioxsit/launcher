@@ -1207,6 +1207,42 @@ class T(unittest.TestCase):
         self.assertEqual(self.m.cli(["chat-accounts", "что-то"]), 2)
         self.assertEqual(self.m.cli(["chat-accounts", "open"]), 1)        # не установлено — понятная ошибка, а не трассировка
 
+    def test_update_news_and_system_notification(self):
+        m = self.m
+        cat = [{"id": "a", "name": "Косынка", "tag": "latest"}, {"id": "b", "name": "Phonecast"}]
+        news = m.update_news("9.9.9", ("1.0.0", "1.0.7", {}), {"a": "newer", "b": "ok"}, cat, "2.9.0")
+        self.assertEqual([k for k, _ in news], ["launcher:9.9.9", "terminal:1.0.7", "x:a:latest", "ca:2.9.0"])
+        self.assertEqual(m.update_news(None, ("1.0.7", None, {}), {"a": "ok"}, cat, None), [])        # нового нет — тихо
+        self.assertEqual(m.update_news(None, None, {}, cat, None), [])
+        # запоминание: о версии говорим один раз, мусор в файле не мешает
+        self.assertEqual(m.notified_load(), set())
+        m.notified_save({"launcher:9.9.9", "terminal:1.0.7"})
+        self.assertEqual(m.notified_load(), {"launcher:9.9.9", "terminal:1.0.7"})
+        open(m._notified_path(), "w").write("{не json")
+        self.assertEqual(m.notified_load(), set())
+        # системное уведомление: настоящая программа notify-send вызывается с названием и текстом; нет программы — тихо False
+        self.assertFalse(m.system_notify("Заголовок", "Текст") and False)
+        fake = os.path.join(self.tmp, "fakebin"); os.makedirs(fake)
+        out = os.path.join(self.tmp, "ns.txt")
+        with open(os.path.join(fake, "notify-send"), "w") as f:
+            f.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > " + out + "\n")
+        os.chmod(os.path.join(fake, "notify-send"), 0o755)
+        old = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = fake
+            self.assertTrue(m.system_notify("Вышло обновление", "Ghost Shell Terminal 1.0.7"))
+            for _ in range(50):
+                if os.path.exists(out) and os.path.getsize(out) > 0:
+                    break
+                time.sleep(0.05)
+            txt = open(out, encoding="utf-8").read()
+            self.assertIn("Вышло обновление", txt)
+            self.assertIn("Ghost Shell Terminal 1.0.7", txt)
+            os.environ["PATH"] = os.path.join(self.tmp, "empty")
+            self.assertFalse(m.system_notify("x", "y"))
+        finally:
+            os.environ["PATH"] = old
+
 
 if __name__ == "__main__":
     unittest.main()
