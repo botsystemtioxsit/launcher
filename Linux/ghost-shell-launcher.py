@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.81.5"
+VERSION = "1.82.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1786,6 +1786,58 @@ def check_everything(cat):
     return out
 
 
+# ---------------------------------------------------------------- уведомления о новых версиях
+def system_notify(title, text):
+    """Системное уведомление рабочего стола (notify-send). Ничего не ставит и не скачивает: только говорит о новой версии.
+    Нет notify-send — молча ничего (останется плашка и сообщение в окне лаунчера)."""
+    exe = shutil.which("notify-send")
+    if not exe:
+        return False
+    try:
+        subprocess.Popen([exe, "-a", "Ghost Shell Launcher", "-i", "software-update-available", "--", title[:80], text[:300]],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def _notified_path():
+    return os.path.join(data_dir(), "notified.json")
+
+
+def notified_load():
+    try:
+        with open(_notified_path(), encoding="utf-8") as f:
+            v = json.load(f)
+        return set(x for x in v if isinstance(x, str))
+    except Exception:
+        return set()
+
+
+def notified_save(seen):
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(_notified_path(), "w", encoding="utf-8") as f:
+            json.dump(sorted(seen)[-200:], f)
+    except Exception:
+        pass
+
+
+def update_news(launcher_ver, terminal_chk, extras_state, cat, ca_ver):
+    """Что вышло нового: [(ключ, название)]. Ключ содержит версию — о каждой версии говорим один раз."""
+    news = []
+    if launcher_ver:
+        news.append(("launcher:%s" % launcher_ver, "Ghost Shell Launcher %s" % launcher_ver))
+    if terminal_chk and terminal_chk[0] and terminal_chk[1]:
+        news.append(("terminal:%s" % terminal_chk[1], "Ghost Shell Terminal %s" % terminal_chk[1]))
+    for it in cat or []:
+        if extras_state.get(it.get("id")) == "newer":
+            news.append(("x:%s:%s" % (it["id"], it.get("tag") or ""), it.get("name") or it["id"]))
+    if ca_ver:
+        news.append(("ca:%s" % ca_ver, "Chat Accounts %s" % ca_ver))
+    return news
+
+
 # ---------------------------------------------------------------- аккаунт: вход, как в Windows-лаунчере (по почте с подтверждением в Telegram и по токену доступа)
 DB_URL = (_TEST_BASE + "/__db") if _TEST_BASE else "https://zolotaya-kletka-default-rtdb.firebaseio.com"
 GATEWAY = (_TEST_BASE + "/__gw") if _TEST_BASE else "https://battle-role-gateway.tioxsit.workers.dev"
@@ -3316,6 +3368,25 @@ def run_gui(on_ready=None):
             return True
 
         # ---------------------------------------------------------------- проверка новых версий
+        def announce_updates(self):
+            """О каждой новой версии говорим один раз: сообщение в окне и системное уведомление. Само ничего не обновляет."""
+            if getattr(self, "_seen", None) is None:
+                self._seen = notified_load()
+            ca = None
+            try:
+                ca = self.ca["remote"] if self.ca_newer() else None
+            except Exception:
+                ca = None
+            news = [n for n in update_news(self.launcher_newer, self.tchk, self.xstate, self.cat, ca) if n[0] not in self._seen]
+            if not news:
+                return
+            for k, _ in news:
+                self._seen.add(k)
+            notified_save(self._seen)
+            names = ", ".join(n[1] for n in news)
+            self.toast("Вышло обновление: " + names + ". Нажмите «Обновить все».", 10)
+            system_notify("Ghost Shell Launcher — вышло обновление", names + ". Откройте лаунчер и нажмите «Обновить все».")
+
         def periodic(self):
             self.check_now(quiet=True)
             return True
@@ -3548,6 +3619,7 @@ def run_gui(on_ready=None):
                 self.upd_rev.set_reveal_child(True)
             else:
                 self.upd_rev.set_reveal_child(False)
+            self.announce_updates()
             self.render()
 
         # ---------------------------------------------------------------- плитки
