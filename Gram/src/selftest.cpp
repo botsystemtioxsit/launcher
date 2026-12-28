@@ -1,5 +1,6 @@
 #include "mockbackend.h"
 #include "prefs.h"
+#include "slider.h"
 #include "notifyhub.h"
 #include "profilepanel.h"
 #include "session.h"
@@ -15,6 +16,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QWidget>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEventLoop>
@@ -444,6 +446,25 @@ int runLogicSelfTest() {
     }
 
     be.deleteLater();
+    // ползунок: ставится туда, куда нажали, а значение в настройки уходит не на каждом шаге
+    {
+        int applied = 0, lastApplied = -1;
+        auto *sl = static_cast<GhostSlider *>(makeSlider(nullptr, 0, 100, 0, [&](int v) { ++applied; lastApplied = v; }));
+        sl->resize(216, 30);
+        check(qAbs(sl->valueAtPos(QPoint(8 + 140, 15)) - 70) <= 1, "ползунок: нажатие на дорожку даёт ровно ту позицию, а не шаг «страницы»");
+        check(sl->valueAtPos(QPoint(0, 15)) == 0 && sl->valueAtPos(QPoint(215, 15)) == 100, "ползунок: края дорожки дают 0 и максимум");
+        applied = 0;
+        sl->setValue(40);   // не перетаскивание (клавиши, колесо, нажатие): применяется сразу
+        check(applied == 1 && lastApplied == 40, "ползунок: одиночное изменение применяется сразу");
+        applied = 0;
+        sl->setSliderDown(true);   // перетаскивание
+        for (int i = 0; i < 40; ++i) sl->setValue(i % 100);
+        check(applied == 0, "ползунок: во время движения настройки не применяются на каждый шаг");
+        sl->setValue(90);
+        sl->setSliderDown(false);   // отпустили
+        check(applied == 1 && lastApplied == 90, "ползунок: когда отпустили, применяется точное значение");
+        delete sl;
+    }
     printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);
     return failed ? 1 : 0;
 }

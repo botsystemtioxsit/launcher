@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "mockbackend.h"
 #include "prefs.h"
+#include "singleinstance.h"
 #include "tdbackend.h"
 #include "theme.h"
 #include <QApplication>
@@ -79,6 +80,10 @@ int main(int argc, char **argv) {
         td.shutdown();
         return rc;
     }
+#ifndef Q_OS_ANDROID
+    // Уже работает такой же Gram (свёрнут в трей, не успел закрыться): поднимаем его окно, вторую копию TDLib не запускаем
+    if ((!mock || qEnvironmentVariableIsSet("GSG_FORCE_SINGLE")) && shots.isEmpty() && !bench && qEnvironmentVariableIsEmpty("GSG_EMBED_TEST") && !SingleInstance::acquire(Prefs::profile())) return 0;
+#endif
     QPixmapCache::setCacheLimit(48 * 1024);   // фото чатов и сообщений: стандартных 10 МБ не хватает на длинный список, и их декодировали бы заново при каждой прокрутке
     Backend *be = nullptr;
     if (mock) {
@@ -92,6 +97,7 @@ int main(int argc, char **argv) {
     MainWindow w(session, be ? QString() : err);
     if (embed) w.setEmbedded();
     w.show();
+    SingleInstance::attach(&w);
     if (embed) {   // этот Gram — вкладка другого окна: сообщаем номер своего окна и ждём команды закрыться (или конца ввода, если главное окно пропало)
         printf("GSG_WID %llu\n", static_cast<unsigned long long>(w.winId()));
         fflush(stdout);
