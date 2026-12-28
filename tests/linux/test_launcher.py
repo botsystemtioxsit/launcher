@@ -23,6 +23,7 @@ class Fake:
     tag_yml = {}    # название выпуска → latest-linux.yml именно этого выпуска (для «Выбрать версию»)
     missing_tags = set()  # выпуски без файла для Linux (404)
     atom = ""       # лента releases.atom
+    atom_pages = []  # если задано — лента по страницам (?page=N)
 
 
 def yml(version=None):
@@ -105,7 +106,10 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(302, b"", {"Location": Fake.redirect_to or "/botsystemtioxsit/battle-admin-bot/releases/tag/v" + Fake.version})
         if p == "/botsystemtioxsit/index.html/releases/latest":
             return self.send(302, b"", {"Location": "/botsystemtioxsit/index.html/releases/tag/v1.0.5"})
-        if p == "/botsystemtioxsit/battle-admin-bot/releases.atom":
+        if p.split("?")[0] == "/botsystemtioxsit/battle-admin-bot/releases.atom":
+            if Fake.atom_pages:
+                n = int((re.search(r"page=(\d+)", p) or [0, "1"])[1])
+                return self.send(200, (Fake.atom_pages[n - 1] if n <= len(Fake.atom_pages) else "<feed></feed>").encode())
             return self.send(200, Fake.atom.encode())
         mt = re.match(r".*/releases/download/([^/]+)/latest-linux\.yml$", p)
         if mt and mt.group(1) in Fake.missing_tags:
@@ -162,7 +166,7 @@ class T(unittest.TestCase):
         Fake.redirect_to = None; Fake.corrupt_app = False; Fake.files = {}
         Fake.db = {}; Fake.gw = []; Fake.emails = {}
         Fake.launcher_version = "9.9.9"; Fake.launcher_tar = b""; Fake.launcher_sha = ""
-        Fake.tag_yml = {}; Fake.missing_tags = set(); Fake.atom = ""
+        Fake.tag_yml = {}; Fake.missing_tags = set(); Fake.atom = ""; Fake.atom_pages = []
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -245,6 +249,18 @@ class T(unittest.TestCase):
         self.assertEqual(self.m.release_tags(self.m.APP["repo"]), ["v1.0.7", "v1.0.6"])
         self.assertTrue(self.m.same_version("v1.0.7", "1.0.7"))
         self.assertFalse(self.m.same_version("v1.0.7", "1.0.6")); self.assertFalse(self.m.same_version(None, "1"))
+
+    def test_release_tags_walks_all_feed_pages(self):
+        def feed(tags):
+            return "<feed>" + "".join('<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/%s"/></entry>' % t for t in tags) + "</feed>"
+        Fake.atom_pages = [feed(["v1.0.9", "gram-latest", "v1.0.8"] + ["x-%d" % i for i in range(7)]),
+                           feed(["v1.0.7", "v1.0.6"] + ["y-%d" % i for i in range(8)]),
+                           feed(["v1.0.5", "v1.0.4"])]
+        self.assertEqual(self.m.release_tags(self.m.APP["repo"]),
+                         ["v1.0.9", "v1.0.8", "v1.0.7", "v1.0.6", "v1.0.5", "v1.0.4"], "все страницы ленты, а не только первая")
+        Fake.atom_pages = []
+        Fake.atom = feed(["v1.0.3", "v1.0.2"])
+        self.assertEqual(self.m.release_tags(self.m.APP["repo"]), ["v1.0.3", "v1.0.2"], "лента без страниц не зацикливается")
 
     def test_install_older_version_by_tag(self):
         if self.m.platform_machine() not in ("x86_64", "amd64"):

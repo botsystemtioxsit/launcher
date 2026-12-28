@@ -26,14 +26,45 @@ static class Versions
         return res;
     }
 
+    // Лента отдаёт по 10 выпусков на страницу, а у лаунчера кроме версий v1.x.x лежат ещё десятки «вечных» выпусков (gram-latest и т. п.),
+    // поэтому одной страницы хватает на 8 версий. Берём до 10 страниц сразу (?page=N), а если лента страниц не даёт — один запрос к API
+    // (только по нажатию «Выбрать версию», до лимита далеко).
+    const int MaxPages = 10;
+
     public static async Task<List<string>> Tags(string repo, bool force = false, CancellationToken ct = default)
     {
         if (!Net.SafeId.IsMatch(repo)) return new List<string>();
         if (!force && cache.TryGetValue(repo, out var c) && DateTime.UtcNow - c.At < TimeSpan.FromMinutes(10)) return c.Tags;
-        var text = await Net.GetText($"https://github.com/{Catalog.Owner}/{repo}/releases.atom", ct);
-        var tags = ParseTags(text);
+        var jobs = Enumerable.Range(1, MaxPages).Select(async n =>
+        {
+            try { return await Net.GetText($"https://github.com/{Catalog.Owner}/{repo}/releases.atom?page={n}", ct); }
+            catch (OperationCanceledException) { throw; }
+            catch { return ""; }
+        }).ToList();
+        var tags = new List<string>();
+        foreach (var text in await Task.WhenAll(jobs))
+            foreach (var t in ParseTags(text, 100)) if (!tags.Contains(t)) tags.Add(t);
+        if (tags.Count <= 10)
+        {
+            var viaApi = await ViaApi(repo, ct);
+            if (viaApi.Count > tags.Count) tags = viaApi;
+        }
         cache[repo] = (DateTime.UtcNow, tags);
         return tags;
+    }
+
+    static async Task<List<string>> ViaApi(string repo, CancellationToken ct)
+    {
+        var res = new List<string>();
+        try
+        {
+            var json = await Net.GetText($"https://api.github.com/repos/{Catalog.Owner}/{repo}/releases?per_page=100", ct);
+            foreach (Match m in Regex.Matches(json, "\"tag_name\"\\s*:\\s*\"([^\"]{1,64})\""))
+                if (TagRe.IsMatch(m.Groups[1].Value) && !res.Contains(m.Groups[1].Value)) res.Add(m.Groups[1].Value);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { }
+        return res;
     }
 
     // «v1.80.1» и «1.80.1» — одна и та же версия
