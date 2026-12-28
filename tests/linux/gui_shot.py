@@ -35,6 +35,36 @@ def ready(w, Gtk, GLib, Gdk):
         pb.savev(os.path.join(out, name), "png", [], [])
         print("снимок", name, flush=True)
         return False
+    def find_mb(wd):
+        if isinstance(wd, Gtk.MenuButton):
+            return wd
+        if isinstance(wd, Gtk.Container):
+            for c in wd.get_children():
+                r = find_mb(c)
+                if r is not None:
+                    return r
+        return None
+    def open_gear():
+        mb = find_mb(w.tiles)
+        print("шестерёнка найдена:", mb is not None, flush=True)
+        if mb is not None:
+            mb.set_active(True)
+    def close_gear():
+        mb = find_mb(w.tiles)
+        if mb is not None:
+            mb.set_active(False)
+    def top_dialog():
+        for t in Gtk.Window.list_toplevels():
+            if isinstance(t, Gtk.Dialog) and t.get_visible():
+                return t
+    def open_versions():
+        tl.Fake.atom = ('<feed><entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.8"/></entry>'
+                        '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.7"/></entry>'
+                        '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.5"/></entry></feed>')
+        info = {"name": "Ghost Shell Terminal", "installed": "1.0.7", "tags": lambda: m.release_tags(m.APP["repo"]),
+                "install": lambda t: print("УСТАНОВИТЬ ВЫПУСК:", t, flush=True)}
+        w.choose_version(info)
+        return False
     def update_state():
         tl.Fake.version = "1.0.8"; tl.Fake.app_bytes = b"#!/bin/sh\nsleep 5\n#v8\n" + b"x" * 30_000_000; tl.Fake.launcher_version = "9.9.9"
         w.check_now(True)
@@ -44,23 +74,29 @@ def ready(w, Gtk, GLib, Gdk):
            (7500, lambda: shot("2-installed.png")),
            (7600, update_state),
            (9500, lambda: shot("3-update.png")),
-           (9600, lambda: (w.on_update_all(), False)[1]),
-           (9700, lambda: (w.open_ops(), w.ops_win.move(40, 40), False)[2]),
-           (9900, lambda: shot("4-queue.png", w.ops_win)),
-           (10100, lambda: (w.ops_win.destroy(), False)[1]),
-           (10500, lambda: (print("ОЧЕРЕДЬ:", [(o.key, o.state, o.error, o.note) for o in w.ops.snapshot()], flush=True), False)[1]),
-           (12500, lambda: (w.show_view("ext"), False)[1]),
-           (13000, lambda: shot("5-extensions.png")),
-           (13100, lambda: (w.show_view("apps"), False)[1]),
-           (13500, lambda: shot("6-apps-done.png")),
-           (13800, lambda: (print("СОСТОЯНИЕ:", m.status(), w.tchk and w.tchk[:2]), False)[1]),
-           (14200, lambda: shot("7-final.png")),
-           (14300, lambda: (w.on_ca_install(), False)[1]),
-           (18500, lambda: (print("CA:", w.ca, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "ca"], flush=True), False)[1]),
-           (19000, lambda: shot("8-chat-accounts.png")),
-           (19200, lambda: (w.on_run(), False)[1]),
-           (20500, lambda: shot("9-launch.png", w.launch_win)),
-           (25500, lambda: (Gtk.main_quit(), False)[1])]
+           (9520, lambda: (open_gear(), False)[1]),
+           (9700, lambda: shot("3b-gear.png")),
+           (9760, lambda: (close_gear(), False)[1]),
+           (9780, lambda: (GLib.idle_add(open_versions), False)[1]),
+           (10300, lambda: (shot("3c-versions.png", top_dialog()), False)[1]),
+           (10400, lambda: (top_dialog().response(Gtk.ResponseType.OK), False)[1]),
+           (10800, lambda: (w.on_update_all(), False)[1]),
+           (10900, lambda: (w.open_ops(), w.ops_win.move(40, 40), False)[2]),
+           (11100, lambda: shot("4-queue.png", w.ops_win)),
+           (11300, lambda: (w.ops_win.destroy(), False)[1]),
+           (11700, lambda: (print("ОЧЕРЕДЬ:", [(o.key, o.state, o.error, o.note) for o in w.ops.snapshot()], flush=True), False)[1]),
+           (13700, lambda: (w.show_view("ext"), False)[1]),
+           (14200, lambda: shot("5-extensions.png")),
+           (14300, lambda: (w.show_view("apps"), False)[1]),
+           (14700, lambda: shot("6-apps-done.png")),
+           (15000, lambda: (print("СОСТОЯНИЕ:", m.status(), w.tchk and w.tchk[:2]), False)[1]),
+           (15400, lambda: shot("7-final.png")),
+           (15500, lambda: (w.on_ca_install(), False)[1]),
+           (19700, lambda: (print("CA:", w.ca, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "ca"], flush=True), False)[1]),
+           (20200, lambda: shot("8-chat-accounts.png")),
+           (20400, lambda: (w.on_run(), False)[1]),
+           (21700, lambda: shot("9-launch.png", w.launch_win)),
+           (26700, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 

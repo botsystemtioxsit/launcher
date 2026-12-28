@@ -121,6 +121,19 @@ static class NativeInstaller
         return rel;
     }
 
+    // Выпуск с названием tag (старая версия, выбранная человеком). Тот же путь проверки, что у Latest: файл и сумма из того выпуска.
+    public static async Task<NativeRelease?> ForTag(AppDef d, string tag, CancellationToken ct = default)
+    {
+        if (d.NativeExe == null || !Versions.IsSafeTag(tag)) return null;
+        var exeUrl = $"https://github.com/{Catalog.Owner}/{d.NativeRepo}/releases/download/{tag}/" + (d.NativeAsset ?? d.NativeExe);
+        string text;
+        try { text = await Net.GetText(exeUrl + ".sha256", ct); }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { return null; }   // в этом выпуске файла нет
+        var sha = text.Trim().Split(' ', '\t', '\r', '\n')[0].ToLowerInvariant();
+        if (!Net.IsTrustedDownload(exeUrl, d.NativeRepo) || !Regex.IsMatch(sha, "^[0-9a-f]{64}$")) return null;
+        return new NativeRelease(tag.TrimStart('v'), exeUrl, sha);
+    }
+
     // Плагин может работать в фоне без окна: вежливо просим его выйти (он сам вернёт всё, что менял) и ждём.
     // Событие выхода создаёт сам плагин при старте: только что запущенный его ещё не создал, а плагину, занятому возвратом
     // панели или обоев, нужно время — поэтому просим повторно (как Skin Loader), пока он не закроется, но не дольше 20 секунд.
