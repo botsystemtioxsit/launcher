@@ -457,9 +457,49 @@ QString Theme::dayText(qint64 t) {
     return s;
 }
 
+// Подпись настроек, от которых зависит вид фона: меняется настройка — картинка строится заново
+static QString bgSig() {
+    const Prefs &pr = Prefs::i();
+    return QString("%1|%2|%3|%4|%5|%6|%7|%8|%9").arg(pr.light()).arg(pr.bg()).arg(pr.color("bg"), pr.wall()).arg(pr.wallDim()).arg(pr.wallBlur()).arg(pr.pattern(), Theme::accent().name()).arg(Theme::bg().name());
+}
+
 void Theme::paintGhostBg(QWidget *w) {
+    // Весь фон окна — одной готовой картинкой: градиент и (у «градиента с призраком») масштабирование логотипа раньше считались заново на каждый кадр
+    const QSize sz = w->size();
+    const qreal dpr = w->devicePixelRatioF();
+    const QString key = QString("gbg:%1x%2:%3:%4").arg(sz.width()).arg(sz.height()).arg(dpr).arg(bgSig());
+    QPixmap pm;
+    if (!QPixmapCache::find(key, &pm)) {
+        pm = QPixmap((QSizeF(sz) * dpr).toSize());
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter q(&pm);
+        paintGhostBg(q, QRect(QPoint(0, 0), sz));
+        q.end();
+        QPixmapCache::insert(key, pm);
+    }
     QPainter p(w);
-    paintGhostBg(p, w->rect());
+    p.drawPixmap(0, 0, pm);
+}
+
+void Theme::paintWallPanel(QPainter &p, const QRect &r, int radius, qreal dpr) {
+    const QString key = QString("gwp:%1x%2:%3:%4:%5").arg(r.width()).arg(r.height()).arg(radius).arg(dpr).arg(bgSig());
+    QPixmap pm;
+    if (!QPixmapCache::find(key, &pm)) {
+        pm = QPixmap((QSizeF(r.size()) * dpr).toSize());
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter q(&pm);
+        q.setRenderHint(QPainter::Antialiasing);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(QPoint(0, 0), QSizeF(r.size())).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+        q.setClipPath(path);
+        paintWall(q, QRect(QPoint(0, 0), r.size()));
+        paintPattern(q, QRect(QPoint(0, 0), r.size()));
+        q.end();
+        QPixmapCache::insert(key, pm);
+    }
+    p.drawPixmap(r.topLeft(), pm);
 }
 
 void Theme::paintGhostBg(QPainter &p, const QRect &r) {

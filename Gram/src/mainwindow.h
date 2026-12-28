@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QMainWindow>
+#include <QElapsedTimer>
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QPushButton>
@@ -28,7 +29,8 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow(Session *session, const QString &startError);
     ~MainWindow() override;
-    void runShots(const QString &dir);          // проверка вида: снимки окна (ключ --shots)
+    void runShots(const QString &dir);
+    void runBench();                            // замер скорости рисования (ключ --bench, только для проверок)          // проверка вида: снимки окна (ключ --shots)
 protected:
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
@@ -101,7 +103,11 @@ private:
     void openRow(int row);
     void updateInputHeight();
     void applyLook();
-    void refreshExtras();
+    void refreshExtras();                        // можно звать сколько угодно раз: частые вызовы склеиваются (раньше каждое обновление чата перекрашивало все значки)
+    void refreshExtrasNow();
+    QTimer *extrasTimer_ = nullptr;
+    QElapsedTimer extrasLast_;
+    QString iconSig_;                            // от чего зависит вид значков: не поменялось — не перерисовываем
     void saveDraft();
     void quickSwitch();
     void openSettings();

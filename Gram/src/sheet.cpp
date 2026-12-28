@@ -33,6 +33,10 @@ public:
         connect(kin_, &Kinetic::changed, this, qOverload<>(&QWidget::update));
         connect(kin_, &Kinetic::settled, this, qOverload<>(&QWidget::update));
         win->installEventFilter(this);
+        // Пока панель выезжает, всё окно под ней не меняется — запоминаем его одной картинкой и рисуем её как фон панели. Тогда Qt не
+        // перерисовывает всё окно под прозрачной панелью на каждом кадре анимации (на телефоне это было главной причиной рваного выезда).
+        snap_ = win->grab();
+        setAttribute(Qt::WA_OpaquePaintEvent);
         setGeometry(win->rect());
         layoutPanel();
         raise();
@@ -90,6 +94,7 @@ protected:
     void resizeEvent(QResizeEvent *) override { layoutPanel(); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
+        if (!snap_.isNull()) p.drawPixmap(rect(), snap_); else p.fillRect(rect(), Theme::bg());
         p.setRenderHint(QPainter::Antialiasing);
         p.fillRect(rect(), QColor(0, 0, 0, int(165 * t_)));
         const QPoint shift = left_ ? QPoint(-int((1 - t_) * (panel_.width() + 20)), 0) : QPoint(0, int((1 - t_) * (panel_.height() + 20)));
@@ -168,6 +173,7 @@ private:
     qreal t_ = 0;
     Kinetic *kin_;
     QVariantAnimation *anim_ = nullptr;
+    QPixmap snap_;                 // окно под панелью на момент открытия
 
     int contentH() const {
         int h = kTop * 2;

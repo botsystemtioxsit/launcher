@@ -22,7 +22,9 @@ QJsonArray builtinThemes();                     // готовые темы: name
 void paintPatternKey(QPainter &p, const QRect &r, const QString &key, const QColor &ink);   // узор поверх фона (как рисунки в темах Telegram)
 void paintPattern(QPainter &p, const QRect &r); // узор из настроек
 bool paintWallKey(QPainter &p, const QRect &r, const QString &key, int dim);   // фон переписки по названию; false — «Призрак» (рисует сама страница)
-void paintWall(QPainter &p, const QRect &r);    // фон переписки из настроек
+void paintWall(QPainter &p, const QRect &r);
+// Готовая картинка «фон + узор» с уже скруглёнными углами: рисуется один раз на размер и настройки, потом только выводится (на телефоне узор каждый кадр стоил половину времени)
+void paintWallPanel(QPainter &p, const QRect &r, int radius, qreal dpr);    // фон переписки из настроек
 QColor accentHover();
 void installMenuStyle(class QApplication *app);       // скруглённые меню без системной рамки
 QColor onAccent();                              // цвет текста на акценте

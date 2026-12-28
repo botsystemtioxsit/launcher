@@ -41,12 +41,14 @@ int main(int argc, char **argv) {
     app.setApplicationVersion(GSG_VERSION);
     bool mock = false, selftestTd = false, selftestLogic = false, embed = false;
     QString shots;
+    bool bench = false;
     const QStringList args = app.arguments();
     for (int i = 1; i < args.size(); ++i) {
         if (args[i] == "--profile" && i + 1 < args.size()) Prefs::setProfile(args[++i]);       // дополнительный аккаунт: свои данные и настройки
         if (args[i] == "--selftest-logic") selftestLogic = true;
         if (args[i] == "--version") { printf("%s\n", GSG_VERSION); return 0; }
         if (args[i] == "--mock") mock = true;
+        if (args[i] == "--bench") { bench = true; mock = true; }
         if (args[i] == "--embed") embed = true;
         if (args[i] == "--selftest-td") selftestTd = true;
         if (args[i] == "--shots" && i + 1 < args.size()) { shots = args[++i]; mock = true; }
@@ -111,6 +113,7 @@ int main(int argc, char **argv) {
     }
 #endif
     if (!shots.isEmpty()) { QDir().mkpath(shots); w.runShots(shots); }
+    if (bench) w.runBench();
     const int rc = app.exec();
     return rc;
 }
