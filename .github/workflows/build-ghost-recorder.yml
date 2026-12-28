@@ -1,0 +1,79 @@
+name: Build Ghost Shell Recorder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Tools/GhostRecorder/**', '.github/workflows/build-ghost-recorder.yml']
+  pull_request:
+    paths: ['Tools/GhostRecorder/**', '.github/workflows/build-ghost-recorder.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Tools/GhostRecorder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install telethon==1.45.0 py-tgcalls==3.0.1
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: Window smoke test
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb python3-tk
+          export GSR_DIR="$RUNNER_TEMP/gsr"
+          xvfb-run -a /usr/bin/python3 -c "import sys; sys.path.insert(0,'.'); from ghostrec.app import App; a=App(); a.update(); a.destroy(); print('window ok')"
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Tools/GhostRecorder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+      - name: Window smoke test
+        shell: pwsh
+        run: |
+          $env:GSR_DIR = Join-Path $env:RUNNER_TEMP 'gsr'
+          python -c "from ghostrec.app import App; a=App(); a.update(); a.destroy(); print('window ok')"
+      - name: Build exe
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --icon ../ChatAccounts/assets/ca.ico --name GhostShellRecorder run.py
+      - name: Smoke test of the built exe (video-call library loads)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-join.txt'
+          $p = Start-Process -FilePath dist\GhostShellRecorder.exe -ArgumentList '--selftest-join', $out -Wait -PassThru
+          if (Test-Path $out) { Get-Content $out }
+          if ($p.ExitCode -ne 0 -or (Get-Content $out -Raw).Trim() -ne 'ok') { throw "selftest-join failed ($($p.ExitCode))" }
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist\GhostShellRecorder.exe -Algorithm SHA256).Hash.ToLower()
+          "$h" | Out-File -Encoding ascii dist\GhostShellRecorder.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostShellRecorder
+          path: Tools/GhostRecorder/dist/GhostShellRecorder.exe*
+      - name: Publish release (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ghost-recorder-latest
+          name: Ghost Shell Recorder (latest)
+          prerelease: true
+          files: |
+            Tools/GhostRecorder/dist/GhostShellRecorder.exe
+            Tools/GhostRecorder/dist/GhostShellRecorder.exe.sha256
