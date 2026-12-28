@@ -21,6 +21,7 @@ signals:
     void closeRequested(int index);
     void tearOff(int index, const QPoint &globalPos);
     void chatDropped(qint64 chatId);
+    void newTabRequested(const QPoint &globalPos);     // нажали «+» в конце полосы
 protected:
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
@@ -31,7 +32,11 @@ protected:
     void paintEvent(QPaintEvent *e) override;
     void leaveEvent(QEvent *e) override;
     QSize tabSizeHint(int index) const override;
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 private:
+    QRect plusRect() const;                            // кнопка «+» сразу за последней вкладкой
+    bool plusHover_ = false;
     void addCloseButton(int index);
     void refreshIcons();
     bool pressed_ = false;
