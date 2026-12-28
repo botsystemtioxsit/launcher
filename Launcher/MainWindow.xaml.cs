@@ -616,18 +616,21 @@ public partial class MainWindow : Window
         else if (p.Native != null)
         {
             actions.Children.Add(MakeButton("Открыть", "Primary", () => LaunchPlugin(p)));
-            if (p.NativeUpdate) actions.Children.Add(MakeButton("Обновить", null, () => InstallPlugin(p, "Обновлено")));
+            if (p.NativeUpdate) actions.Children.Add(MakeButton("Обновить", null, () => InstallPlugin(p, "Обновлено"), "update"));
             actions.Children.Add(MakeButton("Удалить", "Danger", () => UninstallPlugin(p)));
         }
         else
         {
             // Кнопка всегда включена: если проверка релиза не удалась, нажатие пробует ещё раз и показывает настоящую причину
-            actions.Children.Add(MakeButton("Скачать и установить", "Primary", () => InstallPlugin(p, "Установлено")));
+            actions.Children.Add(MakeButton("Установить", "Primary", () => InstallPlugin(p, "Установлено")));
         }
-        return Tile(IconOfPlugin(p.Def), p.Def.Name, left, actions);
+        var pluginInfo = new CardInfo(p.Def.Name, p.Def.Desc, p.Native?.Version, p.NativeLatest?.Tag,
+            p.Native != null ? System.IO.Path.GetDirectoryName(p.Native.Exe) : null, p.Def.NativeRepo,
+            p.Def.NativeExe != null ? p.Def : null, tag => InstallPlugin(p, "Установлено", tag));
+        return Tile(IconOfPlugin(p.Def), p.Def.Name, left, actions, pluginInfo);
     }
 
-    async Task<bool> InstallPlugin(AppInfo p, string okText)
+    async Task<bool> InstallPlugin(AppInfo p, string okText, string? tag = null)
     {
         if (!AskInstallDrive(p.Def)) return false;
         var key = p.Def.Id + ":plugin";
@@ -636,7 +639,8 @@ public partial class MainWindow : Window
             try
             {
                 item.SetPhase("Проверяю релиз…");
-                var rel = await NativeInstaller.Latest(p.Def, true, ct) ?? throw new InvalidOperationException("в последнем релизе на GitHub нет файла плагина");
+                var rel = (tag == null ? await NativeInstaller.Latest(p.Def, true, ct) : await NativeInstaller.ForTag(p.Def, tag, ct))
+                    ?? throw new InvalidOperationException(tag == null ? "в последнем релизе на GitHub нет файла плагина" : $"в выпуске {tag} нет файла этой программы");
                 var progress = new Progress<int?>(v => { busy[key] = v == null ? (true, null) : (false, v); item.SetPercent(v); RenderPlugins(); });
                 var restarted = await NativeInstaller.Install(p.Def, rel, progress, ct, PhaseSink(item));
                 if (restarted) item.SetNote("запущен снова");
@@ -792,7 +796,7 @@ public partial class MainWindow : Window
             actions.Children.Add(MakeButton("Открыть Edge", null, () => OpenBrowserPage("edge")));
             actions.Children.Add(MakeButton("Открыть папку", null, () => { try { BrowserInstaller.OpenFolder(p.Def); } catch (Exception ex) { Toast(ex.Message); } return Task.CompletedTask; }));
             actions.Children.Add(MakeButton("Скопировать путь", null, () => { try { Clipboard.SetText(dir); Toast("Путь скопирован"); } catch { Toast("Не получилось скопировать"); } return Task.CompletedTask; }));
-            if (p.Update) actions.Children.Add(MakeButton("Обновить", null, () => InstallBrowserPlugin(p, "Обновлено")));
+            if (p.Update) actions.Children.Add(MakeButton("Обновить", null, () => InstallBrowserPlugin(p, "Обновлено"), "update"));
             actions.Children.Add(MakeButton("Удалить", "Danger", () => UninstallBrowserPlugin(p)));
         }
         else
@@ -1032,8 +1036,8 @@ public partial class MainWindow : Window
         {
             if (a.Installed != null)
             {
-                actions.Children.Add(MakeButton("Запустить", "Primary", async () => await Launch(a)));
-                if (a.UpdateAvailable) actions.Children.Add(MakeButton("Обновить", null, async () => await InstallApp(a, "Обновлено")));
+                actions.Children.Add(MakeButton("Открыть", "Primary", async () => await Launch(a)));
+                if (a.UpdateAvailable) actions.Children.Add(MakeButton("Обновить", null, async () => await InstallApp(a, "Обновлено"), "update"));
                 actions.Children.Add(MakeButton("Удалить", "Danger", async () => await Uninstall(a)));
             }
             else
@@ -1051,9 +1055,9 @@ public partial class MainWindow : Window
         {
             var exeRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
             var exeKey = a.Def.Id + ":exe";
-            Button Small(string text, string? style, Func<Task> click)
+            Button Small(string text, string? style, Func<Task> click, string? role = null)
             {
-                var b2 = MakeButton(text, style, click);
+                var b2 = MakeButton(text, style, click, role);
                 b2.FontSize = 12;
                 b2.Padding = new Thickness(10, 5, 10, 5);
                 return b2;
@@ -1074,7 +1078,7 @@ public partial class MainWindow : Window
             else if (a.Native != null)
             {
                 exeRow.Children.Add(Small("Запустить Desktop", "Primary", () => LaunchNative(a)));
-                if (a.NativeUpdate) exeRow.Children.Add(Small("Обновить Desktop", null, () => InstallNative(a, "Обновлено")));
+                if (a.NativeUpdate) exeRow.Children.Add(Small("Обновить Desktop", null, () => InstallNative(a, "Обновлено"), "update"));
                 exeRow.Children.Add(Small("Удалить Desktop", "Danger", () => UninstallNative(a)));
             }
             else
@@ -1090,7 +1094,10 @@ public partial class MainWindow : Window
             }
             right.Children.Add(exeRow);
         }
-        return Tile(IconOfApp(a.Def.Id), a.Def.Name, left, right);
+        var appInfo = new CardInfo(a.Def.Name, a.Def.Desc, a.Native?.Version ?? a.Installed?.Version, a.NativeLatest?.Tag ?? a.Latest,
+            a.Native != null ? System.IO.Path.GetDirectoryName(a.Native.Exe) : null, a.Def.NativeExe != null ? a.Def.NativeRepo : null,
+            a.Def.NativeExe != null ? a.Def : null, tag => InstallNative(a, "Установлено", tag));
+        return Tile(IconOfApp(a.Def.Id), a.Def.Name, left, right, appInfo);
     }
 
     // Плашка со срезанными углами: с заливкой (bg) — заметная неоновая (обновление и т. п.), без заливки — тонкий контур цвета текста.
@@ -1099,7 +1106,7 @@ public partial class MainWindow : Window
         var filled = bg != null;
         Brush edge = fg;
         if (!filled) { edge = fg.Clone(); edge.Opacity = 0.55; }
-        var g = new Grid { Margin = new Thickness(0, 0, 8, 0), SnapsToDevicePixels = true };
+        var g = new Grid { Margin = new Thickness(0, 0, 6, 4), SnapsToDevicePixels = true };
         g.Children.Add(new Border { Background = bg ?? Res("Panel2"), BorderBrush = filled ? bg : edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4) });
         g.Children.Add(new TextBlock
         {
@@ -1109,9 +1116,10 @@ public partial class MainWindow : Window
         return g;
     }
 
-    Button MakeButton(string text, string? style, Func<Task> click)
+    // role: что за кнопка («update» — обновление; без роли — по стилю). По Tag плитка раскладывает кнопки (см. ActionBar), надписи для этого не читаются.
+    Button MakeButton(string text, string? style, Func<Task> click, string? role = null)
     {
-        var b = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0) };
+        var b = new Button { Content = text, Margin = new Thickness(8, 0, 0, 0), Tag = role ?? style };
         if (style != null) b.Style = (Style)FindResource(style);
         b.Click += async (_, _) => await click();
         return b;
@@ -1176,7 +1184,7 @@ public partial class MainWindow : Window
     }
 
     // ---------- EXE-версия ----------
-    async Task<bool> InstallNative(AppInfo a, string okText)
+    async Task<bool> InstallNative(AppInfo a, string okText, string? tag = null)
     {
         if (!AskInstallDrive(a.Def)) return false;
         var key = a.Def.Id + ":exe";
@@ -1187,7 +1195,8 @@ public partial class MainWindow : Window
                 item.SetPhase("Проверяю доступ…");
                 if (!await RequireAllowed(a.Def)) { item.Fail("нет доступа к этому приложению"); return false; }
                 item.SetPhase("Проверяю релиз…");
-                var rel = await NativeInstaller.Latest(a.Def, true, ct) ?? throw new InvalidOperationException("EXE-версии пока нет в последнем релизе");
+                var rel = (tag == null ? await NativeInstaller.Latest(a.Def, true, ct) : await NativeInstaller.ForTag(a.Def, tag, ct))
+                    ?? throw new InvalidOperationException(tag == null ? "EXE-версии пока нет в последнем релизе" : $"в выпуске {tag} нет файла этой программы");
                 var progress = new Progress<int?>(p => { busy[key] = p == null ? (true, null) : (false, p); item.SetPercent(p); RenderApps(); });
                 await NativeInstaller.Install(a.Def, rel, progress, ct, PhaseSink(item));
                 Toast($"{okText}: {a.Def.NativeName}");

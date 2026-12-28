@@ -446,3 +446,26 @@ Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
 Что не вышло — причина в окне загрузок. ⇒ What failed — the reason is in the downloads window. ⇒ Was nicht geklappt hat — der Grund steht im Downloads-Fenster.
 Закрыть лаунчер совсем ⇒ Quit the launcher completely ⇒ Launcher ganz beenden
 Показывает данные компьютера (процессор, видеокарта, память, сеть, FPS) на экране телефона с Lock Screen Plus. Живёт в трее и запускается сам вместе с Windows; нужен кабель и права администратора (один раз Windows спросит разрешение). ⇒ Shows your PC's data (CPU, graphics card, memory, network, FPS) on the phone screen with Lock Screen Plus. Lives in the tray and starts with Windows by itself; needs a cable and administrator rights (Windows asks once). ⇒ Zeigt die Daten Ihres Computers (Prozessor, Grafikkarte, Speicher, Netzwerk, FPS) auf dem Telefonbildschirm mit Lock Screen Plus. Läuft im Infobereich und startet von selbst mit Windows; Kabel und Administratorrechte nötig (Windows fragt einmal).
+Информация ⇒ Information ⇒ Informationen
+Информация… ⇒ Information… ⇒ Informationen…
+Настройки ⇒ Settings ⇒ Einstellungen
+Установить ⇒ Install ⇒ Installieren
+Версия ⇒ Version ⇒ Version
+Выбрать версию… ⇒ Choose version… ⇒ Version wählen…
+Выбор версии недоступен ⇒ Version choice unavailable ⇒ Versionswahl nicht verfügbar
+У этой программы нет отдельных версий для выбора: ставится последняя. ⇒ This program has no separate versions to choose from: the latest one is installed. ⇒ Dieses Programm hat keine einzelnen Versionen zur Auswahl: Es wird die neueste installiert.
+▲ Обновить ⇒ ▲ Update ⇒ ▲ Aktualisieren
+▲ Обновить Desktop ⇒ ▲ Update Desktop ⇒ ▲ Desktop aktualisieren
+Поставить эту версию ⇒ Install this version ⇒ Diese Version installieren
+Ищу выпуски… ⇒ Looking for releases… ⇒ Suche Versionen…
+Установлена:  ⇒ Installed:  ⇒ Installiert: 
+нет ⇒ no ⇒ nein
+Последняя:  ⇒ Latest:  ⇒ Neueste: 
+Папка:  ⇒ Folder:  ⇒ Ordner: 
+Выпуски:  ⇒ Releases:  ⇒ Versionen: 
+  ·  последняя ⇒   ·  latest ⇒   ·  neueste
+  ·  установлена ⇒   ·  installed ⇒   ·  installiert
+Список выпусков не получен: нет связи с GitHub или выпусков пока нет. ⇒ Could not get the list of releases: no connection to GitHub or no releases yet. ⇒ Die Versionsliste konnte nicht geladen werden: keine Verbindung zu GitHub oder noch keine Versionen.
+У этой программы один выпуск, старых версий нет. Можно поставить её заново. ⇒ This program has a single release, there are no older versions. You can reinstall it. ⇒ Dieses Programm hat nur eine Version, ältere gibt es nicht. Sie können es neu installieren.
+Выберите версию. Файл берётся из выпуска на GitHub; если в нём нет файла для Windows, лаунчер так и скажет. ⇒ Choose a version. The file comes from the GitHub release; if it has no Windows file, the launcher will say so. ⇒ Wählen Sie eine Version. Die Datei stammt aus dem GitHub-Release; fehlt dort die Windows-Datei, sagt der Launcher das.
+Не получилось получить список:  ⇒ Could not get the list:  ⇒ Liste konnte nicht geladen werden: 

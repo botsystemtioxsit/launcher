@@ -254,6 +254,18 @@ static class OpsSelfTest
 
     static void Body(CheckFn check)
     {
+        // выбор версии: разбор ленты выпусков (названия идут в адрес для скачивания — лишнего пускать нельзя)
+        var feed = "<feed><entry><link rel=\"alternate\" href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/v1.80.1\"/></entry>" +
+                   "<entry><link href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/v1.80.0\"/></entry>" +
+                   "<entry><link href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/gram-latest\"/></entry>" +
+                   "<entry><link href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/v1.80.1\"/></entry>" +
+                   "<entry><link href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/..%2F..%2Fevil\"/></entry>" +
+                   "<entry><link href=\"https://github.com/botsystemtioxsit/launcher/releases/tag/a%20b\"/></entry></feed>";
+        var tags = Versions.ParseTags(feed);
+        check("лента выпусков: порядок и без повторов", string.Join(",", tags) == "v1.80.1,v1.80.0,gram-latest", string.Join(",", tags));
+        check("название выпуска: опасное не пропускается", !Versions.IsSafeTag("../x") && !Versions.IsSafeTag("a b") && !Versions.IsSafeTag("") && Versions.IsSafeTag("v1.2.3"));
+        check("«v1.80.1» и «1.80.1» — одна версия", Versions.Same("v1.80.1", "1.80.1") && !Versions.Same("v1.80.1", "1.80.0") && !Versions.Same(null, "1"));
+
         var q = new OpQueue();
         var changes = 0;
         q.Changed += () => Interlocked.Increment(ref changes);

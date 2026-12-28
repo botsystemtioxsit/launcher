@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.84.1"
+VERSION = "1.85.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -46,6 +46,7 @@ APP = {
     "asset": re.compile(r"^battle-admin-desktop-(\d+\.\d+\.\d+)-x86_64\.AppImage$"),
     "icon": "ghost-shell-terminal",
 }
+TILE_W = 268          # ширина плитки (как в Windows-лаунчере)
 LAUNCHER_REPO = "botsystemtioxsit/launcher"
 LAUNCHER_TAG = "linux-latest"
 
@@ -307,16 +308,44 @@ def parse_latest_yml(text):
     return version, files
 
 
-def find_release():
-    """Что сейчас выпущено: {version, tag, name, url, sha512, size}."""
-    return find_release_for(APP["repo"], APP["asset"])
+def find_release(tag=None):
+    """Что сейчас выпущено (или что вышло под названием tag): {version, tag, name, url, sha512, size}."""
+    return find_release_for(APP["repo"], APP["asset"], tag)
 
 
-def find_release_for(repo, name_re):
-    """То же для любого нашего репозитория: файл выбираем по шаблону имени из latest-linux.yml (имя меняется с версией)."""
-    tag = latest_tag(repo)
+TAG_RE = re.compile(r"v?\d+\.\d+\.\d+(?:[A-Za-z0-9._-]{0,20})?")
+
+
+def parse_release_tags(atom, limit=12):
+    """Названия выпусков из ленты releases.atom (новые сверху): только вида v1.2.3, без повторов и без лишних знаков."""
+    out = []
+    for m in re.finditer(r"/releases/tag/([A-Za-z0-9._+%-]{1,80})", atom or ""):
+        t = urllib.parse.unquote(m.group(1))
+        if TAG_RE.fullmatch(t) and t not in out:
+            out.append(t)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def release_tags(repo):
+    """Какие версии программы есть на GitHub. Лента releases.atom отдаётся без лимита запросов (у API он 60 в час)."""
+    return parse_release_tags(http_get("%s/%s/releases.atom" % (GITHUB, repo)).decode("utf-8", "replace"))
+
+
+def find_release_for(repo, name_re, tag=None):
+    """То же для любого нашего репозитория: файл выбираем по шаблону имени из latest-linux.yml (имя меняется с версией).
+    tag — взять не последний выпуск, а выбранный человеком."""
+    if tag is not None and not TAG_RE.fullmatch(tag):
+        raise LauncherError("Странное название выпуска — не доверяю.")
+    tag = tag or latest_tag(repo)
     base = "%s/%s/releases/download/%s/" % (GITHUB, repo, urllib.parse.quote(tag))
-    text = http_get(base + "latest-linux.yml").decode("utf-8", "replace")
+    try:
+        text = http_get(base + "latest-linux.yml").decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise LauncherError("В выпуске %s нет файла для Linux." % tag)
+        raise
     version, files = parse_latest_yml(text)
     for f in files:
         name = os.path.basename(f["url"])
@@ -333,6 +362,11 @@ def find_release_for(repo, name_re):
             raise LauncherError("Контрольная сумма в описании выпуска повреждена.")
         return {"version": m.group(1), "tag": tag, "name": name, "url": base + urllib.parse.quote(name), "sha512": f["sha512"], "size": int(f.get("size") or 0)}
     raise LauncherError("В выпуске нет файла AppImage для Linux x86_64.")
+
+
+def same_version(a, b):
+    """«v1.2.3» и «1.2.3» — одна версия."""
+    return bool(a) and bool(b) and str(a).lstrip("vV") == str(b).lstrip("vV")
 
 
 def version_key(v):
@@ -544,14 +578,14 @@ def check_update():
     return cur, newer, rel
 
 
-def install_terminal(progress=None, note=None, on_release=None):
-    """Ставит (или обновляет) Ghost Shell Terminal. Возвращает установленную версию."""
+def install_terminal(progress=None, note=None, on_release=None, tag=None):
+    """Ставит (или обновляет) Ghost Shell Terminal; tag — поставить именно этот выпуск. Возвращает установленную версию."""
     note = note or (lambda t: None)
     p = paths()
     if platform_machine() not in ("x86_64", "amd64"):
         raise LauncherError("Сейчас приложение есть только для 64-разрядных Linux на Intel/AMD (x86_64). У вас: %s." % platform_machine())
     note("Узнаю, что вышло…")
-    rel = find_release()
+    rel = find_release(tag)
     if on_release:
         on_release(rel)
     os.makedirs(p["tmp"], exist_ok=True)
@@ -3005,7 +3039,16 @@ headerbar button.titlebutton.close:hover { background-color: #FF3131; }
 .tile { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; }
 .tile:hover { border-color: #8B5CF6; }
 .bigglyph { color: #F5C542; font-size: 120px; opacity: 0.12; margin: -18px -22px 0 0; }
-.tile button { padding: 6px 12px; font-size: 13px; }
+.tile button { padding: 8px 12px; font-size: 13px; }
+button.updbtn { background-color: #3A2F14; border-color: #F5C542; }
+button.updbtn label { color: #F5C542; font-weight: 600; }
+button.menuitem { background-color: transparent; border-color: transparent; padding: 6px 12px; }
+button.menuitem:hover { background-color: #2A1B47; }
+button.menudanger label { color: #FF3131; }
+popover, popover.background { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; }
+dialog.background, messagedialog.background { background-color: #1B0F2E; }
+dialog label, messagedialog label { color: #F7F2FF; }
+dialog label.muted { color: #B8A8D8; }
 .tile button label { font-size: 13px; }
 .chip { border: 1px solid #6B58A0; border-radius: 4px; padding: 3px 12px; font-size: 12px; }
 .chip-ok { border-color: #00BF63; color: #00BF63; }
@@ -3944,48 +3987,47 @@ def run_gui(on_ready=None, start_hidden=False):
             self.render()
 
         # ---------------------------------------------------------------- плитки
-        def tile(self, glyph, title, desc, meta, chips, buttons, status=None, busy=None, pct=None, key=None):
+        def tile(self, glyph, title, desc, meta, chips, buttons, status=None, busy=None, pct=None, key=None, info=None):
+            """Компактная плитка: значок и название, две строки описания, версия — и внизу одна широкая кнопка.
+            Нет программы — «Установить»; есть — «Открыть/Запустить» и шестерёнка, а в ней остальное (информация, версия, удаление…)."""
             outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             outer.get_style_context().add_class("tile")
-            outer.set_size_request(304, 258)
+            outer.set_size_request(TILE_W, -1)
             outer.set_halign(Gtk.Align.START)
-            ov = Gtk.Overlay()
-            outer.pack_start(ov, True, True, 0)
-            big = self.icon_image(key or "", 150)
-            if big is not None:
-                big.set_opacity(0.16)
-                big.set_margin_top(10)
-                big.set_margin_end(10)
-            else:
-                big = lbl(glyph, "bigglyph")
-            big.set_halign(Gtk.Align.END)
-            big.set_valign(Gtk.Align.START)
-            ov.add_overlay(big)
-            ov.set_overlay_pass_through(big, True)
+            outer.set_valign(Gtk.Align.START)
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-            col.set_margin_start(18)
-            col.set_margin_end(18)
-            col.set_margin_top(16)
-            col.set_margin_bottom(14)
-            ov.add(col)
+            col.set_margin_start(14)
+            col.set_margin_end(14)
+            col.set_margin_top(12)
+            col.set_margin_bottom(12)
+            outer.pack_start(col, True, True, 0)
             head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            small = self.icon_image(key or "", 30)
+            small = self.icon_image(key or "", 34)
             head.pack_start(small if small is not None else lbl(glyph, "glyph"), False, False, 0)
             nm = lbl(title, "name", wrap=True)
-            nm.set_max_width_chars(22)
+            nm.set_max_width_chars(20)
             head.pack_start(nm, False, False, 0)
-            col.pack_start(head, False, False, 8)
+            col.pack_start(head, False, False, 6)
             d = lbl(desc, "muted", wrap=True)
-            d.set_lines(4)
+            d.set_lines(2)
             d.set_ellipsize(Pango.EllipsizeMode.END)
-            d.set_max_width_chars(32)
-            col.pack_start(d, False, False, 8)
-            col.pack_start(lbl(meta, "small", wrap=True), False, False, 8)
+            d.set_max_width_chars(30)
+            d.set_tooltip_text(desc)
+            col.pack_start(d, False, False, 4)
+            col.pack_start(lbl(meta, "small", wrap=True), False, False, 4)
             if chips:
-                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                fb = Gtk.FlowBox()
+                fb.set_selection_mode(Gtk.SelectionMode.NONE)
+                fb.set_max_children_per_line(3)
+                fb.set_column_spacing(6)
+                fb.set_row_spacing(4)
+                fb.set_homogeneous(False)
                 for text, cls in chips:
-                    row.pack_start(lbl(text, "chip " + cls if cls else "chip", 0.5), False, False, 0)
-                col.pack_start(row, False, False, 4)
+                    chip = lbl(text, "chip " + cls if cls else "chip", 0.5)
+                    chip.set_halign(Gtk.Align.START)          # не растягиваем подпись на всю строку
+                    fb.add(chip)
+                fb.set_halign(Gtk.Align.START)
+                col.pack_start(fb, False, False, 4)
             if busy:
                 bl = lbl(busy, "warn", wrap=True)
                 col.pack_start(bl, False, False, 4)
@@ -4001,16 +4043,166 @@ def run_gui(on_ready=None, start_hidden=False):
                 st = lbl(status[0], status[1], wrap=True, sel=True)
                 st.set_max_width_chars(34)
                 col.pack_start(st, False, False, 4)
-            col.pack_start(Gtk.Box(), True, True, 0)
             if buttons:
-                rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-                for i in range(0, len(buttons), 3):
-                    br = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                    for b in buttons[i:i + 3]:
-                        br.pack_start(b, False, False, 0)
-                    rows.pack_start(br, False, False, 0)
-                col.pack_start(rows, False, False, 12)
+                col.pack_start(self.action_bar(buttons, info), False, False, 8)
             return outer
+
+        # ---- нижняя строка плитки: большая кнопка, «Обновить» полосой над ней и шестерёнка с остальным
+        @staticmethod
+        def _proxy(src, text=None, extra_cls=None):
+            """Новая кнопка с тем же видом и тем же действием (настоящая остаётся в списке и просто «нажимается»)."""
+            nb = Gtk.Button(label=text or src.get_label())
+            ctx = src.get_style_context()
+            for c in ("primary", "danger"):
+                if ctx.has_class(c):
+                    nb.get_style_context().add_class(c)
+            if extra_cls:
+                nb.get_style_context().add_class(extra_cls)
+            nb.set_sensitive(src.get_sensitive())
+            if src.get_tooltip_text():
+                nb.set_tooltip_text(src.get_tooltip_text())
+            nb.connect("clicked", lambda *_: src.clicked())
+            return nb
+
+        def action_bar(self, buttons, info):
+            def label(b):
+                return b.get_label() or ""
+
+            def has(b, c):
+                return b.get_style_context().has_class(c)
+            # «Скопировать команду…» остаётся на виду: людям так проще, чем искать её в меню
+            pinned = [b for b in buttons if label(b).startswith("Скопировать команду")]
+            rest = [b for b in buttons if b not in pinned]
+            main = (next((b for b in rest if has(b, "primary")), None) or next((b for b in pinned if has(b, "primary")), None)
+                    or (rest[0] if rest else pinned[0]))
+            pinned = [b for b in pinned if b is not main]
+            rest = [b for b in rest if b is not main]
+            upd = next((b for b in rest if label(b) == "Обновить"), None)
+            extra = [b for b in rest if b is not upd]
+            bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            for b in pinned:
+                bar.pack_start(self._proxy(b), False, False, 0)
+            if upd is not None:
+                bar.pack_start(self._proxy(upd, "▲ Обновить", "updbtn"), False, False, 0)
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            big = self._proxy(main)
+            line.pack_start(big, True, True, 0)
+            if extra:
+                line.pack_start(self.gear(extra, info), False, False, 0)
+            bar.pack_start(line, False, False, 0)
+            return bar
+
+        def gear(self, extra, info):
+            mb = Gtk.MenuButton()
+            mb.add(Gtk.Label(label="⚙"))
+            mb.set_tooltip_text("Настройки")
+            pop = Gtk.Popover()
+            mb.set_popover(pop)
+            pop.set_position(Gtk.PositionType.TOP)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            for m in ("start", "end", "top", "bottom"):
+                getattr(box, "set_margin_" + m)(6)
+
+            def item(text, cb, danger=False, enabled=True, tip=None):
+                b = Gtk.Button(label=text)
+                b.set_relief(Gtk.ReliefStyle.NONE)
+                b.get_style_context().add_class("menuitem")
+                if danger:
+                    b.get_style_context().add_class("menudanger")
+                child = b.get_child()
+                if child is not None:
+                    child.set_xalign(0.0)
+                b.set_sensitive(enabled)
+                if tip:
+                    b.set_tooltip_text(tip)
+                b.connect("clicked", lambda *_: (pop.popdown(), cb()))
+                box.pack_start(b, False, False, 0)
+            danger_btns = [b for b in extra if b.get_style_context().has_class("danger")]
+            for b in extra:
+                if b not in danger_btns:
+                    item(b.get_label(), b.clicked, enabled=b.get_sensitive(), tip=b.get_tooltip_text())
+            if info:
+                item("Информация…", lambda: self.show_info(info))
+                if info.get("tags") and info.get("install"):
+                    item("Выбрать версию…", lambda: self.choose_version(info))
+                else:
+                    item("Выбор версии недоступен", lambda: None, enabled=False,
+                         tip="У этой программы нет отдельных версий для выбора: ставится последняя.")
+            if danger_btns and box.get_children():
+                box.pack_start(Gtk.Separator(), False, False, 4)
+            for b in danger_btns:
+                item(b.get_label(), b.clicked, danger=True, enabled=b.get_sensitive())
+            box.show_all()
+            pop.add(box)
+            return mb
+
+        def show_info(self, info):
+            lines = []
+            if info.get("desc"):
+                lines += [info["desc"], ""]
+            lines.append("Установлена: %s" % (info.get("installed") or "нет"))
+            if info.get("latest"):
+                lines.append("Последняя: %s" % info["latest"])
+            if info.get("where"):
+                lines.append("Папка: %s" % info["where"])
+            if info.get("repo"):
+                lines.append("Выпуски: %s/%s/releases" % (GITHUB, info["repo"]))
+            d = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=info["name"])
+            d.set_property("secondary-text", "\n".join(lines))   # не format_secondary_text: в описании может быть «%»
+            d.run()
+            d.destroy()
+
+        def choose_version(self, info):
+            """Окно «Выбрать версию»: список выпусков с GitHub; выбранная ставится как обычное обновление."""
+            d = Gtk.Dialog(title="Версия: " + info["name"], transient_for=self, modal=True)
+            d.add_button("Закрыть", Gtk.ResponseType.CLOSE)
+            ok = d.add_button("Поставить эту версию", Gtk.ResponseType.OK)
+            ok.get_style_context().add_class("primary")
+            ok.set_sensitive(False)
+            box = d.get_content_area()
+            box.set_spacing(10)
+            for m in ("start", "end", "top", "bottom"):
+                getattr(box, "set_margin_" + m)(16)
+            st = lbl("Ищу выпуски…", "muted", wrap=True)
+            st.set_max_width_chars(44)
+            combo = Gtk.ComboBoxText()
+            box.pack_start(st, False, False, 0)
+            box.pack_start(combo, False, False, 0)
+            d.show_all()
+            combo.hide()
+            alive = [True]
+            tags = []
+
+            def done(found, err):
+                if not alive[0]:
+                    return False
+                if err or not found:
+                    st.set_text("Список выпусков не получен: %s" % (err or "выпусков пока нет."))
+                    return False
+                tags[:] = found
+                for i, t in enumerate(found):
+                    mark = ("  ·  последняя" if i == 0 else "") + ("  ·  установлена" if same_version(t, info.get("installed")) else "")
+                    combo.append_text(t + mark)
+                combo.set_active(0)
+                combo.show()
+                ok.set_sensitive(True)
+                st.set_text("У этой программы один выпуск, старых версий нет. Можно поставить её заново." if len(found) == 1
+                            else "Выберите версию. Файл берётся из выпуска на GitHub; если в нём нет файла для Linux, лаунчер так и скажет.")
+                return False
+
+            def work():
+                try:
+                    found, err = info["tags"](), None
+                except Exception as e:
+                    found, err = None, explain(e)
+                GLib.idle_add(done, found, err)
+            threading.Thread(target=work, daemon=True).start()
+            r = d.run()
+            alive[0] = False
+            idx = combo.get_active()
+            d.destroy()
+            if r == Gtk.ResponseType.OK and 0 <= idx < len(tags):
+                info["install"](tags[idx])
 
         def op_busy(self, key):
             op = self.ops.find(key)
@@ -4047,7 +4239,10 @@ def run_gui(on_ready=None, start_hidden=False):
             if self.fix_cmd and not busy:
                 btns.append(btn("Скопировать команду", None, self.on_copy_fix))
             meta = "Размер %s  ·  Версия %s" % (fmt_size(self.sizes.get("terminal")), st["version"] if installed else (latest or "—"))
-            return self.tile("▦", APP["name"], APP["desc"], meta, chips, btns, self.hints.get("terminal"), busy, pct, "terminal")
+            info = {"name": APP["name"], "desc": APP["desc"], "installed": st["version"] if installed else None, "latest": latest,
+                    "where": paths()["apps"] if installed else None, "repo": APP["repo"],
+                    "tags": lambda: release_tags(APP["repo"]), "install": lambda tag: self.on_main(tag)}
+            return self.tile("▦", APP["name"], APP["desc"], meta, chips, btns, self.hints.get("terminal"), busy, pct, "terminal", info)
 
         def extra_tile(self, it):
             key = "x:" + it["id"]
@@ -4100,10 +4295,12 @@ def run_gui(on_ready=None, start_hidden=False):
                 btns.append(btn("Скопировать команду шрифтов", None, self.on_copy_fonts))
                 if not hint:
                     hint = ("Нет шрифтов для эмодзи: вместо них будут квадратики. Нажмите «Скопировать команду шрифтов», вставьте её в терминал Linux и нажмите Enter, потом перезапустите Gram.", "warn")
-            return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, hint, busy, pct, key)
+            info = {"name": it["name"], "desc": it["desc"], "installed": ("скачано" if have else None), "latest": None if ver == "—" else ver,
+                    "where": None, "repo": None}
+            return self.tile("✚" if it["kind"] == "ext" else "▦", it["name"], it["desc"], meta, chips, btns, hint, busy, pct, key, info)
 
         def on_page_size(self, sw, alloc):
-            cols = max(1, min(4, (alloc.width + 16) // (304 + 16)))
+            cols = max(1, min(5, (alloc.width + 14) // (TILE_W + 14)))
             if cols != self.cols:
                 self.cols = cols
                 GLib.idle_add(lambda: (self.layout_tiles(), False)[1])
@@ -4185,7 +4382,8 @@ def run_gui(on_ready=None, start_hidden=False):
             if not status and installed:
                 status = ("Аккаунтов: %d · скриптов: %d" % (c["acc"], c["scr"]), None)
             desc = "Та же программа, что Chat Accounts в Windows: аккаунты Telegram, скрипты, рассылка, запись видеочата. Работает, пока окно открыто."
-            return self.tile("✉", "Chat Accounts", desc, "Для записи нужен ffmpeg", chips, btns, status, busy, pct, "ca")
+            info = {"name": "Chat Accounts", "desc": desc, "installed": c["ver"] if installed else None, "latest": c["remote"], "where": None, "repo": None}
+            return self.tile("✉", "Chat Accounts", desc, "Для записи нужен ffmpeg", chips, btns, status, busy, pct, "ca", info)
 
         def on_ca_install(self):
             self.set_hint("ca", None)
@@ -4261,26 +4459,30 @@ def run_gui(on_ready=None, start_hidden=False):
                 self.hints.pop(key, None)
             self.schedule_redraw()
 
-        def on_main(self):
+        def on_main(self, tag=None):
+            """Установить или обновить Terminal; tag — поставить именно этот выпуск (выбрано в «Выбрать версию»)."""
             self.fix_cmd = ""
             self.set_hint("terminal", None)
 
             def fn(op):
                 was_running = terminal_running()
-                cur, newer, rel = check_update()
-                op.size = rel.get("size") or 0
-                if cur and not newer:
-                    op.note = "уже последняя версия (%s)" % cur
-                    return True
-                op.set_phase("Скачиваю версию %s" % rel["version"])
-                v = install_terminal(op.set_pct, op.set_phase, lambda r: setattr(op, "size", r.get("size") or 0))
+                if tag is None:
+                    cur, newer, rel = check_update()
+                    op.size = rel.get("size") or 0
+                    if cur and not newer:
+                        op.note = "уже последняя версия (%s)" % cur
+                        return True
+                    op.set_phase("Скачиваю версию %s" % rel["version"])
+                else:
+                    op.set_phase("Скачиваю выпуск %s" % tag)
+                v = install_terminal(op.set_pct, op.set_phase, lambda r: setattr(op, "size", r.get("size") or 0), tag=tag)
                 op.note = "версия %s" % v
                 if was_running:
                     op.note += ". Приложение сейчас открыто — закройте и откройте его, чтобы заработала новая версия"
                 GLib.idle_add(lambda: (self.check_now(True), False)[1])
                 return True
             have = status()["installed"]
-            self.ops.enqueue("terminal", APP["name"], "Обновление" if have else "Установка", fn)
+            self.ops.enqueue("terminal", APP["name"], "Обновление" if have and tag is None else "Установка", fn)
 
         def run_with_ring(self, name, icon_key, work_fn, on_done):
             """Показывает окно с кольцом, выполняет work_fn(progress) в потоке и вызывает on_done(исключение или None) в главном потоке."""

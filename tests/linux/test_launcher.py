@@ -20,15 +20,19 @@ class Fake:
     gw = []         # что пришло на «Worker»: (путь, тело)
     emails = {}     # почта → номер аккаунта (ответ /email/lookup)
     files = {}      # путь → байты: произвольные файлы «релизов» и каталога для проверок программ и расширений
+    tag_yml = {}    # название выпуска → latest-linux.yml именно этого выпуска (для «Выбрать версию»)
+    missing_tags = set()  # выпуски без файла для Linux (404)
+    atom = ""       # лента releases.atom
 
 
-def yml():
-    if Fake.yml_override is not None:
+def yml(version=None):
+    if version is None and Fake.yml_override is not None:
         return Fake.yml_override
+    version = version or Fake.version
     sha = base64.b64encode(hashlib.sha512(Fake.app_bytes).digest()).decode()
-    name = "battle-admin-desktop-%s-x86_64.AppImage" % Fake.version
+    name = "battle-admin-desktop-%s-x86_64.AppImage" % version
     return ("version: %s\nfiles:\n  - url: %s\n    sha512: %s\n    size: %d\npath: %s\nsha512: %s\nreleaseDate: '2026-11-01T00:00:00.000Z'\n"
-            % (Fake.version, name, sha, len(Fake.app_bytes), name, sha)).encode()
+            % (version, name, sha, len(Fake.app_bytes), name, sha)).encode()
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -101,6 +105,13 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(302, b"", {"Location": Fake.redirect_to or "/botsystemtioxsit/battle-admin-bot/releases/tag/v" + Fake.version})
         if p == "/botsystemtioxsit/index.html/releases/latest":
             return self.send(302, b"", {"Location": "/botsystemtioxsit/index.html/releases/tag/v1.0.5"})
+        if p == "/botsystemtioxsit/battle-admin-bot/releases.atom":
+            return self.send(200, Fake.atom.encode())
+        mt = re.match(r".*/releases/download/([^/]+)/latest-linux\.yml$", p)
+        if mt and mt.group(1) in Fake.missing_tags:
+            return self.send(404, b"no")
+        if mt and mt.group(1) in Fake.tag_yml:
+            return self.send(200, Fake.tag_yml[mt.group(1)])
         if p.endswith("/latest-linux.yml"):
             return self.send(200, yml())
         if p.endswith(".AppImage"):
@@ -151,6 +162,7 @@ class T(unittest.TestCase):
         Fake.redirect_to = None; Fake.corrupt_app = False; Fake.files = {}
         Fake.db = {}; Fake.gw = []; Fake.emails = {}
         Fake.launcher_version = "9.9.9"; Fake.launcher_tar = b""; Fake.launcher_sha = ""
+        Fake.tag_yml = {}; Fake.missing_tags = set(); Fake.atom = ""
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -220,6 +232,42 @@ class T(unittest.TestCase):
         self.assertTrue(self.m.run_terminal())
         self.m.remove_terminal()
         self.assertFalse(self.m.status()["installed"]); self.assertFalse(os.path.exists(d)); self.assertFalse(os.path.exists(f))
+
+    # --- выбор версии
+    def test_release_tags_feed_and_same_version(self):
+        feed = ('<feed><entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.7"/></entry>'
+                '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.6"/></entry>'
+                '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/v1.0.7"/></entry>'
+                '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/gram-latest"/></entry>'
+                '<entry><link href="https://github.com/botsystemtioxsit/battle-admin-bot/releases/tag/..%2F..%2Fevil"/></entry></feed>')
+        self.assertEqual(self.m.parse_release_tags(feed), ["v1.0.7", "v1.0.6"], "без повторов, без чужих названий и без «../»")
+        Fake.atom = feed
+        self.assertEqual(self.m.release_tags(self.m.APP["repo"]), ["v1.0.7", "v1.0.6"])
+        self.assertTrue(self.m.same_version("v1.0.7", "1.0.7"))
+        self.assertFalse(self.m.same_version("v1.0.7", "1.0.6")); self.assertFalse(self.m.same_version(None, "1"))
+
+    def test_install_older_version_by_tag(self):
+        if self.m.platform_machine() not in ("x86_64", "amd64"):
+            self.skipTest("не x86_64")
+        Fake.tag_yml["v1.0.5"] = yml("1.0.5")
+        self.assertEqual(self.m.install_terminal(), "1.0.7")
+        self.assertEqual(self.m.install_terminal(tag="v1.0.5"), "1.0.5", "выбранная старая версия ставится поверх")
+        st = self.m.status(); self.assertEqual(st["version"], "1.0.5")
+        apps = os.listdir(os.path.join(self.env["GSL_HOME"], "apps", "terminal"))
+        self.assertEqual(apps, ["battle-admin-desktop-1.0.5-x86_64.AppImage"])
+        cur, newer, rel = self.m.check_update(); self.assertEqual((cur, newer), ("1.0.5", "1.0.7"), "после отката снова видно, что есть новая")
+
+    def test_install_tag_without_linux_file_or_weird_tag(self):
+        if self.m.platform_machine() not in ("x86_64", "amd64"):
+            self.skipTest("не x86_64")
+        self.m.install_terminal()
+        Fake.missing_tags.add("v1.0.1")
+        with self.assertRaises(self.m.LauncherError) as e:
+            self.m.install_terminal(tag="v1.0.1")
+        self.assertIn("нет файла для Linux", str(e.exception))
+        with self.assertRaises(self.m.LauncherError):
+            self.m.install_terminal(tag="../x")
+        self.assertEqual(self.m.status()["version"], "1.0.7", "неудача не трогает установленное")
 
     def test_corrupt_download_not_installed(self):
         if self.m.platform_machine() not in ("x86_64", "amd64"):
