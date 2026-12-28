@@ -20,6 +20,7 @@
 #include <QUrl>
 #include <QDesktopServices>
 #include <QSlider>
+#include "slider.h"
 #include <QPointer>
 #include <QComboBox>
 #include <QButtonGroup>
@@ -1212,11 +1213,7 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         in->addWidget(settingRow("Отправлять сообщение", "Какой клавишей уходит набранный текст", segmented({"Enter", "Ctrl+Enter"}, P.sendByEnter() ? 0 : 1, [](int i) { Prefs::i().setSendByEnter(i == 0); })));
     v->addWidget(card("Оформление", &in));
     {
-        auto *rd = new QSlider(Qt::Horizontal);
-        rd->setRange(0, 100);
-        rd->setValue(P.round());
-        rd->setMinimumWidth(190);
-        connect(rd, &QSlider::valueChanged, this, [](int v) { Prefs::i().setRound(v); });
+        auto *rd = makeSlider(this, 0, 100, P.round(), [](int v) { Prefs::i().setRound(v); });
         in->addWidget(settingRow("Скругление интерфейса", "От квадратного (слева) до круглого (справа): аватарки, плашки, кнопки, панели", rd));
     }
     {
@@ -1318,33 +1315,17 @@ SettingsDialog::SettingsDialog(Session *s, QWidget *parent) : QDialog(parent) {
         bh->addWidget(gr);
         bh->addWidget(img);
         in->addWidget(settingRow("Свой фон", "Свой цвет, градиент из двух цветов или картинка из файла (копируется в папку программы)", btns));
-        auto *dim = new QSlider(Qt::Horizontal);
-        dim->setRange(0, 80);
-        dim->setValue(P.wallDim());
-        dim->setMinimumWidth(190);
-        connect(dim, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallDim(v); });
+        auto *dim = makeSlider(this, 0, 80, P.wallDim(), [](int v) { Prefs::i().setWallDim(v); });
         in->addWidget(settingRow("Затемнение фона", "Чтобы текст читался на ярких картинках", dim));
-        auto *blur = new QSlider(Qt::Horizontal);
-        blur->setRange(0, 100);
-        blur->setValue(P.wallBlur());
-        blur->setMinimumWidth(190);
-        connect(blur, &QSlider::valueChanged, this, [](int v) { Prefs::i().setWallBlur(v); });
+        auto *blur = makeSlider(this, 0, 100, P.wallBlur(), [](int v) { Prefs::i().setWallBlur(v); });
         in->addWidget(settingRow("Размытие картинки", "Как «Размыть фон» в Telegram: картинка остаётся, но не мешает читать", blur));
     }
     in->addWidget(settingRow("Пузыри сообщений", QString(), segmented({"Стекло", "Сплошные", "Плоские"}, P.bubbles(), [](int i) { Prefs::i().setBubbles(i); })));
     in->addWidget(settingRow("Размер текста", QString(), segmented({"Мелкий", "Обычный", "Крупный"}, P.fontSize(), [](int i) { Prefs::i().setFontSize(i); })));
     {
-        auto *sl = new QSlider(Qt::Horizontal);
-        sl->setRange(10, 22);
-        sl->setValue(P.textPx() ? P.textPx() : Theme::fontPx());
-        sl->setMinimumWidth(190);
-        connect(sl, &QSlider::valueChanged, this, [](int v) { Prefs::i().setTextPx(v); });
+        auto *sl = makeSlider(this, 10, 22, P.textPx() ? P.textPx() : Theme::fontPx(), [](int v) { Prefs::i().setTextPx(v); });
         in->addWidget(settingRow("Размер текста сообщений", "Точнее, чем «Мелкий / Обычный / Крупный»", sl));
-        auto *rs = new QSlider(Qt::Horizontal);
-        rs->setRange(0, 20);
-        rs->setValue(P.radius());
-        rs->setMinimumWidth(190);
-        connect(rs, &QSlider::valueChanged, this, [](int v) { Prefs::i().setRadius(v); });
+        auto *rs = makeSlider(this, 0, 20, P.radius(), [](int v) { Prefs::i().setRadius(v); });
         in->addWidget(settingRow("Углы блоков с сообщениями", "От острых до круглых", rs));
         auto *sens = new Switch(false);
         sens->setEnabled(false);

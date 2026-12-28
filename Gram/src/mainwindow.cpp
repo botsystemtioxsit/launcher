@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "singleinstance.h"
 #include "mobile.h"
 #include "tabs.h"
 #include "stories.h"
@@ -1101,6 +1102,7 @@ void MainWindow::syncTabToChat(qint64 chatId) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
+    SingleInstance::closing();
     for (auto *p : findChildren<QProcess *>()) {    // вложенные аккаунты закрываем вместе с окном
         if (p->state() == QProcess::NotRunning) continue;
         p->write("q\n");

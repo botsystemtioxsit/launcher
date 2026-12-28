@@ -365,7 +365,12 @@ void Session::sendParameters() {
         {"application_version", GSG_VERSION},
     };
     request(p, [this](const QJsonObject &r) {
-        if (r.value("@type").toString() == "error") emit authError("Не удалось запустить Telegram: " + s(r.value("message")));
+        if (r.value("@type").toString() == "error") {
+            const QString m = s(r.value("message"));
+            emit authError(m.contains("lock file", Qt::CaseInsensitive) || m.contains("already in use", Qt::CaseInsensitive)
+                ? QStringLiteral("Gram уже запущен (посмотрите в области уведомлений и в «Диспетчере задач») или ещё не закрылся после прошлого раза. Закройте его и откройте Gram снова.")
+                : "Не удалось запустить Telegram: " + m);
+        }
     });
     applyProxy(savedProxy());
 }
