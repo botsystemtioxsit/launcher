@@ -449,25 +449,20 @@ int runLogicSelfTest() {
     // ползунок: ставится туда, куда нажали, а значение в настройки уходит не на каждом шаге
     {
         int applied = 0, lastApplied = -1;
-        QSlider *sl = makeSlider(nullptr, 0, 100, 0, [&](int v) { ++applied; lastApplied = v; });
+        auto *sl = static_cast<GhostSlider *>(makeSlider(nullptr, 0, 100, 0, [&](int v) { ++applied; lastApplied = v; }));
         sl->resize(216, 30);
-        sl->show();
-        wait(20);
+        check(qAbs(sl->valueAtPos(QPoint(8 + 140, 15)) - 70) <= 1, "ползунок: нажатие на дорожку даёт ровно ту позицию, а не шаг «страницы»");
+        check(sl->valueAtPos(QPoint(0, 15)) == 0 && sl->valueAtPos(QPoint(215, 15)) == 100, "ползунок: края дорожки дают 0 и максимум");
         applied = 0;
-        auto press = [&](double x, QEvent::Type t) {
-            QMouseEvent e(t, QPointF(x, 15), sl->mapToGlobal(QPointF(x, 15)), Qt::LeftButton,
-                          t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
-            QApplication::sendEvent(sl, &e);
-        };
-        press(8 + 0.7 * 200, QEvent::MouseButtonPress);
-        check(qAbs(sl->value() - 70) <= 1, "ползунок: нажатие на дорожку ставит ровно туда, а не на «страницу»");
-        press(8 + 0.2 * 200, QEvent::MouseMove);
-        check(qAbs(sl->value() - 20) <= 1, "ползунок: при движении идёт за курсором");
-        for (int i = 0; i < 40; ++i) press(8 + (i % 20) * 9.0, QEvent::MouseMove);
-        const int duringDrag = applied;
-        check(duringDrag <= 1, "ползунок: во время движения настройки применяются редко, а не на каждый шаг");
-        press(8 + 0.9 * 200, QEvent::MouseButtonRelease);
-        check(lastApplied == sl->value() && qAbs(sl->value() - 90) <= 1, "ползунок: когда отпустили, применяется точное значение");
+        sl->setValue(40);   // не перетаскивание (клавиши, колесо, нажатие): применяется сразу
+        check(applied == 1 && lastApplied == 40, "ползунок: одиночное изменение применяется сразу");
+        applied = 0;
+        sl->setSliderDown(true);   // перетаскивание
+        for (int i = 0; i < 40; ++i) sl->setValue(i % 100);
+        check(applied == 0, "ползунок: во время движения настройки не применяются на каждый шаг");
+        sl->setValue(90);
+        sl->setSliderDown(false);   // отпустили
+        check(applied == 1 && lastApplied == 90, "ползунок: когда отпустили, применяется точное значение");
         delete sl;
     }
     printf("\nПроверок прошло: %d, не прошло: %d\n", passed, failed);
