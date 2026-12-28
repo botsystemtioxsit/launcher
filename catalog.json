@@ -86,18 +86,6 @@
       "setup": "phonecast/install.sh"
     },
     {
-      "id": "phonecast-windows",
-      "name": "Phonecast",
-      "desc": "Экран Android-телефона на компьютере с Windows по USB, с управлением мышью и клавиатурой и играми. Распакуйте архив и запустите «Установить.cmd»: программа появится в меню «Пуск» (adb внутри, права администратора не нужны).",
-      "platform": "Windows",
-      "repo": "Remote",
-      "tag": "latest",
-      "asset": "phonecast-windows.zip",
-      "os": [
-        "windows"
-      ]
-    },
-    {
       "id": "tab-unloader",
       "kind": "extension",
       "name": "Tab Unloader",
@@ -279,6 +267,19 @@
         "asset": "GhostShellGram-windows-x64.zip",
         "exe": "GhostShellGram.exe",
         "name": "Ghost Shell Gram"
+      }
+    },
+    {
+      "id": "phonecast-windows",
+      "category": "net",
+      "name": "Phonecast",
+      "desc": "Экран Android-телефона на компьютере по USB-кабелю: мышь и клавиатура вместо пальца, звук, раскладки клавиш для игр. Внутри уже есть adb, ничего ставить не нужно: включите на телефоне «Отладку по USB» и подключите кабель.",
+      "desktop": {
+        "repo": "Remote",
+        "tag": "latest",
+        "asset": "phonecast-windows.zip",
+        "exe": "Phonecast.exe",
+        "name": "Phonecast"
       }
     }
   ],
