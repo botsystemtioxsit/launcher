@@ -7,6 +7,7 @@
 #include "sheet.h"
 #include "notifyhub.h"
 #include <QDrag>
+#include <QElapsedTimer>
 #include <QMimeData>
 #include <QScreen>
 #include "dialogs.h"
@@ -69,12 +70,7 @@ protected:
     void paintEvent(QPaintEvent *e) override {
         {
             QPainter p(this);
-            p.setRenderHint(QPainter::Antialiasing);
-            QPainterPath path;
-            path.addRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Theme::rad(32), Theme::rad(32));
-            p.setClipPath(path);
-            Theme::paintWall(p, rect());
-            Theme::paintPattern(p, rect());
+            Theme::paintWallPanel(p, rect(), Theme::rad(32), devicePixelRatioF());
         }
         QFrame::paintEvent(e);
     }
@@ -1127,13 +1123,33 @@ void MainWindow::applyLook() {
 }
 
 // Кнопки шапки: «Прочитано» (когда само не отмечается), цвет значка заметки.
+// Первый вызов выполняется сразу, а частые следующие (приходят пачкой при каждом обновлении чатов) склеиваются в один через 200 мс
 void MainWindow::refreshExtras() {
+    if (!extrasTimer_) {
+        extrasTimer_ = new QTimer(this);
+        extrasTimer_->setSingleShot(true);
+        connect(extrasTimer_, &QTimer::timeout, this, [this] { extrasLast_.restart(); refreshExtrasNow(); });
+    }
+    if (!extrasLast_.isValid() || extrasLast_.elapsed() > 200) {
+        if (extrasTimer_->isActive()) extrasTimer_->stop();
+        extrasLast_.restart();
+        refreshExtrasNow();
+        return;
+    }
+    if (!extrasTimer_->isActive()) extrasTimer_->start(200);
+}
+
+void MainWindow::refreshExtrasNow() {
     const bool inChat = s_->currentChat() != 0;
     readBtn_->setVisible(inChat && !Prefs::i().autoRead() && s_->unreadHere() > 0);
-    noteBtn_->setProperty("on", inChat && Prefs::i().hasNote(s_->currentChat()));
-    noteBtn_->style()->unpolish(noteBtn_);
-    noteBtn_->style()->polish(noteBtn_);
-    refreshButtonIcons();
+    const bool noteOn = inChat && Prefs::i().hasNote(s_->currentChat());
+    if (noteBtn_->property("on").toBool() != noteOn || !noteBtn_->property("on").isValid()) {
+        noteBtn_->setProperty("on", noteOn);
+        noteBtn_->style()->unpolish(noteBtn_);          // перечитывание таблицы стилей дорогое — только когда состояние кнопки правда поменялось
+        noteBtn_->style()->polish(noteBtn_);
+    }
+    const QString sig = QString("%1|%2|%3|%4|%5|%6|%7").arg(Theme::muted().name(), Theme::accent().name(), Theme::text().name(), Theme::onAccent().name()).arg(Prefs::i().ghost()).arg(noteOn).arg(Prefs::i().light());
+    if (sig != iconSig_) { iconSig_ = sig; refreshButtonIcons(); }
     static_cast<SelfAvatar *>(selfBtn_)->setIdentity(s_->userName(s_->myId()), s_->myId(), s_->userPhoto(s_->myId()));
     if (mobSelf_) static_cast<MobAvatar *>(mobSelf_)->setIdentity(s_->userName(s_->myId()), s_->myId(), s_->userPhoto(s_->myId()));
     updateCallLabel();
@@ -1590,6 +1606,76 @@ void MainWindow::newChatMenu(QWidget *anchor) {
 
 // ---------------------------------------------------------------------------
 // Проверка вида: нажимаем кнопки и снимаем окно (на «подставном» Telegram).
+
+// Замер скорости рисования (ключ --bench): сколько миллисекунд уходит на кадр на экране списка чатов и в переписке.
+// На телефоне процессор в 3–8 раз медленнее, чем на компьютере, поэтому смотреть надо на отношение между строками, а не на число.
+void MainWindow::runBench() {
+    auto *step = new int(0);
+    auto *t = new QTimer(this);
+    t->setInterval(900);
+    auto frames = [this](const char *name, int n, const std::function<void(int)> &each) {
+        QElapsedTimer tm;
+        double total = 0, worst = 0;
+        for (int i = 0; i < n; ++i) {
+            each(i);
+            tm.start();
+            const QImage img = grab().toImage();
+            const double ms = tm.nsecsElapsed() / 1e6;
+            total += ms;
+            worst = qMax(worst, ms);
+            Q_UNUSED(img);
+        }
+        printf("bench %-34s среднее %6.2f мс, худший %6.2f мс\n", name, total / n, worst);
+        fflush(stdout);
+    };
+    connect(t, &QTimer::timeout, this, [=] {
+        switch ((*step)++) {
+        case 0: Prefs::i().setRound(100); Prefs::i().setWall("ghost"); Prefs::i().setWallDim(0); Prefs::i().setWallBlur(0); login_->phone->setText("+7 900 123 45 67"); login_->phoneBtn->click(); break;
+        case 1: login_->code->setText("00000"); login_->codeBtn->click(); break;
+        case 2: login_->code->setText("11111"); login_->codeBtn->click(); break;
+        case 3: login_->pass->setText("pass"); login_->passBtn->click(); break;
+        case 4:
+            if (!qEnvironmentVariableIsSet("GSG_BENCH_SHORT")) frames("список чатов", 20, [](int) {});
+            openRow(0);
+            break;
+        case 5:
+            printf("bench видно: список=%d переписка=%d окно=%dx%d\n", phoneList_ ? phoneList_->isVisible() : -1, msgView_ ? msgView_->isVisible() : -1, width(), height());
+            frames("переписка: база", 20, [](int) {});
+            msgView_->hide();
+            frames("переписка: без списка сообщений", 20, [](int) {});
+            msgView_->show();
+            {
+                const QString css = qApp->styleSheet();
+                qApp->setStyleSheet("");
+                frames("переписка: без таблицы стилей", 20, [](int) {});
+                qApp->setStyleSheet(css);
+            }
+            if (qEnvironmentVariableIsSet("GSG_BENCH_SHORT")) {          // для профилировщика: только переписка, много кадров
+                frames("переписка (прокрутка)", 60, [this](int i) {
+                    auto *sb = msgView_->verticalScrollBar();
+                    sb->setValue(sb->minimum() + (sb->maximum() - sb->minimum()) * (i % 15) / 15);
+                });
+                QCoreApplication::quit();
+                break;
+            }
+            frames("переписка (стоит)", 20, [](int) {});
+            frames("переписка (прокрутка)", 30, [this](int i) {
+                auto *sb = msgView_->verticalScrollBar();
+                sb->setValue(sb->minimum() + (sb->maximum() - sb->minimum()) * (i % 15) / 15);
+            });
+            for (const char *w : {"ghost", "night", "dusk", "grad:#3A1A78,#FF6B9D"}) {
+                for (const char *pat : {"none", "ghosts", "stars", "hearts", "grid"}) {
+                    Prefs::i().setWall(w); Prefs::i().setPattern(pat);
+                    const QString nm = QString("фон %1 + узор %2").arg(w, pat);
+                    frames(qPrintable(nm), 10, [](int) {});
+                }
+            }
+            QCoreApplication::quit();
+            break;
+        }
+    });
+    t->start();
+}
 
 void MainWindow::runShots(const QString &dir) {
     auto *step = new int(0);

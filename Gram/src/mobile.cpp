@@ -25,9 +25,17 @@ public:
             QApplication::sendEvent(area_->viewport(), &ev);
         });
         frame_.setInterval(16);
-        connect(&frame_, &QTimer::timeout, this, [this] { if (area_ && area_->window()) area_->window()->update(); });
+        // Покадрово перерисовываем только саму прокручиваемую область (а не всё окно с шапкой и полем ввода: раньше это было ×3 по времени и не оставляло
+        // процессору места на нажатия) и только если она действительно сдвинулась
+        connect(&frame_, &QTimer::timeout, this, [this] {
+            if (!area_) return;
+            const int v = area_->verticalScrollBar()->value(), h = area_->horizontalScrollBar()->value();
+            if (v == lastV_ && h == lastH_) return;
+            lastV_ = v; lastH_ = h;
+            area_->viewport()->update();
+        });
         connect(sc, &QScroller::stateChanged, this, [this](QScroller::State s) {
-            if (s == QScroller::Dragging || s == QScroller::Scrolling) frame_.start(); else frame_.stop();      // покадрово целым окном, пока палец тянет или список едет
+            if (s == QScroller::Dragging || s == QScroller::Scrolling) { lastV_ = lastH_ = -1; frame_.start(); } else frame_.stop();      // покадрово целым окном, пока палец тянет или список едет
             if (s != QScroller::Pressed) timer_.stop();
             // прокрутка кончилась — перерисовываем окно целиком: так исчезает любой «след» от частичного обновления (рваные строки на некоторых телефонах)
             if (s == QScroller::Inactive && area_) QTimer::singleShot(40, area_, [a = area_] { if (a && a->window()) a->window()->update(); });
@@ -46,6 +54,7 @@ private:
     QScroller *sc_;
     QPoint pos_;
     QTimer timer_, frame_;
+    int lastV_ = -1, lastH_ = -1;
 };
 
 // Выпадающий список (QComboBox) на телефоне: его всплывающее окно «сдвигает» нажатия, как и меню. Вместо него — панель внутри окна.

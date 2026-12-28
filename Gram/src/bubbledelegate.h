@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include "models.h"
 #include <QListView>
 #include <QStyledItemDelegate>
@@ -19,6 +20,9 @@ private:
     bool group_;
     struct Layout { int dayH; int w; int h; int textH; int imgW; int imgH; int senderH; QRect text; };
     Layout layoutFor(const QStyleOptionViewItem &opt, const QModelIndex &idx) const;
+    // Раскладка пузыря (перенос строк, размеры) считается один раз на сообщение и ширину: раньше — заново в каждом кадре прокрутки и для sizeHint, и для paint, и для линий ответов
+    mutable QHash<quint64, Layout> layouts_;
+    int epoch_ = 0;     // растёт при смене любых настроек вида: готовые раскладки и картинки пузырей устаревают
 };
 
 // Переписка: поверх обычного списка рисуются красные линии «ответ на сообщение» (ветка, как в обсуждениях).
