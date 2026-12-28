@@ -25,6 +25,12 @@ def parse_chat_ref(text):
     raise ValueError(f'Не понимаю ссылку «{text}». Нужна ссылка t.me/…, @имя или номер вида -100…')
 
 
+def invite_hash(text):
+    """Из t.me/+HASH или t.me/joinchat/HASH достаёт HASH; иначе None."""
+    m = re.search(r'(?:t\.me|telegram\.me)/(?:\+|joinchat/)([\w-]+)', str(text))
+    return m.group(1) if m else None
+
+
 def _dur(msg):
     try:
         return int(getattr(msg.file, 'duration', 0) or 0)
@@ -44,9 +50,28 @@ class TgApi:
     # ---- адресаты ----
     async def resolve(self, ref):
         r = parse_chat_ref(ref)
-        if isinstance(r, str) and (r.startswith('http') and ('+' in r or 'joinchat' in r)):
-            raise ValueError('Ссылка-приглашение (t.me/+…) не подходит: нужна обычная ссылка, @имя или номер чата.')
+        h = invite_hash(r) if isinstance(r, str) else None
+        if h:
+            return await self._resolve_invite(h)
         return await self.c.get_entity(r)
+
+    async def _resolve_invite(self, h):
+        """Ссылка-приглашение t.me/+… : спрашиваем Telegram, что это за чат.
+        Работает, если наш аккаунт уже состоит в нём. Сами никуда не вступаем."""
+        from telethon import errors
+        from telethon.tl import functions, types
+        try:
+            res = await self.c(functions.messages.CheckChatInviteRequest(hash=h))
+        except (errors.InviteHashExpiredError, errors.InviteHashInvalidError):
+            raise ValueError('Ссылка-приглашение не действует (отозвана или устарела). '
+                             'Возьмите свежую ссылку или вставьте @имя / ссылку на сообщение t.me/c/…')
+        except errors.InviteHashEmptyError:
+            raise ValueError('Ссылка-приглашение неполная: скопируйте её целиком.')
+        chat = getattr(res, 'chat', None)
+        if isinstance(res, (types.ChatInviteAlready, types.ChatInvitePeek)) and chat is not None:
+            return chat
+        raise ValueError('Аккаунт не состоит в этом чате (канале). Сначала вступите в него этим же аккаунтом '
+                         'по ссылке, потом нажмите «Запустить» ещё раз.')
 
     # ---- звонок ----
     async def get_call(self, ent):
