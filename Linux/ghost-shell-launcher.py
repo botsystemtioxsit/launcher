@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.85.0"
+VERSION = "1.85.1"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -328,9 +328,34 @@ def parse_release_tags(atom, limit=12):
     return out
 
 
-def release_tags(repo):
-    """Какие версии программы есть на GitHub. Лента releases.atom отдаётся без лимита запросов (у API он 60 в час)."""
-    return parse_release_tags(http_get("%s/%s/releases.atom" % (GITHUB, repo)).decode("utf-8", "replace"))
+def release_tags(repo, pages=10):
+    """Какие версии программы есть на GitHub. Лента releases.atom отдаётся без лимита запросов (у API он 60 в час), но по 10 выпусков
+    на страницу — берём до `pages` страниц (?page=N), пока появляются новые названия. Если лента страниц не даёт — один запрос к API
+    (только по нажатию «Выбрать версию»)."""
+    tags = []
+    for n in range(1, pages + 1):
+        try:
+            text = http_get("%s/%s/releases.atom?page=%d" % (GITHUB, repo, n)).decode("utf-8", "replace")
+        except Exception:
+            if n == 1:
+                raise
+            break
+        new = [t for t in parse_release_tags(text, limit=100) if t not in tags]
+        if not new and not re.search(r"/releases/tag/", text):
+            break  # страницы кончились
+        tags += new
+        if not new:
+            break  # страница ничего нового не принесла (лента страниц не даёт)
+    if len(tags) <= 10:
+        try:
+            data = json.loads(http_get("%s/repos/%s/releases?per_page=100" % (API, repo)).decode("utf-8", "replace"))
+            via = [str(r.get("tag_name", "")) for r in data if isinstance(r, dict)]
+            via = [t for t in via if TAG_RE.fullmatch(t)]
+            if len(via) > len(tags):
+                tags = list(dict.fromkeys(via))
+        except Exception:
+            pass
+    return tags
 
 
 def find_release_for(repo, name_re, tag=None):

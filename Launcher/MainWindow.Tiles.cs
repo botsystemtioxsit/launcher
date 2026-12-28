@@ -208,11 +208,11 @@ public partial class MainWindow
         win.Show();
         try
         {
-            var all = await Versions.Tags(def.NativeRepo);
-            // у программ из общего релиза лаунчера версии — это выпуски вида v1.80.1; у остальных выпуск один, с постоянным названием
+            // у программ из общего релиза лаунчера версии — выпуски вида v1.80.1; у остальных выпуск один, с постоянным названием (gram-latest и т. п.):
+            // его в ленте искать не нужно — она показывает только свежие выпуски, и «вечный» из неё выпадает
             var tags = def.NativeTag == "latest"
-                ? all.Where(t => Regex.IsMatch(t, @"^v?\d+(\.\d+)+$")).Take(12).ToList()
-                : all.Where(t => t == def.NativeTag).ToList();
+                ? (await Versions.Tags(def.NativeRepo)).Where(t => Regex.IsMatch(t, @"^v?\d+(\.\d+)+$")).Take(80).ToList()
+                : new List<string> { def.NativeTag };
             if (tags.Count == 0) { status.Text = "Список выпусков не получен: нет связи с GitHub или выпусков пока нет."; return; }
             for (var n = 0; n < tags.Count; n++)
             {
