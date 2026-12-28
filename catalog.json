@@ -281,6 +281,18 @@
         "exe": "Phonecast.exe",
         "name": "Phonecast"
       }
+    },
+    {
+      "id": "ghost-recorder",
+      "category": "net",
+      "name": "Ghost Shell Recorder",
+      "desc": "Запись видеочата Telegram: войдите в аккаунт, вставьте скрипт и нажмите «Запустить». Программа включает запись Telegram, раз в отрезок (по умолчанию 3 часа, по мировому времени) выключает её и выкладывает файл в ваш канал с датой и временем. Работает, пока компьютер включён и программа открыта.",
+      "desktop": {
+        "repo": "launcher",
+        "tag": "ghost-recorder-latest",
+        "asset": "GhostShellRecorder.exe",
+        "name": "Ghost Shell Recorder"
+      }
     }
   ],
   "browserPlugins": [
