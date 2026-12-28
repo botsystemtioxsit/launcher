@@ -69,6 +69,23 @@ QSize TabStrip::tabSizeHint(int index) const {
     return s;
 }
 
+// «+» как в браузере: стоит сразу за последней вкладкой, место под неё добавлено к ширине полосы
+QRect TabStrip::plusRect() const {
+    const int n = count();
+    const int x = n > 0 ? tabRect(n - 1).right() + 8 : 8;
+    return QRect(x, (height() - 26) / 2, 26, 26);
+}
+QSize TabStrip::sizeHint() const {
+    QSize s = QTabBar::sizeHint();
+    s.setWidth(s.width() + 44);
+    return s;
+}
+QSize TabStrip::minimumSizeHint() const {
+    QSize s = QTabBar::minimumSizeHint();
+    s.setWidth(s.width() + 44);
+    return s;
+}
+
 void TabStrip::addCloseButton(int index) {
     auto *b = new QToolButton;
     b->setObjectName("tabClose");
@@ -112,6 +129,11 @@ int TabStrip::indexOfPage(QWidget *w) const {
 }
 
 void TabStrip::mousePressEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton && plusRect().contains(e->pos())) {
+        pressed_ = false;
+        emit newTabRequested(e->globalPosition().toPoint());
+        return;
+    }
     pressed_ = e->button() == Qt::LeftButton;
     if (e->button() == Qt::MiddleButton) {
         const int i = tabAt(e->pos());
@@ -121,6 +143,7 @@ void TabStrip::mousePressEvent(QMouseEvent *e) {
 }
 
 void TabStrip::leaveEvent(QEvent *e) {
+    if (plusHover_) { plusHover_ = false; update(); }
     if (hover_ != -1) { hover_ = -1; update(); }
     QTabBar::leaveEvent(e);
 }
@@ -182,9 +205,20 @@ void TabStrip::paintEvent(QPaintEvent *) {
         p.drawPath(path);
         drawContent(cur, r, true);
     }
+    {   // «+» — новая вкладка
+        const QRect pr = plusRect();
+        if (plusHover_) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, 30));
+            p.drawRoundedRect(QRectF(pr), Theme::rad(8), Theme::rad(8));
+        }
+        p.drawPixmap(pr.center().x() - 8, pr.center().y() - 8, Icons::pixmap("plus", 16, plusHover_ ? Theme::text() : Theme::muted()));
+    }
 }
 
 void TabStrip::mouseMoveEvent(QMouseEvent *e) {
+    const bool ph = plusRect().contains(e->pos());
+    if (ph != plusHover_) { plusHover_ = ph; setCursor(ph ? Qt::PointingHandCursor : Qt::ArrowCursor); setToolTip(ph ? "Новая вкладка" : QString()); update(); }
     const int h = tabAt(e->pos());
     if (h != hover_) { hover_ = h; update(); }
     const int i = currentIndex();

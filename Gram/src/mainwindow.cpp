@@ -241,6 +241,7 @@ MainWindow::MainWindow(Session *session, const QString &startError) : s_(session
         connect(tabs_, &TabStrip::closeRequested, this, [this](int i) { closeTabAt(i); });
         connect(tabs_, &TabStrip::tearOff, this, [this](int i, const QPoint &p) { tearOffTab(i, p); });
         connect(tabs_, &TabStrip::chatDropped, this, [this](qint64 id) { openChatTab(id); });
+        connect(tabs_, &TabStrip::newTabRequested, this, &MainWindow::newTabMenu);
         connect(root_, &QStackedWidget::currentChanged, this, [this] { if (!mobile_) tabs_->setVisible(root_->currentWidget() == chatsPage_); });
     }
     login_ = new LoginWidget;
@@ -1026,6 +1027,31 @@ void MainWindow::openChatTab(qint64 chatId) {
     int i = tabs_->indexOfChat(chatId);
     if (i < 0) i = tabs_->addChatTab(chatId, c->title);
     tabs_->setCurrentIndex(i);
+}
+
+// «+» как в браузере: что открыть в новой вкладке. Самые свежие чаты — одним нажатием; ещё второй аккаунт и настройки.
+void MainWindow::newTabMenu(const QPoint &global) {
+    QMenu menu;
+    const QVector<ChatInfo> snap = s_->chats.snapshot();
+    QVector<qint64> ids;
+    int shown = 0;
+    for (const ChatInfo &c : snap) {
+        if (c.id <= 0 && c.title.isEmpty()) continue;
+        if (tabs_->indexOfChat(c.id) >= 0) continue;                    // уже во вкладке
+        QAction *a = menu.addAction(Icons::icon("chat", 16, Theme::muted()), QFontMetrics(menu.font()).elidedText(c.title.isEmpty() ? QStringLiteral("Чат") : c.title, Qt::ElideRight, 260));
+        a->setData(qlonglong(c.id));
+        if (++shown >= 10) break;
+    }
+    if (shown == 0) menu.addAction("Чатов пока нет")->setEnabled(false);
+    menu.addSeparator();
+    QAction *acc = menu.addAction(Icons::icon("user", 16, Theme::muted()), "Другой аккаунт…");
+    QAction *set = menu.addAction(Icons::icon("gear", 16, Theme::muted()), "Настройки");
+    QAction *pick = popup(menu, global);
+    if (!pick) return;
+    if (pick == acc) { newAccount(); return; }
+    if (pick == set) { openSettings(); return; }
+    const qint64 id = pick->data().toLongLong();
+    if (id) openChatTab(id);
 }
 
 void MainWindow::closeTabAt(int i) {

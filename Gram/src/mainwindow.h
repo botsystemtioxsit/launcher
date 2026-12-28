@@ -53,6 +53,7 @@ private:
     QStackedWidget *pages_ = nullptr;           // 0 — главный экран, дальше окна из вкладок
     void openInTab(QWidget *w, const QString &title);
     void openChatTab(qint64 chatId);
+    void newTabMenu(const QPoint &global);       // «+» на полосе вкладок: чат во вкладке, чужой аккаунт, настройки
     void closeTabAt(int i);
     void tearOffTab(int i, const QPoint &globalPos);
     void syncTabToChat(qint64 chatId);
