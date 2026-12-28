@@ -6,7 +6,7 @@ import unittest
 import fakes  # noqa: F401  (путь к пакету)
 from telethon.tl import functions, types
 
-from ghostrec.api import TgApi
+from ghostrec.api import TgApi, invite_hash, parse_chat_ref
 
 
 class Client:
@@ -16,6 +16,8 @@ class Client:
         self.recording = recording
         self.discarded = discarded
         self.handlers = []
+        self.invite_result = None
+        self.invite_error = None
 
     async def __call__(self, req):
         self.calls.append(req)
@@ -31,6 +33,10 @@ class Client:
             gc.record_video_active = False
             gc.record_start_date = datetime.datetime.fromtimestamp(1_800_000_123, datetime.timezone.utc) if self.recording else None
             return _Wrap2(gc)
+        if isinstance(req, functions.messages.CheckChatInviteRequest):
+            if self.invite_error:
+                raise self.invite_error
+            return self.invite_result
         return None
 
     def add_event_handler(self, *a, **k):
@@ -85,6 +91,39 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(isinstance(a, functions.phone.ToggleGroupCallRecordRequest) and a.start and a.video is False)
         self.assertEqual((a.call.id, a.call.access_hash, a.title), (11, 22, 'Т'))
         self.assertFalse(b.start)
+
+    def test_invite_hash_parsing(self):
+        self.assertEqual(invite_hash('https://t.me/+84xCiT62xuQyN2Zi'), '84xCiT62xuQyN2Zi')
+        self.assertEqual(invite_hash('t.me/joinchat/AbC-d_1'), 'AbC-d_1')
+        self.assertIsNone(invite_hash('https://t.me/opg_vibe_zone_chat'))
+        self.assertIsNone(invite_hash('-1001234567890'))
+        self.assertTrue(parse_chat_ref('https://t.me/+84xCiT62xuQyN2Zi').startswith('https://'))
+
+    def test_invite_link_of_joined_chat_is_resolved(self):
+        c = Client()
+        ch = channel()
+        c.invite_result = types.ChatInviteAlready(chat=ch)
+        got = run(TgApi(c).resolve('https://t.me/+84xCiT62xuQyN2Zi'))
+        self.assertIs(got, ch)
+        req = c.calls[-1]
+        self.assertIsInstance(req, functions.messages.CheckChatInviteRequest)
+        self.assertEqual(req.hash, '84xCiT62xuQyN2Zi')
+
+    def test_invite_link_not_joined_gives_plain_message_and_never_joins(self):
+        c = Client()
+        c.invite_result = types.ChatInvite.__new__(types.ChatInvite)
+        with self.assertRaises(ValueError) as e:
+            run(TgApi(c).resolve('t.me/+AAAAAAAAAAAA'))
+        self.assertIn('не состоит', str(e.exception))
+        self.assertFalse(any(isinstance(x, functions.messages.ImportChatInviteRequest) for x in c.calls))
+
+    def test_invite_link_expired_gives_plain_message(self):
+        from telethon import errors
+        c = Client()
+        c.invite_error = errors.InviteHashExpiredError(request=None)
+        with self.assertRaises(ValueError) as e:
+            run(TgApi(c).resolve('https://t.me/+AAAAAAAAAAAA'))
+        self.assertIn('не действует', str(e.exception))
 
     def test_watch_registers_two_handlers(self):
         c = Client()
