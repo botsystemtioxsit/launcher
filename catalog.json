@@ -86,6 +86,18 @@
       "setup": "phonecast/install.sh"
     },
     {
+      "id": "phonecast-windows",
+      "name": "Phonecast",
+      "desc": "Экран Android-телефона на компьютере с Windows по USB, с управлением мышью и клавиатурой и играми. Распакуйте архив и запустите «Установить.cmd»: программа появится в меню «Пуск» (adb внутри, права администратора не нужны).",
+      "platform": "Windows",
+      "repo": "Remote",
+      "tag": "latest",
+      "asset": "phonecast-windows.zip",
+      "os": [
+        "windows"
+      ]
+    },
+    {
       "id": "tab-unloader",
       "kind": "extension",
       "name": "Tab Unloader",
