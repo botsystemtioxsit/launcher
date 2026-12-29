@@ -1,6 +1,7 @@
 """Окно: вход по api_id/api_hash и коду, поле для скрипта (JSON), кнопки «Запустить» / «Остановить»."""
 import asyncio
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -99,6 +100,12 @@ class App(tk.Tk):
 
         lb = ttk.LabelFrame(self, text='Журнал')
         lb.pack(fill='both', expand=True, **pad)
+        jb = ttk.Frame(lb)
+        jb.pack(side='bottom', fill='x', padx=8, pady=(0, 8))
+        ttk.Button(jb, text='Сохранить весь журнал…', command=self._save_journal).pack(side='left')
+        ttk.Button(jb, text='Скопировать', command=self._copy_journal).pack(side='left', padx=8)
+        ttk.Button(jb, text='Открыть папку', command=self._open_journal_dir).pack(side='left')
+        ttk.Label(jb, text='В файле — весь журнал с датами.', foreground=MUTED).pack(side='left', padx=12)
         self.t_log = tk.Text(lb, height=10, bg=PANEL, fg=FG, relief='flat', wrap='word', state='disabled',
                              font=('Segoe UI', 9) if self._has_font('Segoe UI') else ('DejaVu Sans', 9))
         sc = ttk.Scrollbar(lb, command=self.t_log.yview)
@@ -115,6 +122,7 @@ class App(tk.Tk):
 
     # ---------- журнал и потоки ----------
     def log(self, text):
+        store.append_journal(time.strftime('%Y-%m-%d %H:%M:%S ') + text)      # в файл — сразу и с датой (из любого потока)
         self.q.put(('log', text))
 
     def _pump(self):
@@ -134,6 +142,40 @@ class App(tk.Tk):
         except queue.Empty:
             pass
         self.after(200, self._pump)
+
+    def _save_journal(self):
+        from tkinter import filedialog
+        text = store.read_journal() or 'Журнал пока пуст.\n'
+        name = time.strftime('ghost-recorder-journal-%Y%m%d-%H%M.txt')
+        path = filedialog.asksaveasfilename(parent=self, title='Сохранить журнал', initialfile=name,
+                                            defaultextension='.txt', filetypes=[('Текст', '*.txt'), ('Все файлы', '*.*')])
+        if not path:
+            return
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(f'Ghost Shell Recorder {VERSION}\n{text}')
+            self.log(f'Журнал сохранён: {path}')
+        except Exception as ex:
+            self._show_err(ex)
+
+    def _copy_journal(self):
+        self.clipboard_clear()
+        self.clipboard_append(store.read_journal() or self.t_log.get('1.0', 'end'))
+        self.log('Журнал скопирован в буфер обмена — вставьте его туда, куда нужно (Ctrl+V).')
+
+    def _open_journal_dir(self):
+        import os
+        import subprocess
+        import sys
+        d = store.base_dir()
+        os.makedirs(d, exist_ok=True)
+        try:
+            if sys.platform == 'win32':
+                os.startfile(d)                                                     # noqa: S606
+            else:
+                subprocess.Popen(['xdg-open', d])
+        except Exception as ex:
+            self._show_err(ex)
 
     def _bg(self, coro, ok=None, err=None):
         fut = asyncio.run_coroutine_threadsafe(coro, self.loop)
@@ -211,6 +253,7 @@ class App(tk.Tk):
             self._show_err(script.ScriptError('Сначала войдите в аккаунт Telegram (блок «Вход»).'))
             return
         store.save_script(text)
+        self.log(f'Запуск. Ghost Shell Recorder {VERSION}, Python {sys.version.split()[0]}, {sys.platform}.')
         from .session import run_scripts
         self.running = True
         self.b_run.state(['disabled'])
