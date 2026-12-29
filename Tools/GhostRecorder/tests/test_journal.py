@@ -35,7 +35,10 @@ class JournalTest(unittest.TestCase):
         self.assertIn('строка-039', store.read_journal())
 
     def test_log_write_never_raises(self):
-        os.environ['GSR_DIR'] = '/proc/nonexistent/x'
+        blocker = os.path.join(self.d, 'файл')           # «папка» внутри обычного файла создаться не может ни на Windows, ни на Linux
+        with open(blocker, 'w') as f:
+            f.write('x')
+        os.environ['GSR_DIR'] = os.path.join(blocker, 'sub')
         store.append_journal('не должно падать')
         self.assertEqual(store.read_journal(), '')
 
