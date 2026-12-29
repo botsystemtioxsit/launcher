@@ -12,7 +12,9 @@ class Joiner:
         self.t = None
         self.joined = False
         self.last_try = 0
-        self.fails = 0
+        self.fails = 0                     # подряд неудачных заходов
+        self.flaps = 0                     # сколько раз подряд зашёл и почти сразу выпал
+        self.joined_at = 0
         self._last = None
 
     def _silence(self):
@@ -48,17 +50,28 @@ class Joiner:
             await self.t.start()
         return self.t
 
+    @staticmethod
+    async def _alive(t, chat):
+        """Проверка «аккаунт ещё в звонке»: в py-tgcalls 3.x метод называется `time` (в 2.x был `played_time`)."""
+        fn = getattr(t, 'time', None) or getattr(t, 'played_time')
+        await fn(chat)
+
     async def ensure(self, entity):
         self._last = self.peer_id(entity)
         now = time.time()
         if self.joined:
             try:
-                await (await self._tgc()).played_time(self.peer_id(entity))
+                await self._alive(await self._tgc(), self.peer_id(entity))
+                if self.flaps and now - self.joined_at > 300:
+                    self.flaps = 0                 # продержался 5 минут — всё в порядке
                 return
-            except Exception:
+            except Exception as ex:
                 self.joined = False
-                self.log('Аккаунт выпал из видеочата — захожу снова.')
-        wait = min(60 * (self.fails + 1), 600)
+                up = int(now - self.joined_at)
+                self.log(f'Аккаунт выпал из видеочата (был там {up} с): {type(ex).__name__}: {ex} — захожу снова.')
+                if up < 120:                       # зашёл и сразу выпал — не долбим заход каждую минуту
+                    self.flaps += 1
+        wait = min(60 * (self.fails + self.flaps + 1), 600)
         if now - self.last_try < wait:
             return
         self.last_try = now
@@ -66,7 +79,7 @@ class Joiner:
             from pytgcalls.types import GroupCallConfig
             t = await self._tgc()
             await t.play(self.peer_id(entity), self._stream(), GroupCallConfig(auto_start=False))
-            self.joined, self.fails = True, 0
+            self.joined, self.joined_at, self.fails = True, time.time(), 0
             self.log('Аккаунт в видеочате.')
         except Exception as ex:
             self.fails += 1

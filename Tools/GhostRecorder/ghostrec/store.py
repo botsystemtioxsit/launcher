@@ -54,3 +54,36 @@ def load_script(default=''):
 
 def save_script(text):
     _write(os.path.join(base_dir(), 'script.json'), text)
+
+
+# ---------- журнал в файле (в окне видны последние строки, а в файле — всё) ----------
+_LOG_MAX = 5 * 1024 * 1024
+
+
+def journal_path():
+    return os.path.join(base_dir(), 'journal.txt')
+
+
+def append_journal(line):
+    """Дописывает строку (с датой) в journal.txt; когда файл вырос до 5 МБ — старый уходит в journal.old.txt."""
+    try:
+        path = journal_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.isfile(path) and os.path.getsize(path) > _LOG_MAX:
+            os.replace(path, os.path.join(os.path.dirname(path), 'journal.old.txt'))
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass
+
+
+def read_journal():
+    """Весь журнал: прошлый файл и текущий (текст), для «Сохранить журнал»."""
+    out = []
+    for name in ('journal.old.txt', 'journal.txt'):
+        try:
+            with open(os.path.join(base_dir(), name), encoding='utf-8', errors='replace') as f:
+                out.append(f.read())
+        except Exception:
+            pass
+    return ''.join(out)
