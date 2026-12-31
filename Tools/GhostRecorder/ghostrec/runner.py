@@ -3,7 +3,7 @@ import asyncio
 import collections
 import time
 
-from . import deliver, timegrid
+from . import deliver, ownrec, timegrid
 from .model import Timeline
 
 TICK = 5                 # как часто спрашиваем у Telegram, что со звонком
@@ -34,6 +34,7 @@ class Job:
         self._handlers = ()
         self.pending_ours = False
         self.storms = 0
+        self.own = None
 
     def log(self, text):
         self._log(f'[{self.cfg["chat"][:40]}] {text}')
@@ -44,7 +45,21 @@ class Job:
         self.target = await self.api.resolve(self.cfg['publish'])
         if hasattr(self.api, 'watch'):
             self._handlers = self.api.watch(self.timeline)
-        self.log(f'Работаю. Отрезок {self.cfg["segmentMinutes"]} мин по мировому времени (UTC).')
+        mode = self.cfg.get('mode', 'telegram')
+        if mode != 'telegram':
+            if self.joiner is None:
+                raise RuntimeError('Для своей записи аккаунт должен заходить в видеочат («join»: true).')
+            if not ownrec.ffmpeg_ok():
+                msg = ('Для своей записи нужен ffmpeg, а его нет в системе. Linux: sudo apt install -y ffmpeg · '
+                       'Windows: winget install ffmpeg (и перезапустите программу).')
+                if mode == 'own':
+                    raise RuntimeError(msg)
+                self.log(f'{msg} Пока работаю только с записью Telegram.')
+            else:
+                from . import store
+                self.own = ownrec.OwnRec(self.cfg, self.joiner, self.api, self.log, store.base_dir(),
+                                         clock=self.clock, sleep=self.sleep)
+        self.log(f'Работаю (режим записи: {mode}). Отрезок {self.cfg["segmentMinutes"]} мин по мировому времени (UTC).')
 
     async def run(self):
         await self.open()
@@ -67,6 +82,10 @@ class Job:
                 st = await self.api.get_call(self.entity)
                 if st is not None and st.recording:
                     await self._finish(st, int(self.clock()), unplanned=False, reason='остановка программы')
+            if self.own is not None:                         # сначала выходим из звонка — тогда файл дописан
+                await self.own.finish(int(self.clock()), unplanned=False, reason='остановка программы',
+                                      before_publish=self.joiner.leave if self.joiner else None)
+                await self.own.drain()
             if self.tasks:
                 await asyncio.wait(list(self.tasks), timeout=240)
         except Exception as ex:
@@ -91,6 +110,10 @@ class Job:
             return
         if self.joiner and self.cfg.get('join'):
             await self.joiner.ensure(self.entity)
+        if self.own is not None:
+            await self.own.tick(self.entity, self.target)
+        if self.cfg.get('mode') == 'own':
+            return                                           # запись Telegram в этом режиме не трогаем совсем
         if st.recording:
             if self.seg is None:
                 self.seg = {'start': st.record_start or now, 'ours': self.pending_ours}

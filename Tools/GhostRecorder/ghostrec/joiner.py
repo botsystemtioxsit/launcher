@@ -1,4 +1,4 @@
-"""Вход аккаунта в видеочат (тишина в микрофон). К записи отношения не имеет: ничего не включает и не выключает."""
+"""Вход аккаунта в видеочат (тишина в микрофон) и, по желанию, запись входящего звука в файл (start_record). Запись Telegram здесь не трогаем."""
 import os
 import time
 
@@ -84,6 +84,16 @@ class Joiner:
         except Exception as ex:
             self.fails += 1
             self.log(f'Не получилось зайти в видеочат: {type(ex).__name__}: {ex}')
+
+    async def start_record(self, entity, path):
+        """Начать писать входящий звук звонка в файл (py-tgcalls record + ffmpeg). Прежний файл перестаёт расти."""
+        from ntgcalls import MediaSource
+        from pytgcalls.list_to_cmd import list_to_cmd
+        from pytgcalls.types.raw import AudioParameters, AudioStream, Stream
+        from . import ownrec
+        stream = Stream(microphone=AudioStream(MediaSource.SHELL, list_to_cmd(ownrec.record_cmd(path)),
+                                               AudioParameters(ownrec.RATE, 1)), speaker=None, camera=None, screen=None)
+        await (await self._tgc()).record(self.peer_id(entity), stream)
 
     async def leave(self):
         if self.t is not None and self.joined:
