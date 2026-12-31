@@ -65,7 +65,8 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(report.is_enabled())
         report.set_enabled(False)
         self.assertFalse(report.is_enabled())
-        open(os.path.join(self.d, 'terminal.json'), 'w').write('не json')
+        with open(os.path.join(self.d, 'terminal.json'), 'w', encoding='utf-8') as f:
+            f.write('не json')
         self.assertIsNone(report.load_cfg())
         self.assertRegex(report.key_text(), r'^[0-9a-f]{16}\.')         # испорченный файл не мешает: ключ заводится заново
 
