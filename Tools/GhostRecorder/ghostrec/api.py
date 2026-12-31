@@ -126,6 +126,9 @@ class TgApi:
             if caption:
                 await self.c.send_message(target, caption)
 
+    async def send_path(self, target, path, caption):
+        await self.c.send_file(target, path, caption=caption)
+
     async def say(self, target, text):
         await self.c.send_message(target, text)
 

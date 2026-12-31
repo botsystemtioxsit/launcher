@@ -30,6 +30,7 @@ class FakeApi:
         self.saved = []                      # (id, ts, длительность, сообщение)
         self.sent = []                       # (адресат, id, подпись)
         self.said = []
+        self.sent_paths = []                 # (адресат, путь, подпись, размер) — файлы своей записи
         self.next_id = 1
         self.fail_start = None               # исключение, которое выбросит включение записи
         self.race_recording_on_start = False  # «кто-то включил запись между проверкой и нашим включением»
@@ -81,6 +82,9 @@ class FakeApi:
 
     async def send_media(self, target, item, caption):
         self.sent.append((target, item[0], caption))
+
+    async def send_path(self, target, path, caption):
+        self.sent_paths.append((target, path, caption, __import__('os').path.getsize(path)))
 
     async def say(self, target, text):
         self.said.append((target, text))

@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.86.1"
+VERSION = "1.86.2"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -2877,7 +2877,7 @@ def ca_remove():
 
 # ---------------------------------------------------------------- Ghost Shell Recorder: то же окно, что в Windows (из Tools/GhostRecorder)
 # Запись видеочата Telegram: вход по api_id/api_hash и коду, скрипт в окне, «Запустить». Живёт, пока окно открыто и компьютер не спит.
-RC_MODULES = ["__init__", "__main__", "api", "app", "deliver", "joiner", "login", "model", "report", "runner", "script", "session", "store", "timegrid"]
+RC_MODULES = ["__init__", "__main__", "api", "app", "deliver", "joiner", "login", "model", "ownrec", "report", "runner", "script", "session", "store", "timegrid"]
 RC_FILES = ["run.py"] + ["ghostrec/%s.py" % n for n in RC_MODULES]
 RC_ICON = "Tools/ChatAccounts/assets/ca.png"          # своего значка у программы нет — тот же, что у Chat Accounts
 RC_BIN = "ghost-recorder"

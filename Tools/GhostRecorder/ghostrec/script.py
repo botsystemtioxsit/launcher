@@ -11,7 +11,8 @@ DEFAULT_TEXT = '''{
 }
 '''
 
-KEYS = {'chat', 'publish', 'segmentMinutes', 'join', 'title', 'tz', 'minPartMinutes'}
+KEYS = {'chat', 'publish', 'segmentMinutes', 'join', 'title', 'tz', 'minPartMinutes', 'mode'}
+MODES = ('telegram', 'own', 'both')
 
 
 class ScriptError(ValueError):
@@ -37,7 +38,14 @@ def _one(d, n):
         raise ScriptError(f'Скрипт {n}: "segmentMinutes" — от 1 до 1440 минут.')
     title = ' '.join(str(d.get('title') or '').split())[:100]
     tz = str(d.get('tz') or 'Europe/Moscow').strip()[:40]
-    return {'chat': chat, 'publish': pub, 'segmentMinutes': seg, 'join': d.get('join', True) is not False,
+    mode = str(d.get('mode') or 'telegram').strip().lower()
+    if mode not in MODES:
+        raise ScriptError(f'Скрипт {n}: "mode" — одно из: {", ".join(MODES)} '
+                          '(telegram — запись Telegram, own — запись звука самой программой, both — обе).')
+    join = d.get('join', True) is not False
+    if mode != 'telegram' and not join:
+        raise ScriptError(f'Скрипт {n}: для "mode": "{mode}" аккаунт должен заходить в видеочат — уберите "join": false.')
+    return {'chat': chat, 'publish': pub, 'segmentMinutes': seg, 'join': join, 'mode': mode,
             'title': title, 'tz': tz, 'minPartMinutes': max(0, min(60, int(d.get('minPartMinutes', 10) or 0)))}
 
 
