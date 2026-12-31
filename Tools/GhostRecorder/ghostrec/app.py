@@ -7,7 +7,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from . import VERSION, script, store
+from . import VERSION, report, script, store
 from .login import Login, LoginError, NeedPassword
 
 BG, PANEL, FG, MUTED, ACC, ON_ACC, RED = '#12071F', '#1E1033', '#EAF8FF', '#A99BC4', '#F5C542', '#12071F', '#FF3131'
@@ -26,10 +26,12 @@ class App(tk.Tk):
         self.login = Login()
         self.stop_ev = None
         self.running = False
+        self.reporter = report.Reporter(self._report_state, self._report_result)
         self._style()
         self._build()
         self._refresh_login()
         self.after(200, self._pump)
+        self.reporter.start()
         self.protocol('WM_DELETE_WINDOW', self._close)
 
     # ---------- вид ----------
@@ -48,6 +50,10 @@ class App(tk.Tk):
         s.map('TButton', background=[('active', '#2B1850'), ('disabled', BG)], foreground=[('disabled', MUTED)])
         s.configure('Go.TButton', background=ACC, foreground=ON_ACC, font=('Segoe UI', 10, 'bold'))
         s.map('Go.TButton', background=[('active', '#FFD866'), ('disabled', '#6B5A2A')], foreground=[('disabled', '#2A2A2A')])
+        s.configure('TCheckbutton', background=BG, foreground=FG)
+        s.map('TCheckbutton', background=[('active', BG)], foreground=[('active', FG)])
+        s.configure('TCheckbutton', indicatorforeground=ON_ACC, indicatorbackground=PANEL)
+        s.map('TCheckbutton', indicatorcolor=[('selected', ACC), ('!selected', PANEL)], indicatorbackground=[('selected', ACC), ('!selected', PANEL)])
         s.configure('Vertical.TScrollbar', background=PANEL, arrowcolor=FG)
 
     def _build(self):
@@ -98,6 +104,17 @@ class App(tk.Tk):
         self.l_run = ttk.Label(bar, text='Не запущено', foreground=MUTED)
         self.l_run.pack(side='left', padx=8)
 
+        tb = ttk.LabelFrame(self, text='Терминал')
+        tb.pack(fill='x', **pad)
+        tr = ttk.Frame(tb)
+        tr.pack(fill='x', padx=8, pady=6)
+        ttk.Button(tr, text='Скопировать ключ связи', command=self._copy_key).pack(side='left')
+        self.v_report = tk.BooleanVar(value=report.is_enabled())
+        ttk.Checkbutton(tr, text='Отправлять состояние и журнал в Терминал', variable=self.v_report, command=self._toggle_report).pack(side='left', padx=12)
+        self.l_report = ttk.Label(tb, text='', foreground=MUTED, wraplength=760, justify='left')
+        self.l_report.pack(fill='x', padx=12, pady=(0, 6))
+        self._show_report_hint()
+
         lb = ttk.LabelFrame(self, text='Журнал')
         lb.pack(fill='both', expand=True, **pad)
         jb = ttk.Frame(lb)
@@ -142,6 +159,35 @@ class App(tk.Tk):
         except queue.Empty:
             pass
         self.after(200, self._pump)
+
+    # ---------- Терминал ----------
+    def _show_report_hint(self):
+        self.l_report.configure(foreground=MUTED, text=('Отчёт уходит раз в минуту.' if self.v_report.get() else
+                                'Выключено. Чтобы видеть программу в Терминале: скопируйте ключ связи, вставьте его в Терминале (вкладка Recorder в приложении «Чаты»), потом поставьте здесь галочку.'))
+
+    def _copy_key(self):
+        try:
+            key = report.key_text()
+        except Exception as ex:
+            self._show_err(ex)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(key)
+        self.l_report.configure(foreground=MUTED, text='Ключ скопирован. Вставьте его в Терминале (вкладка Recorder в приложении «Чаты»). Никому его не показывайте: с ним можно слать отчёты от имени этой программы.')
+
+    def _toggle_report(self):
+        report.set_enabled(self.v_report.get())
+        self._show_report_hint()
+        if self.v_report.get():
+            self.reporter.poke()
+
+    def _report_state(self):
+        if self.running:
+            return 'запущено: запись видеочата включена по скрипту'
+        return 'окно открыто, не запущено' if store.load_login() else 'окно открыто, вход в аккаунт не выполнен'
+
+    def _report_result(self, ok, msg):
+        self.q.put(('call', lambda: self.l_report.configure(foreground=MUTED if ok else RED, text=('Отчёт уходит раз в минуту: ' if ok else 'Не вышло отправить: ') + msg)))
 
     def _save_journal(self):
         from tkinter import filedialog
@@ -259,6 +305,7 @@ class App(tk.Tk):
         self.b_run.state(['disabled'])
         self.b_stop.state(['!disabled'])
         self.l_run.configure(text='Работает', foreground=ACC)
+        self.reporter.poke()
 
         async def go():
             self.stop_ev = asyncio.Event()
@@ -270,6 +317,7 @@ class App(tk.Tk):
             self.b_stop.state(['disabled'])
             self.l_run.configure(text='Не запущено', foreground=MUTED)
             self.log('Остановлено.')
+            self.reporter.poke()
 
         self._bg(go(), ok=finished, err=lambda ex: (self._show_err(ex), finished()))
 
@@ -282,6 +330,15 @@ class App(tk.Tk):
     def _close(self):
         if self.running:
             self._stop()
-            self.after(300, lambda: self.after(300, self._close) if self.running else self.destroy())
+            self.after(300, lambda: self.after(300, self._close) if self.running else self._bye())
             return
+        self._bye()
+
+    def _bye(self):
+        self.reporter.stop()
+        if report.is_enabled():
+            try:
+                report.send('окно закрыто', timeout=3)          # Терминал сразу видит, что программа закрыта, а не «пропала связь»
+            except Exception:
+                pass
         self.destroy()
