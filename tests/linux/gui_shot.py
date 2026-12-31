@@ -24,6 +24,12 @@ os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_NO_SYSTEMCTL": "1", "GSL_SYSTEMD_D
 _cad = os.path.join(here, "..", "..", "Tools", "ChatAccounts")
 for _n in m.CA_FILES + ["assets/" + a for a in m.CA_ASSETS]:
     tl.Fake.files["/botsystemtioxsit/launcher/main/Tools/ChatAccounts/" + _n] = open(os.path.join(_cad, _n), "rb").read()
+# Ghost Shell Recorder: то же — настоящие файлы, окружение без pip
+os.environ["GSR_DIR"] = tmp + "/rcdata"
+_rcd = os.path.join(here, "..", "..", "Tools", "GhostRecorder")
+for _n in m.RC_FILES:
+    tl.Fake.files["/botsystemtioxsit/launcher/main/Tools/GhostRecorder/" + _n] = open(os.path.join(_rcd, _n), "rb").read()
+tl.Fake.files["/botsystemtioxsit/launcher/main/" + m.RC_ICON] = open(os.path.join(here, "..", "..", m.RC_ICON), "rb").read()
 os.makedirs(tmp + "/cadata", exist_ok=True)
 import json as _j
 _j.dump({"основной": {}}, open(tmp + "/cadata/accounts.json", "w")); _j.dump([{"name": "запись"}], open(tmp + "/cadata/scripts.json", "w"))
@@ -94,9 +100,12 @@ def ready(w, Gtk, GLib, Gdk):
            (15500, lambda: (w.on_ca_install(), False)[1]),
            (19700, lambda: (print("CA:", w.ca, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "ca"], flush=True), False)[1]),
            (20200, lambda: shot("8-chat-accounts.png")),
-           (20400, lambda: (w.on_run(), False)[1]),
-           (21700, lambda: shot("9-launch.png", w.launch_win)),
-           (26700, lambda: (Gtk.main_quit(), False)[1])]
+           (20300, lambda: (w.on_rc_install(), False)[1]),
+           (24000, lambda: (print("RC:", w.rc, [(o.key, o.state, o.error) for o in w.ops.snapshot() if o.key == "rc"], flush=True), False)[1]),
+           (24500, lambda: shot("8b-recorder.png")),
+           (24700, lambda: (w.on_run(), False)[1]),
+           (26000, lambda: shot("9-launch.png", w.launch_win)),
+           (31000, lambda: (Gtk.main_quit(), False)[1])]
     for t, f in seq:
         GLib.timeout_add(t, f)
 

@@ -437,6 +437,7 @@ class T(unittest.TestCase):
                  "linux": {"repo": "launcher", "tag": "world-domination-latest", "asset": "WorldDomination.AppImage"}},
                 {"id": "dns-plus", "name": "DNS Plus", "desc": "dns", "desktop": {"repo": "launcher", "tag": "latest", "asset": "DnsPlus.exe"}},
                 {"id": "chat-accounts", "name": "Chat Accounts", "desc": "x", "desktop": {"repo": "launcher", "tag": "ca", "asset": "ChatAccounts.exe"}},
+                {"id": "ghost-recorder", "name": "Ghost Shell Recorder", "desc": "x", "desktop": {"repo": "launcher", "tag": "ghost-recorder-latest", "asset": "GhostShellRecorder.exe"}},
                 {"id": "evil", "name": "Плохой", "desc": "x", "desktop": {"repo": "../x", "tag": "latest", "asset": "a.exe"}}],
             "downloads": [
                 {"id": "solitaire-linux", "name": "Косынка", "desc": "x", "repo": "game-linux", "tag": "latest", "asset": "s.deb", "os": ["linux"]},
@@ -445,7 +446,7 @@ class T(unittest.TestCase):
         native = [i["id"] for i in self.m.extras_catalog()]
         self.assertEqual(native, ["solitaire-linux", "world-domination", "troll-battle"])
         foreign = {i["id"]: i for i in self.m.foreign_catalog()}
-        self.assertEqual(sorted(foreign), ["dns-plus", "gw-android"])          # chat-accounts, evil, weird и то, что есть для Linux, сюда не попадают
+        self.assertEqual(sorted(foreign), ["dns-plus", "gw-android"])          # chat-accounts, ghost-recorder (у них свои плитки), evil, weird и то, что есть для Linux, сюда не попадают
         self.assertEqual(foreign["gw-android"]["foreign"], "Android"); self.assertEqual(foreign["dns-plus"]["foreign"], "Windows")
         # файл для другой системы скачивается в «Загрузки» и проверяется по сумме
         body = b"apk-bytes"
@@ -1128,7 +1129,7 @@ class T(unittest.TestCase):
             self.assertEqual(calls, [])
             os.remove(bundled)
 
-            def fake_fetch(note=None, progress=None):
+            def fake_fetch(note=None, progress=None, base=None):
                 calls.append(1); open(bundled, "w").write("x")
             self.m.ca_fetch_python = fake_fetch
             self.assertEqual(self.m.ca_base_python(), bundled)                 # нигде нет Tk — скачали свой
@@ -1264,6 +1265,138 @@ class T(unittest.TestCase):
     def test_ca_pids_finds_only_our_window(self):
         self._ca_env()
         self.assertEqual(self.m.ca_pids(), [])
+
+    # --- Ghost Shell Recorder: то же окно, что в Windows
+    def _rc_publish(self):
+        d = os.path.join(ROOT, "Tools", "GhostRecorder")
+        for n in self.m.RC_FILES:
+            with open(os.path.join(d, n), "rb") as f:
+                Fake.files["/botsystemtioxsit/launcher/main/Tools/GhostRecorder/" + n] = f.read()
+        with open(os.path.join(ROOT, self.m.RC_ICON), "rb") as f:
+            Fake.files["/botsystemtioxsit/launcher/main/" + self.m.RC_ICON] = f.read()
+
+    def _rc_env(self):
+        os.environ.update({"GSL_CA_NO_PIP": "1", "GSL_CA_PYTHON": sys.executable, "GSR_DIR": os.path.join(self.tmp, "rcdata")})
+
+    def _rc_fake_python(self):
+        """Окружение, где «import tkinter» проходит, а запуск файла — настоящим Python."""
+        py = os.path.join(self.m.rc_dir(), "venv", "bin", "python")
+        if os.path.lexists(py):
+            os.remove(py)
+        with open(py, "w") as f:
+            f.write('#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(py, 0o755)
+
+    def test_rc_files_list_matches_the_real_program(self):
+        """Список файлов для скачивания не должен отстать от программы: новый модуль в ghostrec без записи в RC_FILES не доехал бы до людей."""
+        real = sorted(n for n in os.listdir(os.path.join(ROOT, "Tools", "GhostRecorder", "ghostrec")) if n.endswith(".py"))
+        self.assertEqual(sorted(os.path.basename(n) for n in self.m.RC_FILES if n.startswith("ghostrec/")), real)
+        self.assertIn("run.py", self.m.RC_FILES)
+
+    def test_rc_install_remove(self):
+        self._rc_publish(); self._rc_env()
+        self.assertEqual(self.m.rc_state(), "none")
+        r = self.m.rc_install()
+        self.assertTrue(re.fullmatch(r"\d+\.\d+\.\d+", r["version"]))
+        self.assertTrue(self.m.rc_installed()); self.assertEqual(self.m.rc_state(), "stopped")
+        for n in self.m.RC_FILES:
+            self.assertTrue(os.path.isfile(os.path.join(self.m.rc_dir(), n)), n)
+        self.assertTrue(os.path.isfile(os.path.join(self.m.rc_dir(), "icon.png")))
+        exe, desk = self.m.rc_shortcut_paths()
+        self.assertTrue(os.access(exe, os.X_OK)); self.assertIn("run.py", open(exe).read())
+        self.assertIn("Ghost Shell Recorder", open(desk).read())
+        os.makedirs(self.m.rc_data_dir(), exist_ok=True)
+        open(os.path.join(self.m.rc_data_dir(), "journal.txt"), "w").write("x\n")
+        self.m.rc_remove()
+        self.assertFalse(os.path.exists(self.m.rc_dir())); self.assertEqual(self.m.rc_state(), "none")
+        self.assertFalse(os.path.exists(exe)); self.assertFalse(os.path.exists(desk))
+        self.assertTrue(os.path.isfile(os.path.join(self.m.rc_data_dir(), "journal.txt")))      # вход и журнал остаются
+
+    def test_rc_install_refuses_bad_download_and_keeps_nothing_half(self):
+        self._rc_publish(); self._rc_env()
+        del Fake.files["/botsystemtioxsit/launcher/main/Tools/GhostRecorder/ghostrec/runner.py"]
+        with self.assertRaises(Exception):
+            self.m.rc_install()
+        self.assertFalse(self.m.rc_installed())
+
+    def test_rc_install_survives_missing_icon(self):
+        self._rc_publish(); self._rc_env()
+        del Fake.files["/botsystemtioxsit/launcher/main/" + self.m.RC_ICON]
+        self.m.rc_install()
+        self.assertTrue(self.m.rc_installed())
+
+    def test_rc_versions_and_pids(self):
+        self._rc_publish(); self._rc_env()
+        self.assertTrue(re.fullmatch(r"\d+\.\d+\.\d+", self.m.rc_remote_version()))
+        self.assertIsNone(self.m.rc_version())
+        os.makedirs(os.path.join(self.m.rc_dir(), "ghostrec"), exist_ok=True)
+        open(os.path.join(self.m.rc_dir(), "ghostrec", "__init__.py"), "w").write("VERSION = '1.2.3'\n")
+        self.assertEqual(self.m.rc_version(), "1.2.3")
+        self.assertEqual(self.m.rc_pids(), [])
+
+    def test_rc_data_dir_is_where_the_program_keeps_its_files(self):
+        """Папка данных у лаунчера и у store.py программы обязана совпадать, иначе журнал и вход «потеряются»."""
+        sys.path.insert(0, os.path.join(ROOT, "Tools", "GhostRecorder"))
+        try:
+            from ghostrec import store
+        finally:
+            sys.path.pop(0)
+        os.environ.pop("GSR_DIR", None)
+        os.environ["XDG_DATA_HOME"] = os.path.join(self.tmp, "xdg")
+        self.assertEqual(self.m.rc_data_dir(), store.base_dir())
+
+    def test_rc_window_opens_once_and_reports_close(self):
+        self._rc_publish(); self._rc_env()
+        os.environ["DISPLAY"] = ":99"
+        self.m.rc_install()
+        open(os.path.join(self.m.rc_dir(), "run.py"), "w").write("import sys\nsys.exit(0)\n")
+        self._rc_fake_python()
+        done = threading.Event()
+        self.assertTrue(self.m.rc_window_open(on_closed=done.set))
+        self.assertTrue(done.wait(10))
+
+    def test_rc_window_that_crashes_shows_why_and_names_recorder(self):
+        self._rc_publish(); self._rc_env()
+        os.environ["DISPLAY"] = ":99"
+        self.m.rc_install()
+        open(os.path.join(self.m.rc_dir(), "run.py"), "w").write("import nonexistent_gs_library\n")
+        self._rc_fake_python()
+        with self.assertRaises(self.m.LauncherError) as cm:
+            self.m.rc_window_open()
+        msg = str(cm.exception)
+        self.assertIn("nonexistent_gs_library", msg); self.assertIn("window.log", msg)
+        why, fix = self.m.rc_diagnose(1, "ModuleNotFoundError: No module named 'telethon'")
+        self.assertIn("Ghost Shell Recorder", why); self.assertNotIn("Chat Accounts", why)
+        why, fix = self.m.rc_diagnose(1, "ModuleNotFoundError: No module named 'tkinter'")
+        self.assertEqual(fix, "sudo apt install -y python3-tk")
+
+    def test_rc_window_without_tk_asks_for_repair_not_for_sudo(self):
+        self._rc_publish(); self._rc_env()
+        self.m.rc_install()
+        py = os.path.join(self.m.rc_dir(), "venv", "bin", "python")
+        if os.path.lexists(py):
+            os.remove(py)
+        open(py, "w").write("#!/bin/sh\nexit 1\n"); os.chmod(py, 0o755)        # «import tkinter» не получается
+        os.environ.pop("GSL_CA_PYTHON")
+        with self.assertRaises(self.m.CaNeedsRepair):
+            self.m.rc_window_open()
+
+    def test_rc_python_is_its_own_not_chat_accounts(self):
+        """Свой Python у Recorder лежит в его папке: удаление Chat Accounts не должно ломать его окружение."""
+        self._rc_env(); os.environ.pop("GSL_CA_PYTHON")
+        self.assertEqual(self.m.ca_bundled_python(self.m.rc_dir()), os.path.join(self.m.rc_dir(), "python", "bin", "python3"))
+        self.assertNotEqual(self.m.ca_bundled_python(self.m.rc_dir()), self.m.ca_bundled_python())
+
+    def test_cli_recorder_status_and_usage(self):
+        self._rc_env()
+        self.assertEqual(self.m.cli(["recorder", "status"]), 0)
+        self.assertEqual(self.m.cli(["recorder", "что-то"]), 2)
+        self.assertEqual(self.m.cli(["recorder", "open"]), 1)
+
+    def test_update_news_mentions_recorder_once_per_version(self):
+        news = self.m.update_news(None, None, {}, [], None, "1.2.0")
+        self.assertEqual(news, [("rc:1.2.0", "Ghost Shell Recorder 1.2.0")])
+        self.assertEqual(self.m.update_news(None, None, {}, [], None, None), [])
 
     def test_cli_chat_accounts_status_and_usage(self):
         self._ca_env()

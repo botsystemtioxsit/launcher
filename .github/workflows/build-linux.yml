@@ -8,11 +8,13 @@ on:
     paths:
       - 'Linux/**'
       - 'tests/linux/**'
+      - 'Tools/GhostRecorder/**'
       - '.github/workflows/build-linux.yml'
   pull_request:
     paths:
       - 'Linux/**'
       - 'tests/linux/**'
+      - 'Tools/GhostRecorder/**'      # лаунчер ставит Recorder из этих файлов: новый модуль без записи в RC_FILES не должен пройти незамеченным
   workflow_dispatch:
 
 permissions:

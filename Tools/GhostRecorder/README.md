@@ -27,3 +27,10 @@
 * Вход в видеочат (`join`) — отдельный модуль, к записи отношения не имеет.
 
 Запуск без окна: `python -m ghostrec --run script.json` (после входа через окно). Проверка: `python -m unittest discover -s tests`.
+
+## Linux
+
+Программа работает и в Linux — это тот же код (Python + tkinter), отдельной сборки нет. Проще всего поставить её из **Ghost Shell Launcher для Linux**:
+плитка «Ghost Shell Recorder» → «Установить» (лаунчер сам берёт Python с Tk и ставит библиотеки; `sudo` не нужен) → «Открыть».
+Из терминала: `ghost-shell-launcher recorder install | open | status | remove`. Вход, скрипты и журнал лежат в `~/.local/share/ghost-shell-recorder/`.
+Вручную: `pip install telethon==1.45.0 py-tgcalls==3.0.1`, затем `python run.py` (нужен `python3-tk`).

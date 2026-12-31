@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.85.1"
+VERSION = "1.86.0"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -1056,7 +1056,7 @@ def foreign_catalog():
             if it:
                 out.append(it)
     for d in data.get("plugins", []):
-        if isinstance(d, dict) and isinstance(d.get("desktop"), dict) and not isinstance(d.get("linux"), dict) and d.get("id") != "chat-accounts":
+        if isinstance(d, dict) and isinstance(d.get("desktop"), dict) and not isinstance(d.get("linux"), dict) and d.get("id") not in ("chat-accounts", "ghost-recorder"):
             it = _clean_build(d, d["desktop"], "Windows")
             if it:
                 out.append(it)
@@ -2056,7 +2056,7 @@ def notified_save(seen):
         pass
 
 
-def update_news(launcher_ver, terminal_chk, extras_state, cat, ca_ver):
+def update_news(launcher_ver, terminal_chk, extras_state, cat, ca_ver, rc_ver=None):
     """Что вышло нового: [(ключ, название)]. Ключ содержит версию — о каждой версии говорим один раз."""
     news = []
     if launcher_ver:
@@ -2068,6 +2068,8 @@ def update_news(launcher_ver, terminal_chk, extras_state, cat, ca_ver):
             news.append(("x:%s:%s" % (it["id"], it.get("tag") or ""), it.get("name") or it["id"]))
     if ca_ver:
         news.append(("ca:%s" % ca_ver, "Chat Accounts %s" % ca_ver))
+    if rc_ver:
+        news.append(("rc:%s" % rc_ver, "Ghost Shell Recorder %s" % rc_ver))
     return news
 
 
@@ -2589,8 +2591,8 @@ def _py_has_tk(py):
         return False
 
 
-def ca_bundled_python():
-    return os.path.join(ca_dir(), "python", "bin", "python3")
+def ca_bundled_python(base=None):
+    return os.path.join(base or ca_dir(), "python", "bin", "python3")
 
 
 def _extract_python(tgz, dest, max_files=40000, max_total=700 * 1024 * 1024):
@@ -2642,8 +2644,8 @@ def _extract_python(tgz, dest, max_files=40000, max_total=700 * 1024 * 1024):
             # устройства, каналы и прочее пропускаем
 
 
-def ca_fetch_python(note=None, progress=None):
-    """Скачивает и ставит Python с Tk в папку программы. Без sudo."""
+def ca_fetch_python(note=None, progress=None, base=None):
+    """Скачивает и ставит Python с Tk в папку программы (base, по умолчанию — Chat Accounts). Без sudo."""
     note = note or (lambda t: None)
     progress = progress or (lambda p: None)
     arch = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}.get(platform_machine())
@@ -2651,7 +2653,7 @@ def ca_fetch_python(note=None, progress=None):
         raise _ca_fail("Для вашего процессора (%s) нет готового Python. Поставьте Tk командой: %s" % (platform_machine(), CA_APT), CA_APT)
     name = "cpython-%s+%s-%s-unknown-linux-gnu-install_only_stripped.tar.gz" % (PBS_VER, PBS_TAG, arch)
     url = "https://github.com/astral-sh/python-build-standalone/releases/download/%s/%s" % (PBS_TAG, urllib.parse.quote(name))
-    d = ca_dir()
+    d = base or ca_dir()
     os.makedirs(d, exist_ok=True)
     tgz = os.path.join(d, "python.tar.gz.part")
     note("Скачиваю Python с Tk (около 20 МБ, один раз)…")
@@ -2673,8 +2675,8 @@ def ca_fetch_python(note=None, progress=None):
             pass
 
 
-def ca_base_python(note=None, progress=None):
-    """Python, из которого делаем окружение: тот, где уже есть Tk, venv и pip, иначе — свой."""
+def ca_base_python(note=None, progress=None, base=None):
+    """Python, из которого делаем окружение: тот, где уже есть Tk, venv и pip, иначе — свой (в папке base)."""
     forced = os.environ.get("GSL_CA_PYTHON")           # только для проверок
     if forced:
         return forced
@@ -2684,10 +2686,10 @@ def ca_base_python(note=None, progress=None):
             seen.append(c)
             if _py_has_tk(c):
                 return c
-    b = ca_bundled_python()
+    b = ca_bundled_python(base)
     if os.path.isfile(b) and _py_has_tk(b):
         return b
-    ca_fetch_python(note, progress)
+    ca_fetch_python(note, progress, base)
     if not _py_has_tk(b):
         raise _ca_fail("Подготовленный Python не запустился. Поставьте Tk командой: " + CA_APT, CA_APT)
     return b
@@ -2873,6 +2875,229 @@ def ca_remove():
     shutil.rmtree(ca_dir(), ignore_errors=True)
 
 
+# ---------------------------------------------------------------- Ghost Shell Recorder: то же окно, что в Windows (из Tools/GhostRecorder)
+# Запись видеочата Telegram: вход по api_id/api_hash и коду, скрипт в окне, «Запустить». Живёт, пока окно открыто и компьютер не спит.
+RC_MODULES = ["__init__", "__main__", "api", "app", "deliver", "joiner", "login", "model", "runner", "script", "session", "store", "timegrid"]
+RC_FILES = ["run.py"] + ["ghostrec/%s.py" % n for n in RC_MODULES]
+RC_ICON = "Tools/ChatAccounts/assets/ca.png"          # своего значка у программы нет — тот же, что у Chat Accounts
+RC_BIN = "ghost-recorder"
+
+
+def rc_dir():
+    return os.path.join(data_dir(), "ghost-recorder")
+
+
+def rc_data_dir():
+    """Где программа хранит вход, скрипты и журнал (то же место, что у store.py)."""
+    if os.environ.get("GSR_DIR"):
+        return os.environ["GSR_DIR"]
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "ghost-shell-recorder")
+
+
+def rc_python():
+    return os.path.join(rc_dir(), "venv", "bin", "python")
+
+
+def rc_base_url():
+    return "%s/%s/launcher/main/Tools/GhostRecorder" % (RAW, OWNER)
+
+
+def rc_version():
+    try:
+        with open(os.path.join(rc_dir(), "ghostrec", "__init__.py"), "r", encoding="utf-8") as f:
+            m = re.search(r"VERSION\s*=\s*['\"](\d+\.\d+\.\d+)['\"]", f.read())
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def rc_installed():
+    return bool(rc_version() and os.path.isfile(rc_python()) and os.path.isfile(os.path.join(rc_dir(), "run.py")))
+
+
+def rc_remote_version():
+    try:
+        m = re.search(r"VERSION\s*=\s*['\"](\d+\.\d+\.\d+)['\"]", http_get(rc_base_url() + "/ghostrec/__init__.py", max_bytes=4096).decode("utf-8", "replace"))
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def rc_window_log():
+    return os.path.join(rc_data_dir(), "window.log")
+
+
+def rc_shortcut_paths():
+    p = paths()
+    return os.path.join(p["bin"], RC_BIN), os.path.join(p["applications"], RC_BIN + ".desktop")
+
+
+def rc_make_shortcut():
+    """Команда и ярлык «Ghost Shell Recorder» в меню приложений: окно открывается и без лаунчера."""
+    exe, desk = rc_shortcut_paths()
+    d = rc_dir()
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    os.makedirs(os.path.dirname(desk), exist_ok=True)
+    with open(exe, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\nmkdir -p "%s"\ncd "%s" && exec "%s" "%s" "$@" >> "%s" 2>&1\n' % (rc_data_dir(), d, rc_python(), os.path.join(d, "run.py"), rc_window_log()))
+    os.chmod(exe, 0o755)
+    icon = os.path.join(d, "icon.png")
+    with open(desk, "w", encoding="utf-8") as f:
+        f.write(desktop_entry("Ghost Shell Recorder", "Запись видеочата Telegram по расписанию", _exec_quote(exe), icon if os.path.exists(icon) else "utilities-terminal"))
+
+
+def rc_venv_has_tk():
+    if os.environ.get("GSL_CA_PYTHON"):
+        return True
+    return os.path.isfile(rc_python()) and _py_has_tk(rc_python())
+
+
+def rc_install(progress=None, note=None):
+    """Скачивает программу и ставит окружение Python. Возвращает {version}."""
+    note = note or (lambda t: None)
+    progress = progress or (lambda p: None)
+    d = rc_dir()
+    base = rc_base_url()
+    names = [(n, n) for n in RC_FILES]
+    os.makedirs(os.path.join(d, "ghostrec"), exist_ok=True)
+    for i, (src, dst) in enumerate(names):
+        note("Скачиваю %s…" % src)
+        data = http_get(base + "/" + src, max_bytes=2 * 1024 * 1024)
+        tmp = os.path.join(d, dst + ".new")
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, os.path.join(d, dst))
+        progress(int(10 + 30 * (i + 1) / len(names)))
+    try:                                       # значок: не вышло — не беда, будет общий
+        data = http_get("%s/%s/launcher/main/%s" % (RAW, OWNER, RC_ICON), max_bytes=2 * 1024 * 1024)
+        with open(os.path.join(d, "icon.png"), "wb") as f:
+            f.write(data)
+    except Exception:
+        pass
+    venv_dir = os.path.join(d, "venv")
+    if os.path.isfile(rc_python()) and not rc_venv_has_tk():
+        note("Переделываю окружение Python: в нём нет Tk…")
+        shutil.rmtree(venv_dir, ignore_errors=True)
+    if not os.path.isfile(rc_python()):
+        py = ca_base_python(note, lambda p: progress(int(40 + p / 10)), d)
+        note("Готовлю окружение Python…")
+        r = subprocess.run([py, "-m", "venv", venv_dir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0 or not os.path.isfile(rc_python()):
+            raise _ca_fail("Не получилось создать окружение Python. Выполните в терминале: " + CA_APT, CA_APT)
+    progress(50)
+    if not os.environ.get("GSL_CA_NO_PIP"):
+        note("Ставлю библиотеки Telegram (это занимает пару минут)…")
+        r = subprocess.run([rc_python(), "-m", "pip", "install", "-q", "--disable-pip-version-check", "telethon==1.45.0", "py-tgcalls==3.0.1"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if r.returncode != 0:
+            tail = r.stdout.decode("utf-8", "replace").strip().splitlines()[-3:]
+            raise LauncherError("Не поставились библиотеки Telegram: " + " | ".join(tail)[:300])
+    progress(90)
+    try:
+        rc_make_shortcut()
+    except OSError:
+        pass                      # ярлык — удобство; без него окно открывается из лаунчера
+    progress(100)
+    return {"version": rc_version()}
+
+
+def rc_pids():
+    """Процессы окна Recorder (run.py из нашей папки)."""
+    res = []
+    target = os.path.join(rc_dir(), "run.py")
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit() or int(pid) == os.getpid():
+                continue
+            try:
+                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                    parts = f.read(4096).split(b"\0")
+            except OSError:
+                continue
+            args = [p.decode("utf-8", "replace") for p in parts if p]
+            if len(args) >= 2 and args[1] == target:
+                res.append(int(pid))
+    except OSError:
+        pass
+    return res
+
+
+def rc_state():
+    """'running' (окно открыто) | 'stopped' | 'none' (не установлено)."""
+    if not rc_installed():
+        return "none"
+    return "running" if rc_pids() else "stopped"
+
+
+def rc_diagnose(code, tail):
+    why, fix = ca_diagnose(code, tail)
+    return why.replace("у Chat Accounts", "у Ghost Shell Recorder"), fix
+
+
+def rc_window_open(on_closed=None, progress=None):
+    """Открывает окно Recorder — то же приложение, что в Windows (run.py → ghostrec, tkinter).
+    False, если окно уже открыто; on_closed вызывается, когда окно закрыли. Всё, что окно пишет об ошибках, лежит в window.log."""
+    def say(pct, text):
+        if progress:
+            try:
+                progress(pct, text)
+            except Exception:
+                pass
+    say(5, "Проверяю файлы")
+    if not rc_installed():
+        raise LauncherError("Сначала нажмите «Установить».")
+    if rc_pids():
+        return False
+    d = rc_dir()
+    if not rc_venv_has_tk():
+        raise CaNeedsRepair("В окружении программы нет Tk — окно не открыть.")
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise LauncherError("Нет экрана для окна: запустите лаунчер на рабочем столе, а не по SSH.")
+    os.makedirs(rc_data_dir(), exist_ok=True)
+    say(20, "Запускаю")
+    log = open(rc_window_log(), "wb")
+    try:
+        proc = subprocess.Popen([rc_python(), os.path.join(d, "run.py")], cwd=d, env=dict(os.environ), stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    finally:
+        log.close()
+
+    def wait():
+        proc.wait()
+        if on_closed:
+            on_closed()
+    threading.Thread(target=wait, daemon=True).start()
+    t0 = time.time()
+    for _ in range(30):                                    # до 3 секунд: если окно упадёт при запуске, это видно сразу
+        time.sleep(0.1)
+        say(min(95, int(round(20 + 75 * (1 - math.exp(-(time.time() - t0) / 1.2))))), "Жду окно приложения")
+        if proc.poll() is not None:
+            break
+    if proc.poll() not in (None, 0):
+        tail = _log_tail(rc_window_log()) if os.path.exists(rc_window_log()) else ""
+        why, fix = rc_diagnose(proc.returncode, tail)
+        lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-4:]
+        more = ("\nПоследние строки журнала (%s):\n%s" % (rc_window_log(), "\n".join(lines))) if lines else ""
+        raise _ca_fail((why + (" Выполните в терминале: " + fix if fix else "") + more).strip(), fix)
+    say(100, "Готово")
+    return True
+
+
+def rc_remove():
+    """Убирает программу. Вход, скрипты и журнал (папка данных) остаются: удалить их — отдельное решение человека."""
+    for pid in rc_pids():
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    for f in rc_shortcut_paths():
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    shutil.rmtree(rc_dir(), ignore_errors=True)
+
+
 def find_extra(cat, key):
     key = (key or "").lower()
     return next((i for i in cat if i["id"] == key), None)
@@ -2954,6 +3179,26 @@ def cli(argv):
             else:
                 say("chat-accounts: install | open | status | remove")
                 return 2
+        elif cmd in ("recorder", "rc"):
+            sub = argv[1] if len(argv) > 1 else "status"
+            if sub == "install":
+                r = rc_install(bar, say)
+                say("Готово: Ghost Shell Recorder %s. Откройте окно: ghost-shell-launcher recorder open" % r["version"])
+            elif sub == "status":
+                say("Ghost Shell Recorder: %s · %s" % (rc_version() or "не установлен", {"running": "окно открыто", "stopped": "окно закрыто", "none": "—"}[rc_state()]))
+            elif sub == "open":
+                try:
+                    opened = rc_window_open()
+                except CaNeedsRepair:
+                    say("Нет Tk для окна — готовлю свой Python (около 20 МБ, один раз)…")
+                    rc_install(bar, say)
+                    opened = rc_window_open()
+                say("Окно открыто." if opened else "Окно уже открыто.")
+            elif sub == "remove":
+                rc_remove(); say("Программа убрана. Вход, скрипты и журнал остались в %s." % rc_data_dir())
+            else:
+                say("recorder: install | open | status | remove")
+                return 2
         elif cmd == "list":
             for it in extras_catalog():
                 st = extra_state(it)
@@ -3030,6 +3275,7 @@ USAGE = """Ghost Shell Launcher %s (Linux)
   ghost-shell-launcher remove     удалить приложение (лаунчер остаётся)
   ghost-shell-launcher account | login <почта> | login-token <токен> | logout   вход, как в лаунчере для Windows
   ghost-shell-launcher chat-accounts <install|open|status|remove>   Chat Accounts — то же окно, что в Windows
+  ghost-shell-launcher recorder <install|open|status|remove>        Ghost Shell Recorder — запись видеочата, то же окно, что в Windows
   ghost-shell-launcher list       программы и расширения для Linux (Косынка, Phonecast, Tab Unloader, Mask Plus)
   ghost-shell-launcher get <имя>  скачать и разложить (имя — из списка), в конце подскажет, что делать дальше
   ghost-shell-launcher drop <имя> убрать скачанное
@@ -3437,6 +3683,8 @@ def run_gui(on_ready=None, start_hidden=False):
             self.busy_ui = {}
             self.ca = {"state": "none", "ver": None, "remote": None, "acc": 0, "scr": 0}
             self.ca_fix = ""
+            self.rc = {"state": "none", "ver": None, "remote": None}
+            self.rc_fix = ""
             icon = next((os.path.join(d, "ghost-shell-launcher.png") for d in _icon_sources() if os.path.isfile(os.path.join(d, "ghost-shell-launcher.png"))), None)
             if icon:
                 try:
@@ -3593,8 +3841,8 @@ def run_gui(on_ready=None, start_hidden=False):
             """Файл с логотипом приложения (или заглушкой), либо None, если нет ни того, ни другого."""
             if key == "terminal":
                 name = "ghost-shell-terminal.png"
-            elif key == "ca":
-                name = "chat-accounts.png"
+            elif key in ("ca", "rc"):
+                name = "chat-accounts.png"          # у Recorder своего значка нет — тот же, что в Windows
             elif key == "ghostface":
                 name = "ghostface.png"
             elif key.startswith("x:"):
@@ -3623,6 +3871,8 @@ def run_gui(on_ready=None, start_hidden=False):
         def glyph_for(self, key):
             if key == "ca":
                 return "✉"
+            if key == "rc":
+                return "●"
             return self.kind_glyph(key[2:]) if key.startswith("x:") else "▦"
 
         def kind_glyph(self, xid):
@@ -3726,7 +3976,12 @@ def run_gui(on_ready=None, start_hidden=False):
                 ca = self.ca["remote"] if self.ca_newer() else None
             except Exception:
                 ca = None
-            news = [n for n in update_news(self.launcher_newer, self.tchk, self.xstate, self.cat, ca) if n[0] not in self._seen]
+            rc = None
+            try:
+                rc = self.rc["remote"] if self.rc_newer() else None
+            except Exception:
+                rc = None
+            news = [n for n in update_news(self.launcher_newer, self.tchk, self.xstate, self.cat, ca, rc) if n[0] not in self._seen]
             if not news:
                 return
             for k, _ in news:
@@ -3959,6 +4214,14 @@ def run_gui(on_ready=None, start_hidden=False):
                 return
             threading.Thread(target=lambda: self.check_worker(self.cat or extras_catalog(), quiet), daemon=True).start()
 
+        def load_rc(self):
+            def work():
+                ver = rc_version()
+                st = rc_state()
+                remote = rc_remote_version() if ver else None
+                GLib.idle_add(lambda: (self.rc.update(state=st, ver=ver, remote=remote), self.schedule_redraw(), False)[2])
+            threading.Thread(target=work, daemon=True).start()
+
         def load_ca(self):
             def work():
                 ver = ca_version()
@@ -3970,6 +4233,7 @@ def run_gui(on_ready=None, start_hidden=False):
 
         def check_worker(self, cat, quiet):
             self.load_ca()
+            self.load_rc()
             self.chk_busy = True
             try:
                 res = check_everything(cat)
@@ -4355,7 +4619,7 @@ def run_gui(on_ready=None, start_hidden=False):
             if self.view == "account":
                 lst = [self.account_card()]
             elif self.view == "apps":
-                lst = [self.terminal_tile(), self.ca_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext" and it["id"] not in GAME_IDS]
+                lst = [self.terminal_tile(), self.ca_tile(), self.rc_tile()] + [self.extra_tile(it) for it in self.cat if it["kind"] != "ext" and it["id"] not in GAME_IDS]
             elif self.view == "games":
                 lst = [self.extra_tile(it) for it in self.cat if it["id"] in GAME_IDS] or [lbl("Загружаю список…" if not self.cat else "Игр для Linux пока нет.", "small")]
             elif self.view == "phone":
@@ -4373,7 +4637,7 @@ def run_gui(on_ready=None, start_hidden=False):
                 lst = [self.extra_tile(it) for it in self.cat if it["kind"] == "ext"] or [lbl("Загружаю список…" if not self.cat else "Расширений пока нет.", "muted")]
             self.tile_list = lst
             self.layout_tiles()
-            n_upd = (1 if (self.tchk and self.tchk[0] and self.tchk[1]) else 0) + sum(1 for v in self.xstate.values() if v == "newer") + (1 if self.ca_newer() else 0)
+            n_upd = (1 if (self.tchk and self.tchk[0] and self.tchk[1]) else 0) + sum(1 for v in self.xstate.values() if v == "newer") + (1 if self.ca_newer() else 0) + (1 if self.rc_newer() else 0)
             self.h_update.set_label("Обновить все (%d)" % n_upd if n_upd else "Обновить все")
 
         # ---------------------------------------------------------------- Chat Accounts (сервер, который работает сам)
@@ -4474,6 +4738,103 @@ def run_gui(on_ready=None, start_hidden=False):
                     GLib.idle_add(lambda: (self.set_hint("ca", "Убрано. Входы и скрипты остались в %s." % ca_data_dir(), "ok"), self.load_ca(), False)[2])
                 except Exception as e:
                     GLib.idle_add(lambda: (self.set_hint("ca", "Не вышло: " + explain(e), "bad"), False)[1])
+            threading.Thread(target=work, daemon=True).start()
+
+        # ---------------------------------------------------------------- Ghost Shell Recorder (запись видеочата, то же окно, что в Windows)
+        def rc_newer(self):
+            c = self.rc
+            return bool(c["ver"] and c["remote"] and version_key(c["remote"]) > version_key(c["ver"]))
+
+        def rc_tile(self):
+            c = self.rc
+            installed = c["state"] != "none"
+            chips = []
+            if installed:
+                chips.append(("Установлено %s" % c["ver"], "chip-ok"))
+                if self.rc_newer():
+                    chips.append(("▲ Доступно %s" % c["remote"], "chip-new"))
+                chips.append(("Окно открыто" if c["state"] == "running" else "Окно закрыто", "chip-ok" if c["state"] == "running" else ""))
+            else:
+                chips.append(("Не установлено", ""))
+            busy, pct = self.op_busy("rc")
+            btns = []
+            if not busy:
+                if installed:
+                    btns.append(btn("Открыть", "primary", self.on_rc_window))
+                    if self.rc_fix:
+                        btns.append(btn("Скопировать команду", None, self.on_rc_copy_fix))
+                    btns.append(btn("Обновить", None, self.on_rc_install))
+                    btns.append(btn("Удалить", "danger", self.on_rc_remove))
+                else:
+                    btns.append(btn("Установить", "primary", self.on_rc_install))
+            status = self.hints.get("rc")
+            desc = ("Запись видеочата Telegram: войдите в аккаунт, вставьте скрипт, нажмите «Запустить». Программа включает запись Telegram, раз в отрезок "
+                    "(по умолчанию 3 часа, по мировому времени) выключает её и выкладывает файл в ваш канал. Работает, пока окно открыто и компьютер не спит.")
+            info = {"name": "Ghost Shell Recorder", "desc": desc, "installed": c["ver"] if installed else None, "latest": c["remote"], "where": None, "repo": None}
+            return self.tile("●", "Ghost Shell Recorder", desc, "Нужен отдельный аккаунт Telegram", chips, btns, status, busy, pct, "rc", info)
+
+        def on_rc_install(self):
+            self.set_hint("rc", None)
+            update = self.rc["state"] != "none"
+
+            def fn(op):
+                r = rc_install(op.set_pct, op.set_phase)
+                tips = "Версия %s. Нажмите «Открыть» (или найдите «Ghost Shell Recorder» в меню приложений Linux)." % r["version"]
+                GLib.idle_add(lambda: (self.set_hint("rc", tips, "ok"), self.load_rc(), False)[2])
+                op.note = "версия %s" % r["version"]
+                return True
+            self.ops.enqueue("rc", "Ghost Shell Recorder", "Обновление" if update else "Установка", fn)
+
+        def on_rc_window(self):
+            self.rc_fix = ""
+            self.set_hint("rc", None)
+            state = {}
+
+            def work_fn(progress):
+                state["opened"] = rc_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_rc(), False)[1]), progress=progress)
+
+            def done(err):
+                if err is None:
+                    self.toast("Окно открыто." if state.get("opened") else "Окно уже открыто.")
+                    self.load_rc()
+                elif isinstance(err, CaNeedsRepair):
+                    self.rc_repair_and_open()               # нет Tk: лаунчер сам готовит Python, sudo не нужен
+                else:
+                    self.rc_fix = getattr(err, "fix", "")
+                    self.set_hint("rc", explain(err), "bad")   # остаётся в плитке, а не пропадает, как всплывающая подсказка
+            self.run_with_ring("Ghost Shell Recorder", "rc", work_fn, done)
+
+        def rc_repair_and_open(self):
+            self.set_hint("rc", "В системе нет Tk для окна — готовлю свой Python (около 20 МБ, один раз). Окно откроется само.", "ok")
+
+            def fn(op):
+                rc_install(op.set_pct, op.set_phase)
+                op.set_phase("Открываю окно…")
+                opened = rc_window_open(on_closed=lambda: GLib.idle_add(lambda: (self.load_rc(), False)[1]))
+                GLib.idle_add(lambda: (self.set_hint("rc", None), self.toast("Окно открыто." if opened else "Окно уже открыто."), self.load_rc(), False)[3])
+                return True
+            self.ops.enqueue("rc", "Ghost Shell Recorder", "Подготовка Python и окна", fn)
+
+        def on_rc_copy_fix(self):
+            if self.rc_fix:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(self.rc_fix, -1)
+                self.toast("Команда скопирована. Вставьте её в терминал Linux.")
+
+        def on_rc_remove(self):
+            m = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO,
+                                  text="Убрать Ghost Shell Recorder с этого компьютера?")
+            m.format_secondary_text("Программа будет удалена. Вход, скрипты и журнал останутся в папке данных — их можно использовать при новой установке.")
+            r = m.run()
+            m.destroy()
+            if r != Gtk.ResponseType.YES:
+                return
+
+            def work():
+                try:
+                    rc_remove()
+                    GLib.idle_add(lambda: (self.set_hint("rc", "Убрано. Вход, скрипты и журнал остались в %s." % rc_data_dir(), "ok"), self.load_rc(), False)[2])
+                except Exception as e:
+                    GLib.idle_add(lambda: (self.set_hint("rc", "Не вышло: " + explain(e), "bad"), False)[1])
             threading.Thread(target=work, daemon=True).start()
 
         # ---------------------------------------------------------------- действия
@@ -4710,6 +5071,8 @@ def run_gui(on_ready=None, start_hidden=False):
                     todo.append(it)
             if self.ca_newer():
                 todo.append("ca")
+            if self.rc_newer():
+                todo.append("rc")
             if not todo:
                 self.toast("Всё уже последней версии." if self.tchk else "Сначала проверяю, что вышло… Нажмите ещё раз через пару секунд.")
                 if not self.tchk:
@@ -4720,6 +5083,8 @@ def run_gui(on_ready=None, start_hidden=False):
                     self.on_main()
                 elif t == "ca":
                     self.on_ca_install()
+                elif t == "rc":
+                    self.on_rc_install()
                 else:
                     self.on_extra_get(t)
             self.toast("Поставил в очередь обновлений: %d. Смотрите «Очередь»." % len(todo))
