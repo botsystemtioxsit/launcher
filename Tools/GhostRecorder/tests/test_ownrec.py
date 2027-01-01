@@ -33,7 +33,7 @@ class FakeJoiner:
     async def ensure(self, entity):
         return
 
-    async def start_record(self, entity, path):
+    async def start_record(self, entity, path, ffmpeg='ffmpeg'):
         if self.fail:
             raise self.fail
         self.paths.append(path)
@@ -67,7 +67,8 @@ def make(start=BASE + 100, mode='own', **jk):
 class Script(unittest.TestCase):
     def test_mode_validation(self):
         base = {'chat': '@c', 'publish': '@p'}
-        self.assertEqual(script.parse(__import__('json').dumps(base))[0]['mode'], 'telegram')
+        self.assertEqual(script.parse(__import__('json').dumps(base))[0]['mode'], 'own')          # по умолчанию пишем сами
+        self.assertEqual(script.parse(__import__('json').dumps({**base, 'join': False}))[0]['mode'], 'telegram')
         self.assertEqual(script.parse(__import__('json').dumps({**base, 'mode': 'OWN'}))[0]['mode'], 'own')
         with self.assertRaises(script.ScriptError):
             script.parse(__import__('json').dumps({**base, 'mode': 'wow'}))
@@ -177,6 +178,40 @@ class Own(unittest.TestCase):
         self.assertEqual(len(joiner.paths), 1)
 
 
+class Fetch(unittest.TestCase):
+    def _wheel(self, d, payload=b'#!/bin/sh\necho hi\n' + b'x' * 1_100_000):
+        import zipfile
+        path = os.path.join(d, 'fake.whl')
+        with zipfile.ZipFile(path, 'w') as z:
+            z.writestr('imageio_ffmpeg/binaries/ffmpeg-fake', payload)
+            z.writestr('imageio_ffmpeg/__init__.py', '')
+        import hashlib
+        return 'file://' + path, hashlib.sha256(open(path, 'rb').read()).hexdigest()
+
+    def test_download_checks_sum_and_unpacks(self):
+        d = tempfile.mkdtemp()
+        url, sha = self._wheel(d)
+        logs = []
+        base = os.path.join(d, 'data')
+        out = ownrec.fetch_ffmpeg(base, logs.append, url=url, sha256=sha)
+        self.assertTrue(out and os.path.isfile(out))
+        self.assertEqual(ownrec.find_ffmpeg(base) if not shutil.which('ffmpeg') else out, out)
+        self.assertFalse(os.path.exists(os.path.join(base, 'ffmpeg', 'download.tmp')))
+
+    def test_wrong_sum_is_refused(self):
+        d = tempfile.mkdtemp()
+        url, sha = self._wheel(d)
+        logs = []
+        self.assertIsNone(ownrec.fetch_ffmpeg(os.path.join(d, 'data'), logs.append, url=url, sha256='0' * 64))
+        self.assertFalse(os.path.exists(os.path.join(d, 'data', 'ffmpeg', ownrec._exe_name())))
+        self.assertTrue(any('сумм' in t for t in logs))
+
+    def test_wheel_table_has_pinned_sums(self):
+        for (plat, arch), (url, sha) in ownrec.FFMPEG_WHEELS.items():
+            self.assertTrue(url.startswith('https://files.pythonhosted.org/'))
+            self.assertEqual(len(sha), 64)
+
+
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'нет ffmpeg')
 class RealFfmpeg(unittest.TestCase):
     def test_command_makes_a_real_mp3(self):
@@ -186,7 +221,7 @@ class RealFfmpeg(unittest.TestCase):
         r = subprocess.run(ownrec.record_cmd(out), input=pcm, capture_output=True, timeout=60)
         self.assertEqual(r.returncode, 0)
         self.assertGreater(os.path.getsize(out), 1000)
-        self.assertAlmostEqual(ownrec.probe_duration(out), 3, delta=1)
+        self.assertAlmostEqual(ownrec.probe_duration(out, shutil.which('ffmpeg')), 3, delta=1)
 
 
 class RealLib(unittest.TestCase):
