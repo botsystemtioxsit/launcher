@@ -10,13 +10,14 @@
   </shell:WindowChrome.WindowChrome>
   <Border x:Name="WinRoot" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
   <Grid x:Name="ShellGrid">
-    <!-- Острова окна — одна общая фигура (MergedPanels.cs): линия только по внешнему краю, перемычка стоит у выбранной вкладки -->
-    <Path x:Name="Blob" Grid.RowSpan="3" IsHitTestVisible="False" Fill="{DynamicResource Panel}" Stroke="{DynamicResource Line}" StrokeThickness="1" StrokeLineJoin="Round"/>
     <Grid.RowDefinitions>
       <RowDefinition Height="52"/>
       <RowDefinition Height="Auto"/>
       <RowDefinition Height="*"/>
     </Grid.RowDefinitions>
+
+    <!-- Острова окна — одна общая фигура (MergedPanels.cs): линия только по внешнему краю, перемычка стоит у выбранной вкладки -->
+    <Path x:Name="Blob" Grid.RowSpan="3" IsHitTestVisible="False" Fill="{DynamicResource Panel}" Stroke="{DynamicResource Line}" StrokeThickness="1" StrokeLineJoin="Round"/>
 
     <!-- Верхняя полоса: название, аккаунт, свернуть / развернуть / закрыть -->
     <Border x:Name="BarIsland" Grid.Row="0" Background="Transparent" CornerRadius="12" Margin="8,8,8,0">
