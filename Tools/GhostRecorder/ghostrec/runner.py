@@ -112,7 +112,7 @@ class Job:
         if self.joiner and self.cfg.get('join'):
             await self.joiner.ensure(self.entity)
         if self.own is not None:
-            await self.own.tick(self.entity, self.target)
+            await self.own.tick(self.entity, self.target, call=st)
         if self.cfg.get('mode') == 'own':
             return                                           # запись Telegram в этом режиме не трогаем совсем
         if st.recording:

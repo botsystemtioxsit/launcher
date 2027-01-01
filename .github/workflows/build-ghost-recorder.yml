@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install telethon==1.45.0 py-tgcalls==3.0.1
+      - run: pip install telethon==1.45.0 py-tgcalls==3.0.1 pillow==11.1.0
       - name: Tests
         run: python -m unittest discover -s tests -v
       - name: Window smoke test
@@ -50,7 +50,7 @@ jobs:
           $env:GSR_DIR = Join-Path $env:RUNNER_TEMP 'gsr'
           python -c "from ghostrec.app import App; a=App(); a.update(); a.destroy(); print('window ok')"
       - name: Build exe
-        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --icon ../ChatAccounts/assets/ca.ico --name GhostShellRecorder run.py
+        run: pyinstaller --noconfirm --onefile --windowed --collect-all pytgcalls --collect-all ntgcalls --hidden-import PIL.Image --hidden-import PIL.ImageDraw --hidden-import PIL.ImageFont --icon ../ChatAccounts/assets/ca.ico --name GhostShellRecorder run.py
       - name: Smoke test of the built exe (video-call library loads)
         shell: pwsh
         run: |
@@ -58,6 +58,10 @@ jobs:
           $p = Start-Process -FilePath dist\GhostShellRecorder.exe -ArgumentList '--selftest-join', $out -Wait -PassThru
           if (Test-Path $out) { Get-Content $out }
           if ($p.ExitCode -ne 0 -or (Get-Content $out -Raw).Trim() -ne 'ok') { throw "selftest-join failed ($($p.ExitCode))" }
+          $out2 = Join-Path $env:RUNNER_TEMP 'selftest-video.txt'
+          $p2 = Start-Process -FilePath dist\GhostShellRecorder.exe -ArgumentList '--selftest-video', $out2 -Wait -PassThru
+          if (Test-Path $out2) { Get-Content $out2 }
+          if ($p2.ExitCode -ne 0 -or (Get-Content $out2 -Raw).Trim() -ne 'ok') { throw "selftest-video failed ($($p2.ExitCode))" }
       - name: Checksum
         shell: pwsh
         run: |

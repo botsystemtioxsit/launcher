@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.86.4"
+VERSION = "1.86.5"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -2987,7 +2987,7 @@ def rc_install(progress=None, note=None):
     progress(50)
     if not os.environ.get("GSL_CA_NO_PIP"):
         note("Ставлю библиотеки Telegram (это занимает пару минут)…")
-        r = subprocess.run([rc_python(), "-m", "pip", "install", "-q", "--disable-pip-version-check", "telethon==1.45.0", "py-tgcalls==3.0.1"],
+        r = subprocess.run([rc_python(), "-m", "pip", "install", "-q", "--disable-pip-version-check", "telethon==1.45.0", "py-tgcalls==3.0.1", "pillow==11.1.0"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             tail = r.stdout.decode("utf-8", "replace").strip().splitlines()[-3:]

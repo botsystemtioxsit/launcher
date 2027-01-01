@@ -86,5 +86,8 @@ class FakeApi:
     async def send_path(self, target, path, caption):
         self.sent_paths.append((target, path, caption, __import__('os').path.getsize(path)))
 
+    async def people(self, st):
+        return [dict(p) for p in getattr(self, 'crowd', [])]
+
     async def say(self, target, text):
         self.said.append((target, text))

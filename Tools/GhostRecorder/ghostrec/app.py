@@ -187,6 +187,7 @@ class App(tk.Tk):
                 state = 'выложено в канал'
             else:
                 state = 'не выложено: ' + (d.get('note') or 'ошибка отправки')[:60]
+            state = ('видео · ' if d.get('kind') == 'video' else 'звук · ') + state
             when = f"{deliver.stamp(d['start'], tz).replace(' МСК', '')} — {deliver.stamp(d['end'], tz)[11:]}"
             size = f"{d.get('size', 0) / 1048576:.1f} МБ"
             self.t_rec.insert('', 'end', iid=iid, values=(when, deliver.hms(d.get('duration', 0)), size, state))
@@ -229,9 +230,10 @@ class App(tk.Tk):
             return
         from tkinter import filedialog
         import shutil
-        name = time.strftime('запись-%Y-%m-%d-%H-%M.mp3', time.gmtime(d['start']))
-        dest = filedialog.asksaveasfilename(parent=self, defaultextension='.mp3', initialfile=name,
-                                            filetypes=[('Звук MP3', '*.mp3'), ('Все файлы', '*.*')])
+        ext = os.path.splitext(d['path'])[1].lower() or '.mp3'
+        name = time.strftime('запись-%Y-%m-%d-%H-%M', time.gmtime(d['start'])) + ext
+        dest = filedialog.asksaveasfilename(parent=self, defaultextension=ext, initialfile=name,
+                                            filetypes=[('Видео MP4' if ext == '.mp4' else 'Звук MP3', '*' + ext), ('Все файлы', '*.*')])
         if not dest:
             return
         try:

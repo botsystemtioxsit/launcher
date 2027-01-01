@@ -23,6 +23,17 @@ def main(argv):
         with open(out, 'w', encoding='utf-8') as f:
             f.write(res)
         return 0 if res == 'ok' else 1
+    if len(argv) >= 2 and argv[0] == '--selftest-video':          # в собранной программе рисуется кадр для видео
+        try:
+            from . import ownrec
+            pil = ownrec.load_pil()
+            im = ownrec.render_frame(pil, 'test', 'x', [{'id': 1, 'name': 'Анна', 'active': 0, 'muted': False}], 0, 'y')
+            res = 'ok' if im.size == (ownrec.VID_W, ownrec.VID_H) else f'bad size {im.size}'
+        except Exception as ex:
+            res = f'{type(ex).__name__}: {ex}'
+        with open(argv[1], 'w', encoding='utf-8') as f:
+            f.write(res)
+        return 0 if res == 'ok' else 1
     if argv[:1] == ['--version']:
         print(VERSION)
         return 0
