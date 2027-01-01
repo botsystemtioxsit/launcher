@@ -85,13 +85,13 @@ class Joiner:
             self.fails += 1
             self.log(f'Не получилось зайти в видеочат: {type(ex).__name__}: {ex}')
 
-    async def start_record(self, entity, path):
+    async def start_record(self, entity, path, ffmpeg='ffmpeg'):
         """Начать писать входящий звук звонка в файл (py-tgcalls record + ffmpeg). Прежний файл перестаёт расти."""
         from ntgcalls import MediaSource
         from pytgcalls.list_to_cmd import list_to_cmd
         from pytgcalls.types.raw import AudioParameters, AudioStream, Stream
         from . import ownrec
-        stream = Stream(microphone=AudioStream(MediaSource.SHELL, list_to_cmd(ownrec.record_cmd(path)),
+        stream = Stream(microphone=AudioStream(MediaSource.SHELL, list_to_cmd(ownrec.record_cmd(path, ffmpeg)),
                                                AudioParameters(ownrec.RATE, 1)), speaker=None, camera=None, screen=None)
         await (await self._tgc()).record(self.peer_id(entity), stream)
 

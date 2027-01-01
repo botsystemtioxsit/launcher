@@ -6,6 +6,7 @@ DEFAULT_TEXT = '''{
   "publish": "https://t.me/ссылка_на_канал_или_чат_куда_выкладывать",
   "segmentMinutes": 180,
   "join": true,
+  "mode": "own",
   "title": "Запись видеочата",
   "tz": "Europe/Moscow"
 }
@@ -38,11 +39,11 @@ def _one(d, n):
         raise ScriptError(f'Скрипт {n}: "segmentMinutes" — от 1 до 1440 минут.')
     title = ' '.join(str(d.get('title') or '').split())[:100]
     tz = str(d.get('tz') or 'Europe/Moscow').strip()[:40]
-    mode = str(d.get('mode') or 'telegram').strip().lower()
+    join = d.get('join', True) is not False
+    mode = str(d.get('mode') or ('own' if join else 'telegram')).strip().lower()
     if mode not in MODES:
         raise ScriptError(f'Скрипт {n}: "mode" — одно из: {", ".join(MODES)} '
-                          '(telegram — запись Telegram, own — запись звука самой программой, both — обе).')
-    join = d.get('join', True) is not False
+                          '(own — программа пишет звук сама, telegram — запись Telegram, both — обе).')
     if mode != 'telegram' and not join:
         raise ScriptError(f'Скрипт {n}: для "mode": "{mode}" аккаунт должен заходить в видеочат — уберите "join": false.')
     return {'chat': chat, 'publish': pub, 'segmentMinutes': seg, 'join': join, 'mode': mode,

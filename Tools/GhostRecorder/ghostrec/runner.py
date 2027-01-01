@@ -49,16 +49,17 @@ class Job:
         if mode != 'telegram':
             if self.joiner is None:
                 raise RuntimeError('Для своей записи аккаунт должен заходить в видеочат («join»: true).')
-            if not ownrec.ffmpeg_ok():
-                msg = ('Для своей записи нужен ffmpeg, а его нет в системе. Linux: sudo apt install -y ffmpeg · '
-                       'Windows: winget install ffmpeg (и перезапустите программу).')
+            from . import store
+            exe = await asyncio.get_event_loop().run_in_executor(None, ownrec.ensure_ffmpeg, store.base_dir(), self.log)
+            if not exe:
+                msg = ('Для своей записи нужен ffmpeg, а скачать его не вышло. Поставьте сам: '
+                       'Linux: sudo apt install -y ffmpeg · Windows: winget install ffmpeg (и перезапустите программу).')
                 if mode == 'own':
                     raise RuntimeError(msg)
                 self.log(f'{msg} Пока работаю только с записью Telegram.')
             else:
-                from . import store
                 self.own = ownrec.OwnRec(self.cfg, self.joiner, self.api, self.log, store.base_dir(),
-                                         clock=self.clock, sleep=self.sleep)
+                                         clock=self.clock, sleep=self.sleep, ffmpeg=exe)
         self.log(f'Работаю (режим записи: {mode}). Отрезок {self.cfg["segmentMinutes"]} мин по мировому времени (UTC).')
 
     async def run(self):
