@@ -47,7 +47,7 @@ class Library(unittest.TestCase):
 
     def test_delete_never_touches_a_file_outside_the_folder(self):
         outside = os.path.join(self.base, 'secret.txt')
-        with open(outside, 'w') as f:
+        with open(outside, 'w', encoding='utf-8') as f:
             f.write('нельзя')
         library.add(outside, 1, 2, 1, 5, base=self.base)                      # подложенная запись в списке
         self.assertFalse(library.list_items(self.base)[0]['exists'])          # не считается записью
@@ -55,7 +55,7 @@ class Library(unittest.TestCase):
         self.assertTrue(os.path.exists(outside))                              # сам файл цел
 
     def test_broken_index_is_ignored(self):
-        with open(os.path.join(self.base, library.INDEX), 'w') as f:
+        with open(os.path.join(self.base, library.INDEX), 'w', encoding='utf-8') as f:
             f.write('{не json')
         self.assertEqual(library.list_items(self.base), [])
         a = self._file('a.mp3')
