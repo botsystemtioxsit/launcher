@@ -14,7 +14,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import deliver, library, timegrid
+from . import deliver, store, timegrid
 
 RATE = 48000
 BITRATE = '48k'                 # моно, речь: ~65 МБ за 3 часа
@@ -141,7 +141,7 @@ class OwnRec:
         self.cfg, self.joiner, self.api, self._log = cfg, joiner, api, log
         self.ffmpeg = ffmpeg
         self.base = base_dir
-        self.dir = os.path.join(base_dir, library.FOLDER)
+        self.dir = os.path.join(base_dir, store.REC_FOLDER)
         self.clock, self.sleep = clock, sleep
         self.cur = None                    # {'start', 'end', 'path'}
         self.n = 0
@@ -243,7 +243,7 @@ class OwnRec:
 
     def _keep(self, path, seg, end, dur, size, published, note=''):
         try:
-            library.add(path, seg['start'], end, dur or max(0, end - seg['start']), size, self.cfg.get('title', ''),
+            store.rec_add(path, seg['start'], end, dur or max(0, end - seg['start']), size, self.cfg.get('title', ''),
                         published, note, base=self.base)
         except Exception as ex:
             self.log(f'Не получилось внести запись в список: {type(ex).__name__}: {ex}')
