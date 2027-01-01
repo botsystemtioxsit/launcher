@@ -33,14 +33,40 @@ public partial class MainWindow
         head.Children.Add(new Border { Margin = new Thickness(0, 0, 10, 0), Child = Icons.Make(iconKey, Icons.IsPicture(iconKey) ? 34 : 22, null, false, true), VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 130 });
         col.Children.Add(head);
-        col.Children.Add(body);
+        // Описание, версии и пометки в плитке не показываем — они в меню шестерёнки («Информация…»); на виду остаются только ошибки (красным)
+        if (info == null) col.Children.Add(body);
+        else { var errs = ErrorsOnly(body); if (errs != null) col.Children.Add(errs); }
         if (actions != null) col.Children.Add(ActionBar(actions, info));
         root.Child = col;
         return root;
     }
 
+    // Из тела карточки оставляем только красные строки (причина сбоя): всё остальное ушло в «Информацию»
+    UIElement? ErrorsOnly(UIElement body)
+    {
+        var red = (Res("Red") as SolidColorBrush)?.Color;
+        var found = new List<TextBlock>();
+        void Walk(DependencyObject d)
+        {
+            if (d is TextBlock tb && red != null && tb.Foreground is SolidColorBrush sb && sb.Color == red && !string.IsNullOrWhiteSpace(tb.Text)) { found.Add(tb); return; }
+            if (d is Panel p) foreach (var c in p.Children.Cast<UIElement>().ToList()) Walk(c);
+            else if (d is Border b && b.Child != null) Walk(b.Child);
+        }
+        Walk(body);
+        if (found.Count == 0) return null;
+        var box = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        foreach (var tb in found)
+        {
+            (VisualTreeHelper.GetParent(tb) as Panel)?.Children.Remove(tb);
+            if (tb.Parent is Border pb) pb.Child = null;
+            tb.TextWrapping = TextWrapping.Wrap; tb.FontSize = 12;
+            box.Children.Add(tb);
+        }
+        return box;
+    }
+
     // Нижняя строка плитки. Карточки собирают кнопки как раньше (список кнопок), а здесь они раскладываются по-новому:
-    // главная кнопка — на всю ширину; «Обновить» (если есть новая версия) — жёлтой полосой над ней; всё остальное уходит в меню шестерёнки.
+    // главная кнопка — на всю ширину («Обновить» занимает её место, пока есть новая версия); всё остальное, информация и описание — в меню шестерёнки.
     // Кнопки узнаём по Tag (его ставит MakeButton: стиль или role), а не по надписи — надписи переводятся.
     UIElement ActionBar(UIElement actions, CardInfo? info)
     {
@@ -65,21 +91,18 @@ public partial class MainWindow
         var update = buttons.FirstOrDefault(b => Role(b) == "update" && b != primary);
         var extra = buttons.Where(b => b != primary && b != update && Role(b) != "Ghost").ToList();
 
+        // Вышла новая версия — «Обновить» ЗАНИМАЕТ место главной кнопки, а «Открыть» уходит в шестерёнку; после установки плитка перерисуется, и снова будет «Открыть»
+        var main = primary;
+        if (update != null) { main = update; extra.Insert(0, primary); }
+
         var bar = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        if (update != null)
-        {
-            var up = Proxy(update);
-            up.Content = "▲ " + update.Content;
-            up.Style = (Style)FindResource("Warn");
-            up.Margin = new Thickness(0, 0, 0, 8);
-            bar.Children.Add(up);
-        }
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var big = Proxy(primary);
+        var big = Proxy(main);
+        if (update != null) { big.Content = "▲ " + update.Content; big.Style = (Style)FindResource("Warn"); }
         big.Padding = new Thickness(12, 9, 12, 9);
         line.Children.Add(big);
-        if (extra.Count > 0)
+        if (extra.Count > 0 || info != null)   // описание и версии лежат в шестерёнке, поэтому она есть и у ещё не установленных
         {
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var gear = GearButton(extra, info);

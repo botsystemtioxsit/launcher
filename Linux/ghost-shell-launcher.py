@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.86.6"
+VERSION = "1.86.7"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -4305,14 +4305,15 @@ def run_gui(on_ready=None, start_hidden=False):
             nm.set_max_width_chars(20)
             head.pack_start(nm, False, False, 0)
             col.pack_start(head, False, False, 6)
-            d = lbl(desc, "muted", wrap=True)
-            d.set_lines(2)
-            d.set_ellipsize(Pango.EllipsizeMode.END)
-            d.set_max_width_chars(30)
-            d.set_tooltip_text(desc)
-            col.pack_start(d, False, False, 4)
-            col.pack_start(lbl(meta, "small", wrap=True), False, False, 4)
-            if chips:
+            if not info:                      # описание, версии и пометки — в шестерёнке («Информация…»); на виду только название и кнопки
+                d = lbl(desc, "muted", wrap=True)
+                d.set_lines(2)
+                d.set_ellipsize(Pango.EllipsizeMode.END)
+                d.set_max_width_chars(30)
+                d.set_tooltip_text(desc)
+                col.pack_start(d, False, False, 4)
+                col.pack_start(lbl(meta, "small", wrap=True), False, False, 4)
+            if chips and not info:
                 fb = Gtk.FlowBox()
                 fb.set_selection_mode(Gtk.SelectionMode.NONE)
                 fb.set_max_children_per_line(3)
@@ -4379,12 +4380,14 @@ def run_gui(on_ready=None, start_hidden=False):
             bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             for b in pinned:
                 bar.pack_start(self._proxy(b), False, False, 0)
-            if upd is not None:
-                bar.pack_start(self._proxy(upd, "▲ Обновить", "updbtn"), False, False, 0)
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            big = self._proxy(main)
+            if upd is not None:               # есть новая версия — «Обновить» занимает место главной кнопки, а она уходит в шестерёнку
+                big = self._proxy(upd, "▲ Обновить", "updbtn")
+                extra.insert(0, main)
+            else:
+                big = self._proxy(main)
             line.pack_start(big, True, True, 0)
-            if extra:
+            if extra or info:
                 line.pack_start(self.gear(extra, info), False, False, 0)
             bar.pack_start(line, False, False, 0)
             return bar
