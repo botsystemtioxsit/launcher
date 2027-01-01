@@ -50,13 +50,19 @@
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
-        <!-- «Шейки»: острова соединены закруглёнными перемычками, как на макете (полоса — меню, меню — содержимое, полоса — карточка аккаунта) -->
-        <Path Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="40,0,0,0" Fill="{DynamicResource Panel}" Panel.ZIndex="3" IsHitTestVisible="False"
-              Data="M0,-1 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V25 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
-        <Path Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="208,54,0,0" Fill="{DynamicResource Panel}" Panel.ZIndex="3" IsHitTestVisible="False"
-              Data="M-1,0 V70 H0 A12,12 0 0 1 12,58 A12,12 0 0 1 24,70 H25 V0 H24 A12,12 0 0 1 12,12 A12,12 0 0 1 0,0 Z"/>
-        <Path x:Name="RailNeck" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="69,0,0,0" Fill="{DynamicResource Panel}" Panel.ZIndex="3" IsHitTestVisible="False"
-              Data="M0,-1 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V25 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
+        <!-- «Шейки»: острова соединены закруглёнными перемычками; на изгибах та же светлая линия, что и у островов (макет владельца) -->
+        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="40,0,0,0" Width="70" Height="24" Panel.ZIndex="3" IsHitTestVisible="False">
+          <Path Fill="{DynamicResource Panel}" Data="M0,-2 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V26 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
+          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 M70,0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24"/>
+        </Grid>
+        <Grid Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="208,54,0,0" Width="24" Height="70" Panel.ZIndex="3" IsHitTestVisible="False">
+          <Path Fill="{DynamicResource Panel}" Data="M-2,0 V70 H0 A12,12 0 0 1 12,58 A12,12 0 0 1 24,70 H26 V0 H24 A12,12 0 0 1 12,12 A12,12 0 0 1 0,0 Z"/>
+          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,70 A12,12 0 0 1 12,58 A12,12 0 0 1 24,70 M24,0 A12,12 0 0 1 12,12 A12,12 0 0 1 0,0"/>
+        </Grid>
+        <Grid x:Name="RailNeck" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="69,0,0,0" Width="70" Height="24" Panel.ZIndex="3" IsHitTestVisible="False">
+          <Path Fill="{DynamicResource Panel}" Data="M0,-2 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V26 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
+          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 M70,0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24"/>
+        </Grid>
 
         <Border Grid.Column="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Margin="8,24,0,8" Padding="12,18">
           <DockPanel>
