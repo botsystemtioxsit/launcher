@@ -13,7 +13,7 @@ namespace BattleLauncher;
 // выбор версии, удаление и прочее. Один и тот же вид у «Приложений», «Оформления», «Сети и защиты», «Игр», «Телефона» и «Расширений».
 public partial class MainWindow
 {
-    const double TileW = 268;
+    const double TileW = 214;
 
     // Что известно о карточке — для пунктов «Информация» и «Выбрать версию» в меню шестерёнки.
     // Def и InstallVersion заполнены только у программ с отдельной EXE-версией в релизах: у остальных выбирать версию не из чего.
@@ -24,14 +24,14 @@ public partial class MainWindow
     {
         var root = new Border
         {
-            Width = TileW, Margin = new Thickness(0, 0, 14, 14),
-            Background = Res("Panel"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1),
+            Width = TileW, Margin = new Thickness(0, 0, 12, 12),
+            Background = Res("Panel2"), BorderBrush = Res("Line"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
         }.WithSkin();
         var col = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         head.Children.Add(new Border { Margin = new Thickness(0, 0, 10, 0), Child = Icons.Make(iconKey, Icons.IsPicture(iconKey) ? 34 : 22, null, false, true), VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 190 });
+        head.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 130 });
         col.Children.Add(head);
         col.Children.Add(body);
         if (actions != null) col.Children.Add(ActionBar(actions, info));

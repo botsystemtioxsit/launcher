@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.86.5"
+VERSION = "1.86.6"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -46,7 +46,7 @@ APP = {
     "asset": re.compile(r"^battle-admin-desktop-(\d+\.\d+\.\d+)-x86_64\.AppImage$"),
     "icon": "ghost-shell-terminal",
 }
-TILE_W = 268          # ширина плитки (как в Windows-лаунчере)
+TILE_W = 214          # ширина плитки (как в Windows-лаунчере)
 LAUNCHER_REPO = "botsystemtioxsit/launcher"
 LAUNCHER_TAG = "linux-latest"
 
@@ -3290,12 +3290,13 @@ CSS = b"""
 * { font-family: "Segoe UI Variable", "Segoe UI", "Noto Sans", "Cantarell", "DejaVu Sans", sans-serif; }
 window { background-color: #12071F; }
 label { color: #F7F2FF; font-size: 14px; }
-headerbar { background-image: none; background-color: #0D0516; border: none; box-shadow: none; min-height: 44px; padding: 0 6px; }
+headerbar { background-image: none; background-color: #1B0F2E; border: none; box-shadow: none; min-height: 44px; padding: 0 6px; }
 headerbar label { font-size: 12px; }
 headerbar button.titlebutton { background-image: none; background-color: transparent; border: none; box-shadow: none; min-width: 38px; min-height: 30px; padding: 0; border-radius: 4px; }
 headerbar button.titlebutton:hover { background-color: #261640; }
 headerbar button.titlebutton.close:hover { background-color: #FF3131; }
-.sidebar { background-color: #0D0516; padding: 18px 12px 14px 12px; }
+.sidebar { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 12px; padding: 18px 12px 14px 12px; }
+.island { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 12px; }
 .brand { font-size: 14px; font-weight: 600; }
 .navbtn { background-image: none; background-color: transparent; border: none; box-shadow: none; border-radius: 4px; padding: 9px 10px; }
 .navbtn:hover { background-color: #1B0F2E; }
@@ -3307,7 +3308,7 @@ headerbar button.titlebutton.close:hover { background-color: #FF3131; }
 .muted { color: #B8A8D8; font-size: 13px; }
 .small { color: #B8A8D8; font-size: 12px; }
 .name { color: #F7F2FF; font-size: 17px; font-weight: 600; }
-.tile { background-color: #1B0F2E; border: 1px solid #3B2A5C; border-radius: 8px; }
+.tile { background-color: #261640; border: 1px solid #3B2A5C; border-radius: 8px; }
 .tile:hover { border-color: #8B5CF6; }
 .bigglyph { color: #F5C542; font-size: 120px; opacity: 0.12; margin: -18px -22px 0 0; }
 .tile button { padding: 8px 12px; font-size: 13px; }
@@ -3718,7 +3719,11 @@ def run_gui(on_ready=None, start_hidden=False):
             self.upd_rev.add(ub)
             root.pack_start(self.upd_rev, False, False, 0)
 
-            body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            body.set_margin_start(8)
+            body.set_margin_end(8)
+            body.set_margin_top(8)
+            body.set_margin_bottom(8)
             root.pack_start(body, True, True, 0)
 
             # --- боковое меню
@@ -3762,7 +3767,10 @@ def run_gui(on_ready=None, start_hidden=False):
 
             # --- страница
             ov = Gtk.Overlay()
-            body.pack_start(ov, True, True, 0)
+            island = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            island.get_style_context().add_class("island")        # содержимое — отдельный «остров», как в Windows-лаунчере
+            island.pack_start(ov, True, True, 0)
+            body.pack_start(island, True, True, 0)
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
             page.set_border_width(30)
             ov.add(page)
