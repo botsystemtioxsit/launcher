@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from fakes import Clock, FakeApi
-from ghostrec import ownrec, runner, script, timegrid
+from ghostrec import library, ownrec, runner, script, timegrid
 
 STEP = 180 * 60
 BASE = (1_800_000_000 // STEP + 1) * STEP
@@ -104,7 +104,11 @@ class Own(unittest.TestCase):
         self.assertEqual(tgt, '@chan')
         self.assertIn('Записано самой программой', cap)
         self.assertIn('Начало', cap)
-        self.assertFalse(os.path.exists(path))                    # выложенный файл с диска убран
+        self.assertTrue(os.path.exists(path))                     # выложенный файл остался на диске
+        items = library.list_items(tmp)                           # и записан в список «Записи»
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]['published'] and items[0]['exists'])
+        self.assertEqual(items[0]['path'], path)
 
     def test_account_drops_out_publishes_with_warning(self):
         clock, api, job, joiner, logs, tmp = make()
@@ -131,6 +135,25 @@ class Own(unittest.TestCase):
         run(go())
         self.assertEqual(api.sent_paths, [])
         self.assertTrue(any('звук не записался' in t[1] for t in api.said))
+
+    def test_failed_upload_keeps_file_in_library(self):
+        clock, api, job, joiner, logs, tmp = make()
+
+        async def boom(*a):
+            raise RuntimeError('нет связи')
+        api.send_path = boom
+
+        async def go():
+            await job.tick()
+            clock.t = BASE + STEP + 2
+            await job.tick()
+            await job.own.drain()
+        run(go())
+        items = library.list_items(tmp)
+        self.assertEqual(len(items), 1)
+        self.assertFalse(items[0]['published'])
+        self.assertTrue(items[0]['exists'])
+        self.assertIn('нет связи', items[0]['note'])
 
     def test_start_failure_retries_later_not_every_tick(self):
         clock, api, job, joiner, logs, tmp = make()

@@ -14,7 +14,7 @@ import time
 import urllib.request
 import zipfile
 
-from . import deliver, timegrid
+from . import deliver, library, timegrid
 
 RATE = 48000
 BITRATE = '48k'                 # моно, речь: ~65 МБ за 3 часа
@@ -129,11 +129,19 @@ def probe_duration(path, exe=None):
     return 0
 
 
+def _size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
 class OwnRec:
     def __init__(self, cfg, joiner, api, log, base_dir, clock=time.time, sleep=asyncio.sleep, ffmpeg='ffmpeg'):
         self.cfg, self.joiner, self.api, self._log = cfg, joiner, api, log
         self.ffmpeg = ffmpeg
-        self.dir = os.path.join(base_dir, 'own-records')
+        self.base = base_dir
+        self.dir = os.path.join(base_dir, library.FOLDER)
         self.clock, self.sleep = clock, sleep
         self.cur = None                    # {'start', 'end', 'path'}
         self.n = 0
@@ -227,10 +235,15 @@ class OwnRec:
             cap = deliver.caption(self.cfg.get('title', ''), seg['start'], end, 1, 1, dur, max(60, end - seg['start']),
                                   self.cfg['tz'], unplanned) + '\n🎧 Записано самой программой, не Telegram.'
             await self.api.send_path(self.target, path, cap)
-            self.log(f'Выложено: {when}, {deliver.hms(dur)}, {size // 1024} КБ.')
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            self.log(f'Выложено: {when}, {deliver.hms(dur)}, {size // 1024} КБ. Копия осталась в списке «Записи».')
+            self._keep(path, seg, end, dur, size, True)
         except Exception as ex:
-            self.log(f'Не получилось выложить свою запись ({path}): {type(ex).__name__}: {ex}. Файл оставлен на диске.')
+            self._keep(path, seg, end, 0, _size(path), False, f'{type(ex).__name__}: {ex}')
+            self.log(f'Не получилось выложить свою запись ({path}): {type(ex).__name__}: {ex}. Файл оставлен в списке «Записи».')
+
+    def _keep(self, path, seg, end, dur, size, published, note=''):
+        try:
+            library.add(path, seg['start'], end, dur or max(0, end - seg['start']), size, self.cfg.get('title', ''),
+                        published, note, base=self.base)
+        except Exception as ex:
+            self.log(f'Не получилось внести запись в список: {type(ex).__name__}: {ex}')
