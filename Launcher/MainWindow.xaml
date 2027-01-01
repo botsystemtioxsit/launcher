@@ -9,7 +9,9 @@
     <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="8" UseAeroCaptionButtons="False"/>
   </shell:WindowChrome.WindowChrome>
   <Border x:Name="WinRoot" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
-  <Grid>
+  <Grid x:Name="ShellGrid">
+    <!-- Острова окна — одна общая фигура (MergedPanels.cs): линия только по внешнему краю, перемычка стоит у выбранной вкладки -->
+    <Path x:Name="Blob" Grid.RowSpan="3" IsHitTestVisible="False" Fill="{DynamicResource Panel}" Stroke="{DynamicResource Line}" StrokeThickness="1" StrokeLineJoin="Round"/>
     <Grid.RowDefinitions>
       <RowDefinition Height="52"/>
       <RowDefinition Height="Auto"/>
@@ -17,7 +19,7 @@
     </Grid.RowDefinitions>
 
     <!-- Верхняя полоса: название, аккаунт, свернуть / развернуть / закрыть -->
-    <Border Grid.Row="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Margin="8,8,8,0">
+    <Border x:Name="BarIsland" Grid.Row="0" Background="Transparent" CornerRadius="12" Margin="8,8,8,0">
     <Grid>
       <TextBlock Text="Ghost Shell Launcher" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Text}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -50,21 +52,7 @@
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
-        <!-- «Шейки»: острова соединены закруглёнными перемычками; на изгибах та же светлая линия, что и у островов (макет владельца) -->
-        <Grid Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="40,0,0,0" Width="70" Height="24" Panel.ZIndex="3" IsHitTestVisible="False">
-          <Path Fill="{DynamicResource Panel}" Data="M0,-2 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V26 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
-          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 M70,0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24"/>
-        </Grid>
-        <Grid Grid.Column="0" Grid.ColumnSpan="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="208,54,0,0" Width="24" Height="70" Panel.ZIndex="3" IsHitTestVisible="False">
-          <Path Fill="{DynamicResource Panel}" Data="M-2,0 V70 H0 A12,12 0 0 1 12,58 A12,12 0 0 1 24,70 H26 V0 H24 A12,12 0 0 1 12,12 A12,12 0 0 1 0,0 Z"/>
-          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,70 A12,12 0 0 1 12,58 A12,12 0 0 1 24,70 M24,0 A12,12 0 0 1 12,12 A12,12 0 0 1 0,0"/>
-        </Grid>
-        <Grid x:Name="RailNeck" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="69,0,0,0" Width="70" Height="24" Panel.ZIndex="3" IsHitTestVisible="False">
-          <Path Fill="{DynamicResource Panel}" Data="M0,-2 H70 V0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24 V26 H0 V24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 Z"/>
-          <Path Stroke="{DynamicResource Line}" StrokeThickness="1" Data="M0,24 A12,12 0 0 0 12,12 A12,12 0 0 0 0,0 M70,0 A12,12 0 0 0 58,12 A12,12 0 0 0 70,24"/>
-        </Grid>
-
-        <Border Grid.Column="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Margin="8,24,0,8" Padding="12,18">
+        <Border x:Name="SideIsland" Grid.Column="0" Background="Transparent" CornerRadius="12" Margin="8,24,0,8" Padding="13,19">
           <DockPanel>
             <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
             <StackPanel x:Name="LangRow" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,0,0,12"/>
@@ -94,7 +82,7 @@
           </DockPanel>
         </Border>
 
-        <Border Grid.Column="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Margin="24,24,0,8">
+        <Border x:Name="ContentIsland" Grid.Column="1" Background="Transparent" CornerRadius="12" Margin="24,24,0,8">
         <Grid>
          <Grid.RowDefinitions>
            <RowDefinition Height="*"/>
@@ -219,7 +207,7 @@
         </Grid>
 
         <!-- Узкая полоса, пока что-то скачивается или устанавливается; подробности — в окне «Загрузки» (содержимое — MainWindow.Ops.cs) -->
-        <Border x:Name="OpsDock" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Accent}" BorderThickness="0,1,0,0" Padding="22,10,22,10">
+        <Border x:Name="OpsDock" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Accent}" BorderThickness="0,1,0,0" CornerRadius="0,0,12,12" Padding="22,10,22,10">
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
@@ -237,8 +225,8 @@
         </Border>
 
         <!-- Карточка аккаунта: аватарка и две строки (аватарки нет, пока человек не вошёл) -->
-        <Border x:Name="RailCard" Grid.Column="2" VerticalAlignment="Top" Width="176" Margin="16,24,8,0" Padding="14" Cursor="Hand"
-                Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" MouseLeftButtonUp="RailCard_Click">
+        <Border x:Name="RailCard" Grid.Column="2" VerticalAlignment="Top" Width="176" Margin="16,24,8,0" Padding="15" Cursor="Hand"
+                Background="Transparent" CornerRadius="12" MouseLeftButtonUp="RailCard_Click">
           <StackPanel HorizontalAlignment="Center">
             <ContentControl x:Name="RailAvatar" HorizontalAlignment="Center" Margin="0,0,0,8"/>
             <TextBlock x:Name="RailName" FontWeight="SemiBold" TextAlignment="Center" TextTrimming="CharacterEllipsis"/>
