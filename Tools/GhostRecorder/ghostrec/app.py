@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from . import VERSION, deliver, library, report, script, store
+from . import VERSION, deliver, report, script, store
 from .login import Login, LoginError, NeedPassword
 
 BG, PANEL, FG, MUTED, ACC, ON_ACC, RED = '#12071F', '#1E1033', '#EAF8FF', '#A99BC4', '#F5C542', '#12071F', '#FF3131'
@@ -168,7 +168,7 @@ class App(tk.Tk):
 
     # ---------- записи (список файлов, сделанных самой программой) ----------
     def _fill_records(self):
-        items = library.list_items()
+        items = store.rec_list()
         sig = [(d['path'], d.get('size'), d.get('published'), d['exists']) for d in items]
         if sig == self._rec_sig:
             return
@@ -192,7 +192,7 @@ class App(tk.Tk):
             self.t_rec.insert('', 'end', iid=iid, values=(when, deliver.hms(d.get('duration', 0)), size, state))
         if keep and keep in self._rec_items:
             self.t_rec.selection_set(keep)
-        self.l_rec.configure(text=f'Всего {len(items)} запис., {library.total_size() / 1048576:.0f} МБ на диске. Сами не стираются — удаляйте ненужные.')
+        self.l_rec.configure(text=f'Всего {len(items)} запис., {store.rec_total() / 1048576:.0f} МБ на диске. Сами не стираются — удаляйте ненужные.')
 
     def _tick_records(self):
         try:
@@ -221,7 +221,7 @@ class App(tk.Tk):
     def _rec_folder(self):
         d = self._rec_pick()
         if d:
-            self._open_path(os.path.dirname(d['path']) if d['exists'] else library.folder())
+            self._open_path(os.path.dirname(d['path']) if d['exists'] else store.rec_folder())
 
     def _rec_save(self):
         d = self._rec_pick()
@@ -247,7 +247,7 @@ class App(tk.Tk):
         from tkinter import messagebox
         if not messagebox.askyesno('Удалить запись', 'Удалить эту запись с компьютера? Файл в канале останется, а здесь его больше не будет.', parent=self):
             return
-        library.delete(d['path'])
+        store.rec_delete(d['path'])
         self._rec_sig = None
         self._fill_records()
         self.log('Запись удалена с компьютера.')

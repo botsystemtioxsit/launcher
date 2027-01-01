@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from fakes import Clock, FakeApi
-from ghostrec import library, ownrec, runner, script, timegrid
+from ghostrec import ownrec, store as library, runner, script, timegrid
 
 STEP = 180 * 60
 BASE = (1_800_000_000 // STEP + 1) * STEP
@@ -105,7 +105,7 @@ class Own(unittest.TestCase):
         self.assertIn('Записано самой программой', cap)
         self.assertIn('Начало', cap)
         self.assertTrue(os.path.exists(path))                     # выложенный файл остался на диске
-        items = library.list_items(tmp)                           # и записан в список «Записи»
+        items = library.rec_list(tmp)                           # и записан в список «Записи»
         self.assertEqual(len(items), 1)
         self.assertTrue(items[0]['published'] and items[0]['exists'])
         self.assertEqual(items[0]['path'], path)
@@ -149,7 +149,7 @@ class Own(unittest.TestCase):
             await job.tick()
             await job.own.drain()
         run(go())
-        items = library.list_items(tmp)
+        items = library.rec_list(tmp)
         self.assertEqual(len(items), 1)
         self.assertFalse(items[0]['published'])
         self.assertTrue(items[0]['exists'])
