@@ -43,6 +43,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         GhostShellUi.WindowFx.Attach(this);
         InitOps();
+        panels = new MergedPanels(ShellGrid, Blob, BarIsland, SideIsland, ContentIsland, RailCard);
+        LayoutUpdated += (_, _) => panels.Invalidate();
         SizeChanged += (_, _) => UpdateRail();
         StateChanged += (_, _) => { UpdateRail(); WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
         SetNavIcons();
@@ -221,7 +223,7 @@ public partial class MainWindow : Window
     {
         var show = ActualWidth >= 1020;
         RailCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        RailNeck.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ContentIsland.Margin = show ? new Thickness(24, 24, 0, 8) : new Thickness(24, 24, 8, 8);
     }
 
     string? sessionNote; // почему нас выбросило на экран входа — показываем один раз
@@ -530,9 +532,19 @@ public partial class MainWindow : Window
     // Разделы: apps (приложения), style (оформление), net (сеть и защита), ext (расширения для браузера), env, feedback, account.
     string currentView = "apps";
 
+    MergedPanels panels = null!;
+
+    // Вкладка меню, напротив которой стоит перемычка
+    Button? NavFor(string view) => view switch
+    {
+        "apps" => NavApps, "style" => NavStyle, "net" => NavNet, "game" => NavGames, "ext" => NavExt,
+        "env" => NavEnv, "phone" => NavPhone, "feedback" => NavFeedback, "account" => NavAccount, _ => null,
+    };
+
     void ShowView(string name)
     {
         currentView = name;
+        panels?.SetTab(NavFor(name), IsLoaded && App.ScreenshotDir == null);
         var isPlug = name is "style" or "net" or "game" or "ext";
         AppsView.Visibility = name == "apps" ? Visibility.Visible : Visibility.Collapsed;
         PluginsView.Visibility = isPlug ? Visibility.Visible : Visibility.Collapsed;
@@ -1035,74 +1047,75 @@ public partial class MainWindow : Window
         left.Children.Add(badges);
         if (a.Error != null) left.Children.Add(new TextBlock { Text = a.Error, Foreground = Res("Red"), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
 
+        // Одна главная кнопка на плитку, по состоянию:
+        //   ничего не стоит → «Установить» (EXE-версия, если она есть в релизе; иначе облегчённая);
+        //   что-то стоит → «Открыть» (настоящая программа важнее облегчённой);
+        //   вышла новая версия → на месте «Открыть» жёлтая «Обновить»; после обновления снова «Открыть».
+        // Всё остальное (удалить, вторая версия) лежит в меню шестерёнки.
         var actions = new WrapPanel { Orientation = Orientation.Horizontal };
+        var exeKey = a.Def.Id + ":exe";
+        bool hasExe = a.Def.NativeExe != null;
         if (busy.TryGetValue(a.Def.Id, out var b))
         {
             actions.Children.Add(new TextBlock { Text = BusyText(a.Def.Id, b), Foreground = Res("Muted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
             actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = b.Percent ?? 0, IsIndeterminate = b.Installing, Width = 140, Height = 6 });
         }
+        else if (hasExe && busy.TryGetValue(exeKey, out var eb))
+        {
+            actions.Children.Add(new TextBlock { Text = BusyText(exeKey, eb), Foreground = Res("Muted"), Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+            actions.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = eb.Percent ?? 0, IsIndeterminate = eb.Installing, Width = 140, Height = 6 });
+        }
         else if (a.Allowed)
         {
-            if (a.Installed != null)
+            void Add(Button x) => actions.Children.Add(x);
+            if (a.Native != null)
             {
-                actions.Children.Add(MakeButton("Открыть", "Primary", async () => await Launch(a)));
-                if (a.UpdateAvailable) actions.Children.Add(MakeButton("Обновить", null, async () => await InstallApp(a, "Обновлено"), "update"));
-                actions.Children.Add(MakeButton("Удалить", "Danger", async () => await Uninstall(a)));
+                // стоит настоящая программа (EXE): с ней и работаем
+                Add(MakeButton("Открыть", "Primary", () => LaunchNative(a)));
+                if (a.NativeUpdate) Add(MakeButton("Обновить", null, () => InstallNative(a, "Обновлено"), "update"));
+                Add(MakeButton("Удалить", "Danger", () => UninstallNative(a)));
+                if (a.Installed != null)
+                {
+                    Add(MakeButton("Открыть облегчённую версию", null, async () => await Launch(a)));
+                    if (a.UpdateAvailable) Add(MakeButton("Обновить облегчённую версию", null, async () => await InstallApp(a, "Обновлено")));
+                    Add(MakeButton("Удалить облегчённую версию", "Danger", async () => await Uninstall(a)));
+                }
+                else
+                {
+                    var light = MakeButton("Скачать облегчённую версию", null, async () => await InstallApp(a, "Установлено"));
+                    light.IsEnabled = a.Latest != null;
+                    Add(light);
+                }
+            }
+            else if (a.Installed != null)
+            {
+                // стоит только облегчённая (Electron) версия
+                Add(MakeButton("Открыть", "Primary", async () => await Launch(a)));
+                if (a.UpdateAvailable) Add(MakeButton("Обновить", null, async () => await InstallApp(a, "Обновлено"), "update"));
+                Add(MakeButton("Удалить", "Danger", async () => await Uninstall(a)));
+                if (hasExe)
+                {
+                    var exe = MakeButton("Скачать Desktop-версию (EXE)", null, () => InstallNative(a, "Установлено"));
+                    exe.IsEnabled = a.NativeLatest != null;
+                    Add(exe);
+                }
+            }
+            else if (hasExe && a.NativeLatest != null)
+            {
+                // ничего не стоит, а настоящая программа уже вышла — ставим её; облегчённая — в шестерёнке
+                Add(MakeButton("Установить", "Primary", () => InstallNative(a, "Установлено")));
+                var light = MakeButton("Скачать облегчённую версию", null, async () => await InstallApp(a, "Установлено"));
+                light.IsEnabled = a.Latest != null;
+                Add(light);
             }
             else
             {
                 var install = MakeButton("Скачать облегчённую версию", "Primary", async () => await InstallApp(a, "Установлено"));
                 install.IsEnabled = a.Latest != null;
-                actions.Children.Add(install);
+                Add(install);
             }
         }
-        // Справа: кнопки браузерной версии, под ними — кнопки EXE-версии (настоящая программа без браузера).
-        // EXE-версия пока есть только у админ-панели («Терминал»); у остальных кнопка заблокирована.
-        var right = new StackPanel();
-        right.Children.Add(actions);
-        if (a.Allowed)
-        {
-            var exeRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-            var exeKey = a.Def.Id + ":exe";
-            Button Small(string text, string? style, Func<Task> click, string? role = null)
-            {
-                var b2 = MakeButton(text, style, click, role);
-                b2.FontSize = 12;
-                b2.Padding = new Thickness(10, 5, 10, 5);
-                return b2;
-            }
-            if (a.Def.NativeExe == null)
-            {
-                var locked = Small("🔒 Скачать Desktop-версию (EXE)", "Ghost", () => Task.CompletedTask);
-                locked.IsEnabled = false;
-                locked.ToolTip = "Desktop-версии этого приложения нет в каталоге.";
-                ToolTipService.SetShowOnDisabled(locked, true);
-                exeRow.Children.Add(locked);
-            }
-            else if (busy.TryGetValue(exeKey, out var eb))
-            {
-                exeRow.Children.Add(new TextBlock { Text = BusyText(exeKey, eb), Foreground = Res("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
-                exeRow.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = eb.Percent ?? 0, IsIndeterminate = eb.Installing, Width = 140, Height = 6 });
-            }
-            else if (a.Native != null)
-            {
-                exeRow.Children.Add(Small("Запустить Desktop", "Primary", () => LaunchNative(a)));
-                if (a.NativeUpdate) exeRow.Children.Add(Small("Обновить Desktop", null, () => InstallNative(a, "Обновлено"), "update"));
-                exeRow.Children.Add(Small("Удалить Desktop", "Danger", () => UninstallNative(a)));
-            }
-            else
-            {
-                var dl = Small("Скачать Desktop-версию (EXE)", null, () => InstallNative(a, "Установлено"));
-                dl.IsEnabled = a.NativeLatest != null;
-                if (a.NativeLatest == null)
-                {
-                    dl.ToolTip = "Desktop-версия ещё не вышла (или нет связи с GitHub). Кнопка включится сама, когда она появится — обновлять лаунчер не нужно.";
-                    ToolTipService.SetShowOnDisabled(dl, true);
-                }
-                exeRow.Children.Add(dl);
-            }
-            right.Children.Add(exeRow);
-        }
+        var right = actions;
         var appInfo = new CardInfo(a.Def.Name, a.Def.Desc, a.Native?.Version ?? a.Installed?.Version, a.NativeLatest?.Tag ?? a.Latest,
             a.Native != null ? System.IO.Path.GetDirectoryName(a.Native.Exe) : null, a.Def.NativeExe != null ? a.Def.NativeRepo : null,
             a.Def.NativeExe != null ? a.Def : null, tag => InstallNative(a, "Установлено", tag));
