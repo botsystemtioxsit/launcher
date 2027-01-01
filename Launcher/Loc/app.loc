@@ -469,3 +469,4 @@ Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
 У этой программы один выпуск, старых версий нет. Можно поставить её заново. ⇒ This program has a single release, there are no older versions. You can reinstall it. ⇒ Dieses Programm hat nur eine Version, ältere gibt es nicht. Sie können es neu installieren.
 Выберите версию. Файл берётся из выпуска на GitHub; если в нём нет файла для Windows, лаунчер так и скажет. ⇒ Choose a version. The file comes from the GitHub release; if it has no Windows file, the launcher will say so. ⇒ Wählen Sie eine Version. Die Datei stammt aus dem GitHub-Release; fehlt dort die Windows-Datei, sagt der Launcher das.
 Не получилось получить список:  ⇒ Could not get the list:  ⇒ Liste konnte nicht geladen werden: 
+вход по желанию ⇒ sign-in is optional ⇒ Anmeldung optional

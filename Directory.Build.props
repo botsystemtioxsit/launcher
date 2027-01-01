@@ -1,0 +1,6 @@
+<Project>
+  <!-- Без приписки «+<номер коммита>» к версии: иначе каждая сборка даёт другой exe, и лаунчер видит «обновление» там, где ничего не менялось -->
+  <PropertyGroup>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

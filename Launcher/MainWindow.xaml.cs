@@ -43,7 +43,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         GhostShellUi.WindowFx.Attach(this);
         InitOps();
-        StateChanged += (_, _) => { WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
+        SizeChanged += (_, _) => UpdateRail();
+        StateChanged += (_, _) => { UpdateRail(); WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
         SetNavIcons();
         loginTimer.Tick += (_, _) => LoginTick();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); ToastBox.Visibility = Visibility.Collapsed; };
@@ -213,7 +214,15 @@ public partial class MainWindow : Window
     void CapMin_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void CapMax_Click(object s, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     void CapClose_Click(object s, RoutedEventArgs e) => Close();
-    void TopAccount_Click(object s, RoutedEventArgs e) => NavAccount_Click(s, e);
+    void RailCard_Click(object s, System.Windows.Input.MouseButtonEventArgs e) => NavAccount_Click(s, e);
+
+    // Правая карточка аккаунта есть, только пока окно достаточно широкое; в узком аккаунт — во вкладке «Аккаунт»
+    void UpdateRail()
+    {
+        var show = ActualWidth >= 1020;
+        RailCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        RailNeck.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     string? sessionNote; // почему нас выбросило на экран входа — показываем один раз
 
@@ -223,10 +232,10 @@ public partial class MainWindow : Window
         // Вход не обязателен: приложения и плагины открыты всем, вход живёт во вкладке «Аккаунт» и нужен только для приложений с ролью (админ-панель).
         NavAccount.Content = me == null ? "Войти" : "Аккаунт";
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            if (me != null) { var av = AvatarArt.Make(me, 24); av.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(av); }       // без входа аватарки нет
-            row.Children.Add(new TextBlock { Text = me == null ? "Войти" : me.Display, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis });
-            TopAccount.Content = row;
+            RailAvatar.Content = me == null ? null : AvatarArt.Make(me, 56);                                  // без входа аватарки нет
+            RailAvatar.Visibility = me == null ? Visibility.Collapsed : Visibility.Visible;
+            RailName.Text = me == null ? "Войти" : me.Display;
+            RailRole.Text = me == null ? "вход по желанию" : me.RoleName;
         }
         AppsSub.Text = me == null
             ? "Приложения доступны без входа. Облегчённая версия — приложение в отдельном окне (Electron). Админ-панель появится после входа администратора (вкладка «Войти»)."
