@@ -186,7 +186,7 @@ class Fetch(unittest.TestCase):
             z.writestr('imageio_ffmpeg/binaries/ffmpeg-fake', payload)
             z.writestr('imageio_ffmpeg/__init__.py', '')
         import hashlib
-        return 'file://' + path, hashlib.sha256(open(path, 'rb').read()).hexdigest()
+        return __import__('pathlib').Path(path).as_uri(), hashlib.sha256(open(path, 'rb').read()).hexdigest()
 
     def test_download_checks_sum_and_unpacks(self):
         d = tempfile.mkdtemp()
