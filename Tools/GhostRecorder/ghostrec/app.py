@@ -1,5 +1,6 @@
 """Окно: вход по api_id/api_hash и коду, поле для скрипта (JSON), кнопки «Запустить» / «Остановить»."""
 import asyncio
+import os
 import queue
 import sys
 import threading
@@ -7,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from . import VERSION, report, script, store
+from . import VERSION, deliver, library, report, script, store
 from .login import Login, LoginError, NeedPassword
 
 BG, PANEL, FG, MUTED, ACC, ON_ACC, RED = '#12071F', '#1E1033', '#EAF8FF', '#A99BC4', '#F5C542', '#12071F', '#FF3131'
@@ -17,7 +18,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f'Ghost Shell Recorder {VERSION}')
-        self.geometry('860x760')
+        self.geometry('860x880')
         self.minsize(640, 560)
         self.configure(bg=BG)
         self.loop = asyncio.new_event_loop()
@@ -31,6 +32,7 @@ class App(tk.Tk):
         self._build()
         self._refresh_login()
         self.after(200, self._pump)
+        self.after(1000, self._tick_records)
         self.reporter.start()
         self.protocol('WM_DELETE_WINDOW', self._close)
 
@@ -55,6 +57,13 @@ class App(tk.Tk):
         s.configure('TCheckbutton', indicatorforeground=ON_ACC, indicatorbackground=PANEL)
         s.map('TCheckbutton', indicatorcolor=[('selected', ACC), ('!selected', PANEL)], indicatorbackground=[('selected', ACC), ('!selected', PANEL)])
         s.configure('Vertical.TScrollbar', background=PANEL, arrowcolor=FG)
+        s.configure('TNotebook', background=BG, borderwidth=0)
+        s.configure('TNotebook.Tab', background=PANEL, foreground=MUTED, padding=(16, 6), borderwidth=0)
+        s.map('TNotebook.Tab', background=[('selected', '#2B1850')], foreground=[('selected', ACC)])
+        s.configure('Treeview', background=PANEL, fieldbackground=PANEL, foreground=FG, rowheight=24, borderwidth=0)
+        s.map('Treeview', background=[('selected', '#4A22A0')], foreground=[('selected', FG)])
+        s.configure('Treeview.Heading', background=BG, foreground=ACC, relief='flat', font=('Segoe UI', 9, 'bold'))
+        s.map('Treeview.Heading', background=[('active', BG)])
 
     def _build(self):
         pad = {'padx': 10, 'pady': 6}
@@ -90,7 +99,7 @@ class App(tk.Tk):
 
         sb = ttk.LabelFrame(self, text='Скрипт (JSON)')
         sb.pack(fill='both', expand=False, **pad)
-        self.t_script = tk.Text(sb, height=11, bg=PANEL, fg=FG, insertbackground=FG, relief='flat', wrap='none',
+        self.t_script = tk.Text(sb, height=6, bg=PANEL, fg=FG, insertbackground=FG, relief='flat', wrap='none',
                                 font=('Consolas', 10) if self._has_font('Consolas') else ('DejaVu Sans Mono', 10),
                                 undo=True)
         self.t_script.pack(fill='both', expand=True, padx=8, pady=6)
@@ -104,6 +113,31 @@ class App(tk.Tk):
         self.l_run = ttk.Label(bar, text='Не запущено', foreground=MUTED)
         self.l_run.pack(side='left', padx=8)
 
+        nb = ttk.Notebook(self)
+        rb = ttk.Frame(nb)
+        cols = ('when', 'dur', 'size', 'state')
+        self.t_rec = ttk.Treeview(rb, columns=cols, show='headings', height=6, selectmode='browse')
+        for c, title, w, a in (('when', 'Когда (МСК)', 300, 'w'), ('dur', 'Длина', 80, 'e'), ('size', 'Размер', 90, 'e'),
+                               ('state', 'Состояние', 260, 'w')):
+            self.t_rec.heading(c, text=title)
+            self.t_rec.column(c, width=w, anchor=a, stretch=(c == 'state'))
+        rs = ttk.Scrollbar(rb, command=self.t_rec.yview)
+        self.t_rec.configure(yscrollcommand=rs.set)
+        rs.pack(side='right', fill='y', pady=6)
+        rr = ttk.Frame(rb)
+        rr.pack(side='bottom', fill='x', padx=8, pady=(0, 6))
+        ttk.Button(rr, text='Открыть', command=self._rec_open).pack(side='left')
+        ttk.Button(rr, text='Сохранить как…', command=self._rec_save).pack(side='left', padx=8)
+        ttk.Button(rr, text='Показать в папке', command=self._rec_folder).pack(side='left')
+        ttk.Button(rr, text='Удалить', command=self._rec_delete).pack(side='left', padx=8)
+        self.l_rec = ttk.Label(rb, text='', foreground=MUTED, wraplength=780, justify='left')
+        self.l_rec.pack(side='bottom', fill='x', padx=12, pady=(0, 6))
+        self.t_rec.pack(side='top', fill='both', expand=True, padx=(8, 0), pady=6)
+        self._rec_items = {}
+        self._rec_sig = None
+        self._fill_records()
+        self._nb = nb
+
         tb = ttk.LabelFrame(self, text='Терминал')
         tb.pack(fill='x', **pad)
         tr = ttk.Frame(tb)
@@ -115,8 +149,9 @@ class App(tk.Tk):
         self.l_report.pack(fill='x', padx=12, pady=(0, 6))
         self._show_report_hint()
 
-        lb = ttk.LabelFrame(self, text='Журнал')
-        lb.pack(fill='both', expand=True, **pad)
+        lb = ttk.Frame(nb)
+        nb.add(lb, text='Журнал')
+        nb.add(rb, text='Записи')
         jb = ttk.Frame(lb)
         jb.pack(side='bottom', fill='x', padx=8, pady=(0, 8))
         ttk.Button(jb, text='Сохранить весь журнал…', command=self._save_journal).pack(side='left')
@@ -129,6 +164,103 @@ class App(tk.Tk):
         self.t_log.configure(yscrollcommand=sc.set)
         sc.pack(side='right', fill='y')
         self.t_log.pack(fill='both', expand=True, padx=(8, 0), pady=6)
+        nb.pack(fill='both', expand=True, **pad)
+
+    # ---------- записи (список файлов, сделанных самой программой) ----------
+    def _fill_records(self):
+        items = library.list_items()
+        sig = [(d['path'], d.get('size'), d.get('published'), d['exists']) for d in items]
+        if sig == self._rec_sig:
+            return
+        self._rec_sig = sig
+        sel = self.t_rec.selection()
+        keep = sel[0] if sel else None
+        self.t_rec.delete(*self.t_rec.get_children())
+        self._rec_items = {}
+        tz = 'Europe/Moscow'
+        for i, d in enumerate(items):
+            iid = str(i)
+            self._rec_items[iid] = d
+            if not d['exists']:
+                state = 'файла нет на диске'
+            elif d.get('published'):
+                state = 'выложено в канал'
+            else:
+                state = 'не выложено: ' + (d.get('note') or 'ошибка отправки')[:60]
+            when = f"{deliver.stamp(d['start'], tz).replace(' МСК', '')} — {deliver.stamp(d['end'], tz)[11:]}"
+            size = f"{d.get('size', 0) / 1048576:.1f} МБ"
+            self.t_rec.insert('', 'end', iid=iid, values=(when, deliver.hms(d.get('duration', 0)), size, state))
+        if keep and keep in self._rec_items:
+            self.t_rec.selection_set(keep)
+        self.l_rec.configure(text=f'Всего {len(items)} запис., {library.total_size() / 1048576:.0f} МБ на диске. Сами не стираются — удаляйте ненужные.')
+
+    def _tick_records(self):
+        try:
+            self._fill_records()
+        except Exception:
+            pass
+        self.after(5000, self._tick_records)
+
+    def _rec_pick(self):
+        sel = self.t_rec.selection()
+        d = self._rec_items.get(sel[0]) if sel else None
+        if d is None:
+            self._show_err(ValueError('Сначала выберите запись в списке.'))
+        return d
+
+    def _rec_open(self):
+        d = self._rec_pick()
+        if d and self._rec_alive(d):
+            self._open_path(d['path'])
+
+    def _rec_alive(self, d):
+        if not d['exists']:
+            self._show_err(ValueError('Этого файла уже нет на диске. Удалите строку из списка.'))
+        return d['exists']
+
+    def _rec_folder(self):
+        d = self._rec_pick()
+        if d:
+            self._open_path(os.path.dirname(d['path']) if d['exists'] else library.folder())
+
+    def _rec_save(self):
+        d = self._rec_pick()
+        if not d or not self._rec_alive(d):
+            return
+        from tkinter import filedialog
+        import shutil
+        name = time.strftime('запись-%Y-%m-%d-%H-%M.mp3', time.gmtime(d['start']))
+        dest = filedialog.asksaveasfilename(parent=self, defaultextension='.mp3', initialfile=name,
+                                            filetypes=[('Звук MP3', '*.mp3'), ('Все файлы', '*.*')])
+        if not dest:
+            return
+        try:
+            shutil.copyfile(d['path'], dest)
+            self.log(f'Запись сохранена: {dest}')
+        except Exception as ex:
+            self._show_err(ex)
+
+    def _rec_delete(self):
+        d = self._rec_pick()
+        if not d:
+            return
+        from tkinter import messagebox
+        if not messagebox.askyesno('Удалить запись', 'Удалить эту запись с компьютера? Файл в канале останется, а здесь его больше не будет.', parent=self):
+            return
+        library.delete(d['path'])
+        self._rec_sig = None
+        self._fill_records()
+        self.log('Запись удалена с компьютера.')
+
+    def _open_path(self, path):
+        import subprocess
+        try:
+            if sys.platform == 'win32':
+                os.startfile(path)                                                  # noqa: S606
+            else:
+                subprocess.Popen(['xdg-open', path])
+        except Exception as ex:
+            self._show_err(ex)
 
     def _has_font(self, name):
         try:
