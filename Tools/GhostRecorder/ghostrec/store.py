@@ -128,11 +128,12 @@ def _rec_save(items, base=None):
     _write(_rec_index_path(base), json.dumps(items[-REC_MAX:], ensure_ascii=False))
 
 
-def rec_add(path, start, end, duration, size, title='', published=False, note='', base=None):
+def rec_add(path, start, end, duration, size, title='', published=False, note='', base=None, kind='audio'):
     """Записать файл в список. Тот же файл второй раз не добавляется — обновляется его запись."""
     items = [d for d in _rec_load(base) if d.get('path') != path]
     items.append({'path': path, 'start': int(start), 'end': int(end), 'duration': int(duration), 'size': int(size),
-                  'title': str(title)[:120], 'published': bool(published), 'note': str(note)[:200], 'added': int(time.time())})
+                  'title': str(title)[:120], 'published': bool(published), 'note': str(note)[:200], 'added': int(time.time()),
+                  'kind': 'video' if kind == 'video' else 'audio'})
     _rec_save(items, base)
 
 

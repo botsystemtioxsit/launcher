@@ -47,7 +47,7 @@ class FakeJoiner:
 
 def cfg(**kw):
     c = {'chat': '@chat', 'publish': '@chan', 'segmentMinutes': 180, 'join': True, 'title': 'ЧАТ',
-         'tz': 'Europe/Moscow', 'minPartMinutes': 10, 'mode': 'own'}
+         'tz': 'Europe/Moscow', 'minPartMinutes': 10, 'mode': 'own', 'video': False, 'saved': False}
     c.update(kw)
     return c
 

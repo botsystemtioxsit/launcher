@@ -127,7 +127,32 @@ class TgApi:
                 await self.c.send_message(target, caption)
 
     async def send_path(self, target, path, caption):
-        await self.c.send_file(target, path, caption=caption)
+        if str(path).lower().endswith('.mp4'):
+            await self.c.send_file(target, path, caption=caption, supports_streaming=True)
+        else:
+            await self.c.send_file(target, path, caption=caption)
+
+    async def people(self, st):
+        """Кто сейчас в звонке: [{'id', 'name', 'active' (unix, когда последний раз говорил), 'muted'}]. Себя не включаем."""
+        from telethon.tl import functions
+        res = await self.c(functions.phone.GetGroupParticipantsRequest(call=self._input(st), ids=[], sources=[],
+                                                                       offset='', limit=100))
+        known = {}
+        for e in list(getattr(res, 'users', []) or []) + list(getattr(res, 'chats', []) or []):
+            known[e.id] = e
+        out = []
+        for p in getattr(res, 'participants', []) or []:
+            if getattr(p, 'left', False) or getattr(p, 'self', False):
+                continue
+            peer = p.peer
+            uid = getattr(peer, 'user_id', None) or getattr(peer, 'channel_id', None) or getattr(peer, 'chat_id', None)
+            e = known.get(uid)
+            name = ' '.join(x for x in (getattr(e, 'first_name', None), getattr(e, 'last_name', None)) if x) \
+                or getattr(e, 'title', None) or getattr(e, 'username', None) or str(uid)
+            act = getattr(p, 'active_date', None)
+            act = int(act.timestamp()) if hasattr(act, 'timestamp') else int(act or 0)
+            out.append({'id': int(uid or 0), 'name': str(name)[:40], 'active': act, 'muted': bool(getattr(p, 'muted', False))})
+        return out
 
     async def say(self, target, text):
         await self.c.send_message(target, text)

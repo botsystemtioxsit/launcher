@@ -7,12 +7,14 @@ DEFAULT_TEXT = '''{
   "segmentMinutes": 180,
   "join": true,
   "mode": "own",
+  "video": true,
+  "saved": true,
   "title": "Запись видеочата",
   "tz": "Europe/Moscow"
 }
 '''
 
-KEYS = {'chat', 'publish', 'segmentMinutes', 'join', 'title', 'tz', 'minPartMinutes', 'mode'}
+KEYS = {'chat', 'publish', 'segmentMinutes', 'join', 'title', 'tz', 'minPartMinutes', 'mode', 'video', 'saved'}
 MODES = ('telegram', 'own', 'both')
 
 
@@ -47,6 +49,7 @@ def _one(d, n):
     if mode != 'telegram' and not join:
         raise ScriptError(f'Скрипт {n}: для "mode": "{mode}" аккаунт должен заходить в видеочат — уберите "join": false.')
     return {'chat': chat, 'publish': pub, 'segmentMinutes': seg, 'join': join, 'mode': mode,
+            'video': d.get('video', True) is not False, 'saved': d.get('saved', True) is not False,
             'title': title, 'tz': tz, 'minPartMinutes': max(0, min(60, int(d.get('minPartMinutes', 10) or 0)))}
 
 
