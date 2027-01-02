@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.86.8"
+VERSION = "1.86.7"
 LAUNCH_CHECK_SEC = 4.0      # сколько ждём после запуска, не упадёт ли приложение (и пока идут проценты в окне запуска)
 
 APP = {
@@ -3328,8 +3328,8 @@ dialog label.muted { color: #B8A8D8; }
 .ok { color: #00BF63; }
 .warn { color: #F5C542; }
 .bad { color: #FF3131; }
-.updnav, .updnav label { color: #F5C542; font-weight: 600; }
-.updnav { background-color: #2B2208; border-color: #F5C542; }
+.updbar { background-color: #2B2208; border-bottom: 1px solid #F5C542; padding: 8px 14px; }
+.updtext { color: #F5C542; font-weight: 600; }
 .toast { background-color: #261640; border: 1px solid #3B2A5C; border-radius: 8px; padding: 10px 18px; }
 button { background-image: none; background-color: #261640; color: #F7F2FF; border: 1px solid #3B2A5C; border-radius: 4px; padding: 7px 16px; box-shadow: none; text-shadow: none; }
 button label { color: #F7F2FF; }
@@ -3704,6 +3704,21 @@ def run_gui(on_ready=None, start_hidden=False):
 
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.add(root)
+            # плашка «вышла новая версия лаунчера»
+            self.upd_rev = Gtk.Revealer()
+            ub = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            ub.get_style_context().add_class("updbar")
+            ub.set_halign(Gtk.Align.FILL)
+            inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            inner.set_halign(Gtk.Align.CENTER)
+            self.upd_text = lbl("", "updtext")
+            inner.pack_start(self.upd_text, False, False, 0)
+            self.upd_btn = btn("Обновить сейчас", "warn", self.on_launcher_update)
+            inner.pack_start(self.upd_btn, False, False, 0)
+            ub.pack_start(inner, True, True, 0)
+            self.upd_rev.add(ub)
+            root.pack_start(self.upd_rev, False, False, 0)
+
             body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             body.set_margin_start(8)
             body.set_margin_end(8)
@@ -3735,14 +3750,6 @@ def run_gui(on_ready=None, start_hidden=False):
             self.nav["account"] = self.nav_button("☺", "Аккаунт", lambda: self.show_view("account"))
             side.pack_start(self.nav["account"], False, False, 8)
             side.pack_start(Gtk.Box(), True, True, 0)
-            # «Вышел новый лаунчер» — кнопка в меню над «Очередью», видна только когда есть что обновлять
-            self.upd_btn = self.nav_button("▲", "Обновить лаунчер", self.on_launcher_update)
-            self.upd_btn.get_style_context().add_class("updnav")
-            self.upd_text = self.upd_btn._text
-            self.upd_rev = Gtk.Revealer()
-            self.upd_rev.add(self.upd_btn)
-            self.upd_rev.set_margin_bottom(6)
-            side.pack_start(self.upd_rev, False, False, 0)
             self.q_btn = self.nav_button("☰", "Очередь", self.open_ops)
             self.all_btn = self.nav_button("⟳", "Обновить всё", self.on_update_all)
             self.run_btn = self.nav_button("▶", "Запустить всё", self.on_launch_all)
@@ -4269,7 +4276,7 @@ def run_gui(on_ready=None, start_hidden=False):
                     self.toast("Проверка закончена.")
             self.launcher_newer = res["launcher"]
             if self.launcher_newer:
-                self.upd_text.set_text("Обновить до %s" % self.launcher_newer)
+                self.upd_text.set_text("Вышел лаунчер %s — нужно обновить." % self.launcher_newer)
                 self.upd_rev.set_reveal_child(True)
             else:
                 self.upd_rev.set_reveal_child(False)
