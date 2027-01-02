@@ -22,7 +22,7 @@
     <!-- Верхняя полоса: название, аккаунт, свернуть / развернуть / закрыть -->
     <Border x:Name="BarIsland" Grid.Row="0" Background="Transparent" CornerRadius="12" Margin="8,8,8,0">
     <Grid>
-      <TextBlock Text="Ghost Shell Launcher" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Text}"/>
+      <TextBlock x:Name="BarTitle" Text="Ghost Shell Launcher" Margin="16,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Text}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
         <Border Background="Transparent" Margin="0,0,6,0">
           <StackPanel Orientation="Horizontal">
@@ -47,16 +47,19 @@
 
         <Border x:Name="SideIsland" Grid.Column="0" Background="Transparent" CornerRadius="12" Margin="8,24,0,8" Padding="13,19">
           <DockPanel>
-            <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
-            <StackPanel x:Name="LangRow" DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,0,0,12"/>
-            <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,14">
-              <Button x:Name="UpdateBtn" Visibility="Collapsed" Tag="&#xE74A;" Style="{StaticResource Nav}" Foreground="{DynamicResource Yellow}" Margin="0,0,0,6" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
-                <TextBlock x:Name="UpdateText" TextWrapping="Wrap" FontWeight="SemiBold"/>
-              </Button>
-              <Button x:Name="OpsToggleBtn" Content="Очередь" Tag="&#xE8FD;" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
-              <Button x:Name="BulkUpdateBtn" Content="Обновить всё" Tag="&#xE72C;" Style="{StaticResource Nav}" Click="BulkUpdateBtn_Click" ToolTip="Обновить все приложения, плагины и расширения, у которых вышла новая версия"/>
-              <Button x:Name="BulkLaunchBtn" Content="Запустить всё" Tag="&#xE768;" Style="{StaticResource Nav}" Margin="0,6,0,0" Click="BulkLaunchBtn_Click" ToolTip="Запустить все установленные приложения и плагины, которые сейчас не работают"/>
-            </StackPanel>
+            <!-- Нижний блок (обновить лаунчер, очередь, обновить/запустить всё, язык, версия): в широком окне стоит справа под карточкой аккаунта, в узком — здесь -->
+            <ContentControl x:Name="SideActionsHost" DockPanel.Dock="Bottom">
+              <StackPanel x:Name="ActionsPanel">
+                <Button x:Name="UpdateBtn" Visibility="Collapsed" Style="{StaticResource Warn}" Margin="0,0,0,10" Padding="10,8" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
+                  <TextBlock x:Name="UpdateText" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
+                </Button>
+                <Button x:Name="OpsToggleBtn" Content="Очередь" Tag="&#xE8FD;" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
+                <Button x:Name="BulkUpdateBtn" Content="Обновить всё" Tag="&#xE72C;" Style="{StaticResource Nav}" Click="BulkUpdateBtn_Click" ToolTip="Обновить все приложения, плагины и расширения, у которых вышла новая версия"/>
+                <Button x:Name="BulkLaunchBtn" Content="Запустить всё" Tag="&#xE768;" Style="{StaticResource Nav}" Margin="0,6,0,0" Click="BulkLaunchBtn_Click" ToolTip="Запустить все установленные приложения и плагины, которые сейчас не работают"/>
+                <StackPanel x:Name="LangRow" Orientation="Horizontal" Margin="0,14,0,12"/>
+                <TextBlock x:Name="VersionText" Foreground="{DynamicResource Muted}" FontSize="12" Margin="6,0,0,0"/>
+              </StackPanel>
+            </ContentControl>
             <StackPanel>
               <StackPanel Orientation="Horizontal" Margin="6,0,0,20">
                 
@@ -229,10 +232,10 @@
             <TextBlock x:Name="RailRole" Foreground="{DynamicResource Muted}" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
           </StackPanel>
         </Border>
-        <!-- Вышел новый лаунчер: кнопка стоит под карточкой аккаунта (в узком окне, где карточки нет, — в меню слева) -->
-        <Button x:Name="RailUpdateBtn" Visibility="Collapsed" Style="{StaticResource Warn}" Width="176" Margin="16,10,8,0" Padding="10,8" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
-          <TextBlock x:Name="RailUpdateText" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
-        </Button>
+        <!-- Блок действий под карточкой аккаунта (в узком окне его содержимое возвращается в меню слева) -->
+        <Border x:Name="RailActions" Visibility="Collapsed" Width="176" Margin="16,24,8,0" Padding="13,15" CornerRadius="12" Background="Transparent">
+          <ContentControl x:Name="RailActionsHost"/>
+        </Border>
         </StackPanel>
       </Grid>
 
