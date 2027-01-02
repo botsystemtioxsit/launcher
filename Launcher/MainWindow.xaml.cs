@@ -547,7 +547,7 @@ public partial class MainWindow : Window
     {
         currentView = name;
         if (name is "env" or "feedback") lastSettingsView = name;
-        panels?.SetTab(NavFor(name), IsLoaded && App.ScreenshotDir == null);
+        panels?.SetState(NavFor(name), name == "account", IsLoaded && App.ScreenshotDir == null);
         var isPlug = name is "style" or "net" or "game" or "ext";
         AppsView.Visibility = name == "apps" ? Visibility.Visible : Visibility.Collapsed;
         PluginsView.Visibility = isPlug ? Visibility.Visible : Visibility.Collapsed;
@@ -567,7 +567,6 @@ public partial class MainWindow : Window
         NavExt.Background = name == "ext" ? Res("Panel2") : Brushes.Transparent;
         NavAccount.Background = name == "account" ? Res("Panel2") : Brushes.Transparent;
         RailCard.Background = name == "account" ? Res("Panel2") : Brushes.Transparent;
-        panels?.SetRailLinked(name == "account");
         if (name == "apps") _ = LoadApps(false);
         if (isPlug) SetPluginsView(name);
         if (name is "style" or "net" or "game") _ = LoadPlugins(false);
