@@ -226,6 +226,7 @@ public partial class MainWindow : Window
         ContentIsland.Margin = show ? new Thickness(24, 24, 0, 8) : new Thickness(24, 24, 8, 8);
         // Аккаунт — это карточка справа; вкладка «Аккаунт» в меню нужна, только пока карточки нет (узкое окно)
         NavAccount.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        SyncUpdateButtons();
     }
 
     string? sessionNote; // почему нас выбросило на экран входа — показываем один раз
@@ -1457,9 +1458,9 @@ public partial class MainWindow : Window
                 if (u != null && u.Version != pendingUpdate?.Version)
                 {
                     pendingUpdate = u;
-                    UpdateText.Text = $"Обновить до {u.Version}";
-                    UpdateBtn.Visibility = Visibility.Visible;
-                    if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить до {u.Version}» в меню слева.");
+                    SetUpdateText($"Обновить до {u.Version}");
+                    SyncUpdateButtons();
+                    if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить до {u.Version}» под карточкой аккаунта.");
                 }
             }
             catch (Exception ex)
@@ -1546,19 +1547,30 @@ public partial class MainWindow : Window
         }
     }
 
+    // Кнопка «Обновить до X»: под карточкой аккаунта справа, а в узком окне (карточки нет) — в меню слева
+    void SetUpdateText(string text) => UpdateText.Text = RailUpdateText.Text = text;
+
+    void SyncUpdateButtons()
+    {
+        var has = pendingUpdate != null;
+        var rail = RailCard.Visibility == Visibility.Visible;
+        RailUpdateBtn.Visibility = has && rail ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBtn.Visibility = has && !rail ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     async void UpdateBtn_Click(object sender, RoutedEventArgs e)
     {
         if (pendingUpdate == null) return;
-        UpdateBtn.IsEnabled = false;
+        UpdateBtn.IsEnabled = RailUpdateBtn.IsEnabled = false;
         try
         {
-            var progress = new Progress<int?>(p => UpdateText.Text = $"Скачиваю {p ?? 0}%");
+            var progress = new Progress<int?>(p => SetUpdateText($"Скачиваю {p ?? 0}%"));
             await SelfUpdate.Apply(pendingUpdate, progress);
         }
         catch (Exception ex)
         {
-            UpdateText.Text = $"Обновить до {pendingUpdate.Version}";
-            UpdateBtn.IsEnabled = true;
+            SetUpdateText($"Обновить до {pendingUpdate.Version}");
+            UpdateBtn.IsEnabled = RailUpdateBtn.IsEnabled = true;
             Toast("Не удалось обновить лаунчер: " + ex.Message);
         }
     }
