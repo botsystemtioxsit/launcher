@@ -220,7 +220,8 @@
         </Border>
 
         <!-- Карточка аккаунта: аватарка и две строки (аватарки нет, пока человек не вошёл) -->
-        <Border x:Name="RailCard" Grid.Column="2" VerticalAlignment="Top" Width="176" Margin="16,24,8,0" Padding="15" Cursor="Hand"
+        <StackPanel x:Name="RailColumn" Grid.Column="2" VerticalAlignment="Top">
+        <Border x:Name="RailCard" Width="176" Margin="16,24,8,0" Padding="15" Cursor="Hand"
                 Background="Transparent" CornerRadius="12" MouseLeftButtonUp="RailCard_Click">
           <StackPanel HorizontalAlignment="Center">
             <ContentControl x:Name="RailAvatar" HorizontalAlignment="Center" Margin="0,0,0,8"/>
@@ -228,6 +229,11 @@
             <TextBlock x:Name="RailRole" Foreground="{DynamicResource Muted}" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
           </StackPanel>
         </Border>
+        <!-- Вышел новый лаунчер: кнопка стоит под карточкой аккаунта (в узком окне, где карточки нет, — в меню слева) -->
+        <Button x:Name="RailUpdateBtn" Visibility="Collapsed" Style="{StaticResource Warn}" Width="176" Margin="16,10,8,0" Padding="10,8" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
+          <TextBlock x:Name="RailUpdateText" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
+        </Button>
+        </StackPanel>
       </Grid>
 
       <Border x:Name="ToastBox" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,20" Visibility="Collapsed"
