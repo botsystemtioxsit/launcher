@@ -15,8 +15,10 @@ namespace BattleLauncher;
 /// Фигура — объединение (Union) простых частей: скруглённые прямоугольники островов, прямоугольники перемычек и
 /// четыре вогнутых изгиба у каждой перемычки. Линия обводит только внешний контур объединения.
 /// Когда открывают «Аккаунт» (карточка справа) или уходят из него обратно к вкладке меню, перемычка «перелетает»:
-/// прежняя стекает в тонкую трубку, трубка бежит вверх по проходу между меню и содержимым, направо по проходу под
-/// верхней полосой и вниз по проходу между содержимым и карточкой, а там вырастает новая перемычка.
+/// прежняя вытягивается в жидкую перемычку во всю ширину прохода (того же вещества, что и остальные перемычки), она
+/// течёт вверх по проходу между меню и содержимым, направо по проходу под верхней полосой и вниз по проходу между
+/// содержимым и карточкой, склеивая острова на пути, а там вырастает новая перемычка.
+/// Под карточкой аккаунта стоит ещё один остров (блок действий), он соединён с карточкой такой же шейкой, как верхняя полоса.
 /// </summary>
 sealed class MergedPanels
 {
@@ -29,6 +31,7 @@ sealed class MergedPanels
     readonly Grid host;
     readonly Path path;
     readonly FrameworkElement bar, side, content, rail;
+    readonly FrameworkElement? actions;      // остров под карточкой аккаунта
     FrameworkElement? tab;
 
     Geometry? staticGeo;
@@ -57,8 +60,9 @@ sealed class MergedPanels
     double fS, flightT;
     readonly Stopwatch sw = new();
 
-    public MergedPanels(Grid host, Path path, FrameworkElement bar, FrameworkElement side, FrameworkElement content, FrameworkElement rail)
+    public MergedPanels(Grid host, Path path, FrameworkElement bar, FrameworkElement side, FrameworkElement content, FrameworkElement rail, FrameworkElement? actions = null)
     {
+        this.actions = actions;
         this.host = host; this.path = path;
         this.bar = bar; this.side = side; this.content = content; this.rail = rail;
     }
@@ -85,17 +89,33 @@ sealed class MergedPanels
         if (!host.IsLoaded || host.ActualWidth < 10 || host.ActualHeight < 10) return;
         var scale = VisualTreeHelper.GetDpi(host).DpiScaleX;
         var b = Bounds(bar); var s = Bounds(side); var c = Bounds(content);
-        if (b == null || s == null || c == null || s.Value.Width < 10 || c.Value.Width < 10) { path.Data = null; staticGeo = null; sig = ""; return; }
-        Rect? r = rail.IsVisible ? Bounds(rail) : null;
-        Rect? t = tab != null && tab.IsVisible ? Bounds(tab) : null;
+        if (b == null || s == null || s.Value.Width < 10) { path.Data = null; staticGeo = null; sig = ""; return; }
+        bool haveContent = c != null && c.Value.Width >= 10;       // при запуске окно узкое: видны только полоса и меню
+        Rect? r = haveContent && rail.IsVisible ? Bounds(rail) : null;
+        Rect? actB = r.HasValue && actions != null && actions.IsVisible ? Bounds(actions) : null;
+        Rect? t = haveContent && tab != null && tab.IsVisible ? Bounds(tab) : null;
 
-        var key = string.Join("|", scale, b, s, c, r?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue);
+        var key = string.Join("|", scale, b, s, haveContent ? c!.Value.ToString() : "-", r?.ToString() ?? "-", actB?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue);
         if (key == sig) return;
         sig = key;
         EndFlight();       // окно перестроилось посреди перелёта — дальше без него
 
-        var barR = Inset(b.Value, scale); var sideR = Inset(s.Value, scale); var contentR = Inset(c.Value, scale);
+        if (!haveContent)
+        {
+            Geometry g0 = U(Rounded(Inset(b.Value, scale)), Rounded(Inset(s.Value, scale)));
+            g0 = Neck(g0, Inset(b.Value, scale), Inset(s.Value, scale), Inset(s.Value, scale).Left + 67);
+            g0.Freeze();
+            staticGeo = g0;
+            leftOk = topOk = railOk = haveBridge = false;
+            railBridgeGeo = null;
+            wantAnimate = false; flightWanted = Fl.None;
+            Apply();
+            return;
+        }
+
+        var barR = Inset(b.Value, scale); var sideR = Inset(s.Value, scale); var contentR = Inset(c!.Value, scale);
         Rect? railR = r.HasValue ? Inset(r.Value, scale) : null;
+        Rect? actionsR = actB.HasValue ? Inset(actB.Value, scale) : null;
 
         Geometry g = Rounded(barR);
         g = U(g, Rounded(sideR));
@@ -105,6 +125,11 @@ sealed class MergedPanels
         {
             g = U(g, Rounded(railR.Value));
             g = Neck(g, barR, railR.Value, railR.Value.Left + railR.Value.Width / 2);   // полоса ↔ карточка аккаунта
+            if (actionsR != null)
+            {
+                g = U(g, Rounded(actionsR.Value));
+                g = Neck(g, railR.Value, actionsR.Value, railR.Value.Left + railR.Value.Width / 2);   // карточка ↔ блок действий
+            }
         }
         g.Freeze();
         staticGeo = g;
@@ -121,13 +146,13 @@ sealed class MergedPanels
         topOk = gapTop >= 4 && gapTop <= 60;
         topY = barR.Bottom + gapTop / 2;
         railOk = false; railBridgeGeo = null;
-        double minGap = Math.Min(gap, gapTop);
+        double maxGap = Math.Max(gap, gapTop);
         if (railR != null)
         {
             double rg = railR.Value.Left - contentR.Right;
             double rr = Math.Min(Fillet, rg / 2);
             double ra = railR.Value.Top + Round + rr, rb = railR.Value.Bottom - Round - rr;
-            minGap = Math.Min(minGap, rg);
+            maxGap = Math.Max(maxGap, rg);
             if (rg >= 4 && rg <= 60 && rb - ra >= 8)
             {
                 railOk = true; railXL = contentR.Right; railXR = railR.Value.Left; railRad = rr; railA = ra; railB = rb;
@@ -135,7 +160,7 @@ sealed class MergedPanels
                 railBridgeGeo.Freeze();
             }
         }
-        tubeThick = Math.Max(4, Math.Min(11, minGap * 0.62));
+        tubeThick = Math.Max(8, Math.Min(42, maxGap + 2));     // во всю ширину самого широкого прохода: края уходят под острова той же заливки, швов нет
 
         // перемычка между меню и содержимым (у выбранной вкладки)
         haveBridge = t != null && leftOk;
@@ -208,7 +233,7 @@ sealed class MergedPanels
         return fp[fp.Length - 1];
     }
 
-    // Тонкая «трубка» от sT до sH вдоль пути: обводка с круглыми концами и углами
+    // Жидкая перемычка от sT до sH вдоль пути: во всю ширину прохода, с круглыми концами и углами (склеивает острова по пути)
     Geometry? Tube(double sT, double sH)
     {
         if (sH - sT < 0.5) return null;

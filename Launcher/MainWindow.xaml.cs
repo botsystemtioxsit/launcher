@@ -43,7 +43,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         GhostShellUi.WindowFx.Attach(this);
         InitOps();
-        panels = new MergedPanels(ShellGrid, Blob, BarIsland, SideIsland, ContentIsland, RailCard);
+        panels = new MergedPanels(ShellGrid, Blob, BarIsland, SideIsland, ContentIsland, RailCard, RailActions);
+        PrepareIntro();
         LayoutUpdated += (_, _) => panels.Invalidate();
         SizeChanged += (_, _) => UpdateRail();
         StateChanged += (_, _) => { UpdateRail(); WinRoot.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0); CapMaxBtn.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             if (App.StartInTray) FinishTrayStart();
+            PlayIntro();
             await StartAsync();
         };
         Closing += (_, e) =>
@@ -223,10 +225,19 @@ public partial class MainWindow : Window
     {
         var show = ActualWidth >= 1020;
         RailCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        RailActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        MoveActions(show);
+        if (show) StartRailReveal();
         ContentIsland.Margin = show ? new Thickness(24, 24, 0, 8) : new Thickness(24, 24, 8, 8);
         // Аккаунт — это карточка справа; вкладка «Аккаунт» в меню нужна, только пока карточки нет (узкое окно)
         NavAccount.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        SyncUpdateButtons();
+    }
+
+    // Нижний блок (обновить лаунчер, очередь, обновить/запустить всё, язык, версия): справа под карточкой аккаунта, в узком окне — в меню слева
+    void MoveActions(bool toRail)
+    {
+        if (toRail && RailActionsHost.Content == null) { SideActionsHost.Content = null; RailActionsHost.Content = ActionsPanel; }
+        else if (!toRail && SideActionsHost.Content == null) { RailActionsHost.Content = null; SideActionsHost.Content = ActionsPanel; }
     }
 
     string? sessionNote; // почему нас выбросило на экран входа — показываем один раз
@@ -1459,7 +1470,7 @@ public partial class MainWindow : Window
                 {
                     pendingUpdate = u;
                     SetUpdateText($"Обновить до {u.Version}");
-                    SyncUpdateButtons();
+                    UpdateBtn.Visibility = Visibility.Visible;
                     if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить до {u.Version}» под карточкой аккаунта.");
                 }
             }
@@ -1547,21 +1558,13 @@ public partial class MainWindow : Window
         }
     }
 
-    // Кнопка «Обновить до X»: под карточкой аккаунта справа, а в узком окне (карточки нет) — в меню слева
-    void SetUpdateText(string text) => UpdateText.Text = RailUpdateText.Text = text;
-
-    void SyncUpdateButtons()
-    {
-        var has = pendingUpdate != null;
-        var rail = RailCard.Visibility == Visibility.Visible;
-        RailUpdateBtn.Visibility = has && rail ? Visibility.Visible : Visibility.Collapsed;
-        UpdateBtn.Visibility = has && !rail ? Visibility.Visible : Visibility.Collapsed;
-    }
+    // Кнопка «Обновить до X» стоит первой в блоке действий (справа под карточкой аккаунта, в узком окне — в меню слева)
+    void SetUpdateText(string text) => UpdateText.Text = text;
 
     async void UpdateBtn_Click(object sender, RoutedEventArgs e)
     {
         if (pendingUpdate == null) return;
-        UpdateBtn.IsEnabled = RailUpdateBtn.IsEnabled = false;
+        UpdateBtn.IsEnabled = false;
         try
         {
             var progress = new Progress<int?>(p => SetUpdateText($"Скачиваю {p ?? 0}%"));
@@ -1570,7 +1573,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SetUpdateText($"Обновить до {pendingUpdate.Version}");
-            UpdateBtn.IsEnabled = RailUpdateBtn.IsEnabled = true;
+            UpdateBtn.IsEnabled = true;
             Toast("Не удалось обновить лаунчер: " + ex.Message);
         }
     }
