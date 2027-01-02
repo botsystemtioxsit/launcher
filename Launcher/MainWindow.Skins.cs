@@ -18,8 +18,8 @@ public partial class MainWindow
     {
         var items = new (Button Btn, string Icon)[]
         {
-            (NavApps, "apps"), (NavStyle, "style"), (NavNet, "net"), (NavGames, "apps"), (NavExt, "ext"), (NavEnv, "env"),
-            (NavPhone, "phone"), (NavFeedback, "feedback"), (NavAccount, "account"),
+            (NavApps, "apps"), (NavStyle, "style"), (NavNet, "net"), (NavGames, "apps"), (NavExt, "ext"),
+            (NavPhone, "phone"), (NavSettings, "settings"), (NavAccount, "account"),
         };
         foreach (var (btn, icon) in items)
         {

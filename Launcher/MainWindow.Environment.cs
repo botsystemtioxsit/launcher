@@ -10,6 +10,20 @@ public partial class MainWindow
     Boot.Config envCfg = new();
     bool envLoading;
 
+    // Полоса вкладок раздела «Настройки»: то, что не нужно каждый день, собрано здесь
+    UIElement SettingsTabs(string active)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+        foreach (var (id, text) in new[] { ("env", "Окружение"), ("feedback", "Написать нам") })
+        {
+            var b = new Button { Content = text, Style = (Style)FindResource(active == id ? "Primary" : "Ghost"), Margin = new Thickness(0, 0, 8, 0) };
+            var target = id;
+            b.Click += (_, _) => ShowView(target);
+            row.Children.Add(b);
+        }
+        return row;
+    }
+
     void OpenEnv()
     {
         envCfg = Boot.Load();
@@ -21,7 +35,7 @@ public partial class MainWindow
     {
         envLoading = true;
         EnvBody.Children.Clear();
-        EnvBody.Children.Add(new TextBlock { Text = "Окружение", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        EnvBody.Children.Add(SettingsTabs("env"));
         EnvBody.Children.Add(new TextBlock
         {
             Text = "Выберите плагины, которые должны включаться сами при старте компьютера. Лаунчер запустится вместе с Windows, покажет плашку «Нажмите подтвердить», " +
