@@ -1,0 +1,45 @@
+DownloadsWindow | Text: 5 МБ/с
+DownloadsWindow | Text: Left: 18 с
+DownloadsWindow | Text: Speed: 4 МБ/с
+DownloadsWindow | Text: Update · ждёт
+DownloadsWindow | ToolTip: Развернуть
+DownloadsWindow | ToolTip: Свернуть
+MainWindow | Item: Диск C: — Windows · свободно 23 ГБ
+MainWindow | Item: Диск D: — Temp · свободно 217 ГБ
+MainWindow | Item: Системный диск (по умолчанию) — C: · свободно 23 ГБ
+MainWindow | Text: Now: Taskbar Plus — Downloading 38% · дальше: Wallpaper Plus, Mask Plus (extension)
+MainWindow | Text: Working · 1 of 5 · не вышло: 1 done
+MainWindow | Text: Диск для новых игр и плагинов. Уже установленное остаётся там, где стоит; обновления идут в ту же папку.
+MainWindow | Text: Добавьте тёмную тему для окна плагина…
+MainWindow | Text: Игорь
+MainWindow | Text: Куда устанавливать
+MainWindow | Text: Мария
+MainWindow | Text: Панель задач мигает после включения плагина…
+MainWindow | Text: Системный диск (по умолчанию) — C: · свободно 23 GB
+MainWindow | Text: Спасибо! Исправили в версии 1.34.1 — обновите лаунчер.
+MainWindow | Text: Телефон
+MainWindow | ToolTip: Развернуть
+MainWindow | ToolTip: Русский
+MainWindow | ToolTip: Свернуть
+--- строки, которые просили перевести, но их нет в словаре ---
+18 с
+4 МБ/с
+5 МБ/с
+Диск для новых игр и плагинов. Уже установленное остаётся там
+Диск для новых игр и плагинов. Уже установленное остаётся там, где стоит; обновления идут в ту же папку.
+Добавьте тёмную тему для окна плагина…
+Игорь
+Куда устанавливать
+Мария
+Панель задач мигает после включения плагина…
+Развернуть
+Свернуть
+Системный диск (по умолчанию) — C:
+Спасибо! Исправили в версии 1.34.1 — обновите лаунчер.
+Телефон
+где стоит; обновления идут в ту же папку.
+дальше: Wallpaper Plus
+дальше: Wallpaper Plus, Mask Plus
+ждёт
+не вышло: 1
+свободно 23
