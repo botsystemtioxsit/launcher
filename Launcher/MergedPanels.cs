@@ -34,6 +34,7 @@ sealed class MergedPanels
     double y0 = double.NaN, y1 = double.NaN;      // где перемычка сейчас
     double from0, from1, to0, to1;                // откуда и куда она едет
     bool wantAnimate;
+    bool railLinked;                              // открыта вкладка «Аккаунт» — карточка аккаунта соединена с содержимым
     bool running;
     readonly Stopwatch sw = new();
 
@@ -52,6 +53,15 @@ sealed class MergedPanels
         Invalidate();
     }
 
+    /// <summary>Карточка аккаунта справа (если она видна) соединяется с содержимым перемычкой — это её «вкладка».</summary>
+    public void SetRailLinked(bool on)
+    {
+        if (railLinked == on) return;
+        railLinked = on;
+        sig = "";
+        Invalidate();
+    }
+
     /// <summary>Вызывается после каждой раскладки окна; пересчитывает фигуру, только если что-то сдвинулось.</summary>
     public void Invalidate()
     {
@@ -62,7 +72,7 @@ sealed class MergedPanels
         Rect? r = rail.IsVisible ? Bounds(rail) : null;
         Rect? t = tab != null && tab.IsVisible ? Bounds(tab) : null;
 
-        var key = string.Join("|", scale, b, s, c, r?.ToString() ?? "-", t?.ToString() ?? "-");
+        var key = string.Join("|", scale, b, s, c, r?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue);
         if (key == sig) return;
         sig = key;
 
@@ -77,6 +87,14 @@ sealed class MergedPanels
         {
             g = U(g, Rounded(railR.Value));
             g = Neck(g, barR, railR.Value, railR.Value.Left + railR.Value.Width / 2);   // полоса ↔ карточка аккаунта
+            if (railLinked)
+            {
+                // содержимое ↔ карточка аккаунта: перемычка по прямому краю карточки (она одна, ездить ей некуда)
+                double rg = railR.Value.Left - contentR.Right;
+                double rr = Math.Min(Fillet, rg / 2);
+                double ra = railR.Value.Top + Round + rr, rb = railR.Value.Bottom - Round - rr;
+                if (rg >= 4 && rg <= 60 && rb - ra >= 8) g = U(g, Bridge(contentR.Right, railR.Value.Left, ra, rb, rr));
+            }
         }
         g.Freeze();
         staticGeo = g;
