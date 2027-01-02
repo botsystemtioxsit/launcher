@@ -41,7 +41,8 @@ sealed class MergedPanels
     double y0 = double.NaN, y1 = double.NaN;      // где перемычка сейчас
     double from0, from1, to0, to1;                // откуда и куда она едет
     bool wantAnimate;
-    bool railLinked;                              // открыта вкладка «Аккаунт» — карточка аккаунта соединена с содержимым
+    bool railLinked;                              // открыта вкладка справа («Аккаунт» или «Настройки») — она соединена с содержимым
+    bool railToActions;                           // перемычка справа стоит у «Настроек» (блок действий), а не у карточки аккаунта
     bool running;
 
     // проходы между островами, по которым может течь «трубка», и перемычка у карточки аккаунта
@@ -71,9 +72,10 @@ sealed class MergedPanels
     /// Что показать: вкладка меню, напротив которой стоит перемычка, и открыта ли «Аккаунт» (карточка справа).
     /// animate — плавно перетечь: между вкладками меню — как жидкость, между меню и карточкой — «перелётом».
     /// </summary>
-    public void SetState(FrameworkElement? btn, bool railOn, bool animate)
+    public void SetState(FrameworkElement? btn, bool railOn, bool animate, bool toActions = false)
     {
         bool was = railLinked;
+        railToActions = toActions;
         EndFlight();
         tab = btn;
         railLinked = railOn;
@@ -95,7 +97,7 @@ sealed class MergedPanels
         Rect? actB = r.HasValue && actions != null && actions.IsVisible ? Bounds(actions) : null;
         Rect? t = haveContent && tab != null && tab.IsVisible ? Bounds(tab) : null;
 
-        var key = string.Join("|", scale, b, s, haveContent ? c!.Value.ToString() : "-", r?.ToString() ?? "-", actB?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue);
+        var key = string.Join("|", scale, b, s, haveContent ? c!.Value.ToString() : "-", r?.ToString() ?? "-", actB?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue, railToActions);
         if (key == sig) return;
         sig = key;
         EndFlight();       // окно перестроилось посреди перелёта — дальше без него
@@ -151,7 +153,11 @@ sealed class MergedPanels
         {
             double rg = railR.Value.Left - contentR.Right;
             double rr = Math.Min(Fillet, rg / 2);
-            double ra = railR.Value.Top + Round + rr, rb = railR.Value.Bottom - Round - rr;
+            // справа перемычка стоит у карточки аккаунта, а для «Настроек» — у их кнопки в блоке действий (тот же проход)
+            bool toAct = railToActions && actionsR != null && t != null;
+            Rect tgt = toAct ? actionsR!.Value : railR.Value;
+            double ra = tgt.Top + Round + rr, rb = tgt.Bottom - Round - rr;
+            if (toAct) { ra = Math.Max(ra, t!.Value.Top); rb = Math.Min(rb, t.Value.Bottom); }
             maxGap = Math.Max(maxGap, rg);
             if (rg >= 4 && rg <= 60 && rb - ra >= 8)
             {
@@ -163,7 +169,7 @@ sealed class MergedPanels
         tubeThick = Math.Max(8, Math.Min(42, maxGap + 2));     // во всю ширину самого широкого прохода: края уходят под острова той же заливки, швов нет
 
         // перемычка между меню и содержимым (у выбранной вкладки)
-        haveBridge = t != null && leftOk;
+        haveBridge = t != null && leftOk && !(railLinked && r.HasValue && railToActions);      // «Настройки» справа: перемычки у меню нет
         double tA = double.NaN, tB = double.NaN;
         if (haveBridge)
         {
