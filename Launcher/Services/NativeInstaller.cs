@@ -291,6 +291,9 @@ static class NativeInstaller
     static readonly HashSet<string> ZipExts = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".dll", ".qm", ".json", ".txt", ".png", ".ico", ".conf", ".qss", ".pak", ".dat", ".svg",
         ".pyd", ".pyi", ".py", ".yml", ".yaml", ".ttf", ".bmp", ".typed", ".rst", ".zip", ".dylib", "" };
     // Документация и сценарии установки, которые лежат в архиве для людей: лаунчеру они не нужны, не распаковываются (и не запускаются).
+    // Серверная часть scrcpy для Phonecast лежит в архиве файлом без своего расширения, но с номером версии в имени
+    // (scrcpy-server-v3.3.4): «расширением» такое имя не считается. Разрешено только это имя и только данные (лаунчер файл не запускает).
+    static readonly System.Text.RegularExpressions.Regex ScrcpyServerName = new(@"^scrcpy-server-v[0-9]+(\.[0-9]+){1,3}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     static readonly HashSet<string> ZipSkip = new(StringComparer.OrdinalIgnoreCase) { ".md", ".ps1", ".cmd", ".bat" };
     // Вторая программа внутри архива допускается только по точному пути (adb у Phonecast).
     static readonly HashSet<string> ZipExtraExe = new(StringComparer.OrdinalIgnoreCase) { "platform-tools/adb.exe" };
@@ -311,7 +314,7 @@ static class NativeInstaller
                     if (rel.StartsWith('/') || rel.Contains("../") || rel.Contains(':') || rel.Contains("//")) throw new InvalidDataException("В архиве недопустимый путь к файлу");
                     var ext = Path.GetExtension(rel);
                     if (ZipSkip.Contains(ext)) continue;
-                    if (!ZipExts.Contains(ext)) throw new InvalidDataException("В архиве файл недопустимого вида: " + Path.GetFileName(rel));
+                    if (!ZipExts.Contains(ext) && !ScrcpyServerName.IsMatch(Path.GetFileName(rel))) throw new InvalidDataException("В архиве файл недопустимого вида: " + Path.GetFileName(rel));
                     if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(rel).Equals(exeName, StringComparison.OrdinalIgnoreCase)
                         && !ZipExtraExe.Any(x => rel.EndsWith("/" + x, StringComparison.OrdinalIgnoreCase) || rel.Equals(x, StringComparison.OrdinalIgnoreCase)))
                         throw new InvalidDataException("В архиве лишняя программа: " + Path.GetFileName(rel));
@@ -549,10 +552,11 @@ static class ZipSelfTest
 
             // Программа с большим набором файлов (Phonecast): вторая программа adb.exe только из platform-tools, документация и сценарии установки не распаковываются
             {
-                var big = MakeZip("big.zip", ("Phonecast/" + exe, "exe3"), ("Phonecast/_internal/a.pyd", "p"), ("Phonecast/_internal/LICENSE", "l"),
+                var big = MakeZip("big.zip", ("Phonecast/" + exe, "exe3"), ("Phonecast/_internal/a.pyd", "p"), ("Phonecast/_internal/LICENSE", "l"), ("Phonecast/_internal/phonecast/scrcpy-server-v3.3.4", "srv"),
                     ("Phonecast/platform-tools/adb.exe", "adb"), ("Phonecast/install.ps1", "ps"), ("Phonecast/Установить.cmd", "cmd"), ("Phonecast/README.md", "md"));
                 NativeInstaller.ReplaceFromZip(big, target, exe);
                 Check("большой архив: adb и файлы без расширения на месте", File.Exists(Path.Combine(target, "platform-tools", "adb.exe")) && File.Exists(Path.Combine(target, "_internal", "LICENSE")) && File.Exists(Path.Combine(target, "_internal", "a.pyd")));
+                Check("большой архив: файл scrcpy-server-v3.3.4 на месте", File.Exists(Path.Combine(target, "_internal", "phonecast", "scrcpy-server-v3.3.4")));
                 Check("большой архив: сценарии установки и документация не распакованы", !File.Exists(Path.Combine(target, "install.ps1")) && !File.Exists(Path.Combine(target, "Установить.cmd")) && !File.Exists(Path.Combine(target, "README.md")));
                 NativeInstaller.ReplaceFromZip(MakeZip("back.zip", (exe, "exe2")), target, exe);   // вернуть как для проверок ниже
             }
@@ -570,6 +574,7 @@ static class ZipSelfTest
             Hostile("полный путь (C:)", MakeZip("h2.zip", (exe, "x"), ("C:/Windows/evil.dll", "e")));
             Hostile("запускаемый скрипт .vbs", MakeZip("h3.zip", (exe, "x"), ("run.vbs", "calc")));
             Hostile("adb.exe не из папки platform-tools", MakeZip("h3b.zip", (exe, "x"), ("other/adb.exe", "e")));
+            Hostile("файл с чужим именем и номером версии", MakeZip("h3c.zip", (exe, "x"), ("payload-v1.2.3", "e")));
             Hostile("лишняя программа .exe", MakeZip("h4.zip", (exe, "x"), ("other.exe", "e")));
             Hostile("нет самой программы", MakeZip("h5.zip", ("readme.txt", "x")));
             var items = Enumerable.Range(0, 3100).Select(i => ("f" + i + ".txt", "x")).Append((exe, "x")).ToArray();
