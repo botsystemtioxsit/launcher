@@ -4,12 +4,14 @@ using System.Windows.Media.Animation;
 
 namespace BattleLauncher;
 
-// Запуск окна: сначала узкое — только верхняя полоса с кнопками и меню, потом оно раскрывается вправо:
-// появляется содержимое, а когда окно дорастает до ширины, где есть карточка аккаунта, из правого края выезжает и она.
+// Запуск окна: сначала узкое — только верхняя полоса с кнопками и меню (шесть вкладок) и так и стоит, пока человек не выберет вкладку.
+// Нажал вкладку — окно раскрывается вправо: появляется содержимое, а когда окно дорастает до ширины, где есть карточка аккаунта,
+// из правого края выезжает и она.
 public partial class MainWindow
 {
     const double IntroStartWidth = 230;        // узкое окно: полоса и меню
-    bool introPlanned, introRunning, railRevealed;
+    bool introPlanned, introWaiting, introRunning, railRevealed;
+    bool IntroHold => introWaiting || introRunning;       // пока окно узкое или раскрывается, нижний блок и «Аккаунт» в меню не показываем
     double introFinalWidth;
 
     // Вызывается из конструктора ДО показа окна: ставим узкую ширину и середину экрана для будущей полной ширины
@@ -26,27 +28,46 @@ public partial class MainWindow
         Width = IntroStartWidth;
         ContentIsland.Opacity = 0;
         BarTitle.Opacity = 0;
+        StateChanged += (_, _) => { if (introWaiting && WindowState != WindowState.Normal) FinishIntro(); };
     }
 
+    // Окно остаётся узким: показан только список вкладок. Раскрывается оно, когда человек выберет вкладку.
     void PlayIntro()
     {
         if (!introPlanned) return;
         introPlanned = false;
         if (WindowState != WindowState.Normal) { FinishIntro(); return; }
+        introWaiting = true;
+        UpdateRail();
+        AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnIntroClick));
+    }
+
+    // Нажатие на вкладку меню (кнопки окна и прочее раскрытие не запускают)
+    void OnIntroClick(object sender, RoutedEventArgs e)
+    {
+        if (!introWaiting) return;
+        if (e.OriginalSource is FrameworkElement b && (b == NavApps || b == NavStyle || b == NavNet || b == NavGames || b == NavExt || b == NavPhone))
+            ExpandIntro();
+    }
+
+    void ExpandIntro()
+    {
+        introWaiting = false;
+        if (WindowState != WindowState.Normal) { FinishIntro(); return; }
         introRunning = true;
         railRevealed = false;
         var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
-        var grow = new DoubleAnimation(IntroStartWidth, introFinalWidth, TimeSpan.FromMilliseconds(950))
+        var grow = new DoubleAnimation(IntroStartWidth, introFinalWidth, TimeSpan.FromMilliseconds(900))
         {
-            BeginTime = TimeSpan.FromMilliseconds(420),      // сначала узкое окно постоит — чтобы было видно, с чего оно раскрывается
+            BeginTime = TimeSpan.FromMilliseconds(60),
             EasingFunction = ease,
             FillBehavior = FillBehavior.HoldEnd
         };
         grow.Completed += (_, _) => FinishIntro();
         BeginAnimation(WidthProperty, grow);
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(500)) { BeginTime = TimeSpan.FromMilliseconds(720) };
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(450)) { BeginTime = TimeSpan.FromMilliseconds(260) };
         ContentIsland.BeginAnimation(OpacityProperty, fade);
-        var title = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(400)) { BeginTime = TimeSpan.FromMilliseconds(1100) };
+        var title = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(400)) { BeginTime = TimeSpan.FromMilliseconds(700) };
         BarTitle.BeginAnimation(OpacityProperty, title);
     }
 
@@ -58,7 +79,9 @@ public partial class MainWindow
         if (WindowState == WindowState.Normal) Width = introFinalWidth;
         ContentIsland.Opacity = 1; BarTitle.Opacity = 1;
         MinWidth = 760;
+        introWaiting = false;
         introRunning = false;
+        RemoveHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(OnIntroClick));
         UpdateRail();
     }
 

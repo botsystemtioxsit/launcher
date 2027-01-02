@@ -233,7 +233,8 @@ public partial class MainWindow : Window
         if (show != railWasShown) { railWasShown = show; ApplyBridgeState(false); }
         ContentIsland.Margin = show ? new Thickness(24, 24, 0, 8) : new Thickness(24, 24, 8, 8);
         // Аккаунт — это карточка справа; вкладка «Аккаунт» в меню нужна, только пока карточки нет (узкое окно)
-        NavAccount.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        NavAccount.Visibility = show || IntroHold ? Visibility.Collapsed : Visibility.Visible;
+        SideActionsHost.Visibility = IntroHold ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // Нижний блок (обновить лаунчер, очередь, обновить/запустить всё, язык, версия): справа под карточкой аккаунта, в узком окне — в меню слева
