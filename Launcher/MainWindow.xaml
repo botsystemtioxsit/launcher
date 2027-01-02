@@ -53,6 +53,7 @@
                 <Button x:Name="UpdateBtn" Visibility="Collapsed" Style="{StaticResource DotBtn}" Margin="0,0,0,10" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
                   <TextBlock x:Name="UpdateText" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
                 </Button>
+                <Button x:Name="NavSettings" Content="Настройки" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="NavSettings_Click"/>
                 <Button x:Name="OpsToggleBtn" Content="Очередь" Tag="&#xE8FD;" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
                 <Button x:Name="BulkUpdateBtn" Content="Обновить всё" Tag="&#xE72C;" Style="{StaticResource Nav}" Click="BulkUpdateBtn_Click" ToolTip="Обновить все приложения, плагины и расширения, у которых вышла новая версия"/>
                 <Button x:Name="BulkLaunchBtn" Content="Запустить всё" Tag="&#xE768;" Style="{StaticResource Nav}" Margin="0,6,0,0" Click="BulkLaunchBtn_Click" ToolTip="Запустить все установленные приложения и плагины, которые сейчас не работают"/>
@@ -74,7 +75,6 @@
               <Button x:Name="NavGames" Content="Игры" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavGames_Click"/>
               <Button x:Name="NavExt" Content="Расширения" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavExt_Click"/>
               <Button x:Name="NavPhone" Content="Телефон" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavPhone_Click"/>
-              <Button x:Name="NavSettings" Content="Настройки" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavSettings_Click"/>
               <Button x:Name="NavAccount" Content="Аккаунт" Visibility="Collapsed" Style="{StaticResource Nav}" Margin="0,8,0,0" Click="NavAccount_Click"/>
             </StackPanel>
           </DockPanel>

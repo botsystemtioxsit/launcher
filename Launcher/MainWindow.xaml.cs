@@ -220,6 +220,8 @@ public partial class MainWindow : Window
     void CapClose_Click(object s, RoutedEventArgs e) => Close();
     void RailCard_Click(object s, System.Windows.Input.MouseButtonEventArgs e) => NavAccount_Click(s, e);
 
+    bool railWasShown;
+
     // Правая карточка аккаунта есть, только пока окно достаточно широкое; в узком аккаунт — во вкладке «Аккаунт»
     void UpdateRail()
     {
@@ -228,6 +230,7 @@ public partial class MainWindow : Window
         RailActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         MoveActions(show);
         if (show) StartRailReveal();
+        if (show != railWasShown) { railWasShown = show; ApplyBridgeState(false); }
         ContentIsland.Margin = show ? new Thickness(24, 24, 0, 8) : new Thickness(24, 24, 8, 8);
         // Аккаунт — это карточка справа; вкладка «Аккаунт» в меню нужна, только пока карточки нет (узкое окно)
         NavAccount.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
@@ -555,11 +558,19 @@ public partial class MainWindow : Window
         "env" => NavSettings, "phone" => NavPhone, "feedback" => NavSettings, "account" => NavAccount, _ => null,
     };
 
+    // Перемычка: у вкладки меню слева; у «Аккаунта» — к карточке справа; у «Настроек» (они в блоке действий под карточкой) — к их кнопке справа
+    void ApplyBridgeState(bool animate)
+    {
+        bool railVisible = RailCard.Visibility == Visibility.Visible;
+        bool settings = currentView is "env" or "feedback";
+        panels?.SetState(NavFor(currentView), currentView == "account" || (settings && railVisible), animate, settings && railVisible);
+    }
+
     void ShowView(string name)
     {
         currentView = name;
         if (name is "env" or "feedback") lastSettingsView = name;
-        panels?.SetState(NavFor(name), name == "account", IsLoaded && App.ScreenshotDir == null);
+        ApplyBridgeState(IsLoaded && App.ScreenshotDir == null);
         var isPlug = name is "style" or "net" or "game" or "ext";
         AppsView.Visibility = name == "apps" ? Visibility.Visible : Visibility.Collapsed;
         PluginsView.Visibility = isPlug ? Visibility.Visible : Visibility.Collapsed;
