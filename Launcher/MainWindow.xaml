@@ -50,7 +50,7 @@
             <!-- Нижний блок (обновить лаунчер, очередь, обновить/запустить всё, язык, версия): в широком окне стоит справа под карточкой аккаунта, в узком — здесь -->
             <ContentControl x:Name="SideActionsHost" DockPanel.Dock="Bottom">
               <StackPanel x:Name="ActionsPanel">
-                <Button x:Name="UpdateBtn" Visibility="Collapsed" Style="{StaticResource Warn}" Margin="0,0,0,10" Padding="10,8" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
+                <Button x:Name="UpdateBtn" Visibility="Collapsed" Style="{StaticResource DotBtn}" Margin="0,0,0,10" Click="UpdateBtn_Click" ToolTip="Вышла новая версия лаунчера. Нажмите, чтобы обновить.">
                   <TextBlock x:Name="UpdateText" TextWrapping="Wrap" TextAlignment="Center" FontWeight="SemiBold"/>
                 </Button>
                 <Button x:Name="OpsToggleBtn" Content="Очередь" Tag="&#xE8FD;" Style="{StaticResource Nav}" Margin="0,0,0,6" Click="OpsToggleBtn_Click" ToolTip="Что сейчас обновляется, что стоит в очереди и чем всё закончилось"/>
