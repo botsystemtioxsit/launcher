@@ -41,7 +41,7 @@ public partial class MainWindow
     void BuildFeedbackView()
     {
         FeedbackBody.Children.Clear();
-        FeedbackBody.Children.Add(new TextBlock { Text = "Написать нам", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        FeedbackBody.Children.Add(SettingsTabs("feedback"));
         FeedbackBody.Children.Add(new TextBlock
         {
             Text = "Нашли ошибку или хотите что-то предложить? Напишите — сообщение придёт напрямую владельцу проекта, а ответ появится здесь же, внизу.",

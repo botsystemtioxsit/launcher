@@ -473,3 +473,6 @@ Ghost Shell · Запуск ⇒ Ghost Shell · Launch ⇒ Ghost Shell · Start
 Выберите версию. Файл берётся из выпуска на GitHub; если в нём нет файла для Windows, лаунчер так и скажет. ⇒ Choose a version. The file comes from the GitHub release; if it has no Windows file, the launcher will say so. ⇒ Wählen Sie eine Version. Die Datei stammt aus dem GitHub-Release; fehlt dort die Windows-Datei, sagt der Launcher das.
 Не получилось получить список:  ⇒ Could not get the list:  ⇒ Liste konnte nicht geladen werden: 
 вход по желанию ⇒ sign-in is optional ⇒ Anmeldung optional
+Обновить до {} ⇒ Update to {0} ⇒ Aktualisieren auf {0}
+Вышла новая версия лаунчера. Нажмите, чтобы обновить. ⇒ A new launcher version is out. Click to update. ⇒ Eine neue Launcher-Version ist erschienen. Zum Aktualisieren klicken.
+Вышел новый лаунчер {}. Нажмите «Обновить до {}» в меню слева. ⇒ Launcher {0} is out. Click “Update to {1}” in the menu on the left. ⇒ Launcher {0} ist erschienen. Klicken Sie links im Menü auf „Aktualisieren auf {1}“.

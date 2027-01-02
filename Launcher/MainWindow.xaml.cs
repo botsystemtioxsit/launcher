@@ -540,12 +540,13 @@ public partial class MainWindow : Window
     Button? NavFor(string view) => view switch
     {
         "apps" => NavApps, "style" => NavStyle, "net" => NavNet, "game" => NavGames, "ext" => NavExt,
-        "env" => NavEnv, "phone" => NavPhone, "feedback" => NavFeedback, "account" => NavAccount, _ => null,
+        "env" => NavSettings, "phone" => NavPhone, "feedback" => NavSettings, "account" => NavAccount, _ => null,
     };
 
     void ShowView(string name)
     {
         currentView = name;
+        if (name is "env" or "feedback") lastSettingsView = name;
         panels?.SetTab(NavFor(name), IsLoaded && App.ScreenshotDir == null);
         var isPlug = name is "style" or "net" or "game" or "ext";
         AppsView.Visibility = name == "apps" ? Visibility.Visible : Visibility.Collapsed;
@@ -554,8 +555,7 @@ public partial class MainWindow : Window
         EnvView.Visibility = name == "env" ? Visibility.Visible : Visibility.Collapsed;
         PhoneView.Visibility = name == "phone" ? Visibility.Visible : Visibility.Collapsed;
         NavPhone.Background = name == "phone" ? Res("Panel2") : Brushes.Transparent;
-        NavEnv.Background = name == "env" ? Res("Panel2") : Brushes.Transparent;
-        NavFeedback.Background = name == "feedback" ? Res("Panel2") : Brushes.Transparent;
+        NavSettings.Background = name is "env" or "feedback" ? Res("Panel2") : Brushes.Transparent;
         // «Аккаунт»: без входа показываем форму входа, со входом — сведения об аккаунте
         var signedIn = store.Active != null;
         LoginView.Visibility = name == "account" && !signedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -928,9 +928,10 @@ public partial class MainWindow : Window
     void NavGames_Click(object sender, RoutedEventArgs e) => ShowView("game");
     void NavExt_Click(object sender, RoutedEventArgs e) => ShowView("ext");
     void NavAccount_Click(object sender, RoutedEventArgs e) => ShowView("account");
-    void NavEnv_Click(object sender, RoutedEventArgs e) => ShowView("env");
+    // «Настройки»: открываем то, что смотрели в прошлый раз (Окружение или Написать нам)
+    void NavSettings_Click(object sender, RoutedEventArgs e) => ShowView(lastSettingsView);
+    string lastSettingsView = "env";
     void NavPhone_Click(object sender, RoutedEventArgs e) => ShowView("phone");
-    void NavFeedback_Click(object sender, RoutedEventArgs e) => ShowView("feedback");
 
     void AddAccount_Click(object sender, RoutedEventArgs e) { store.ActiveId = null; store.Save(); Render(); }
 
@@ -1457,9 +1458,9 @@ public partial class MainWindow : Window
                 if (u != null && u.Version != pendingUpdate?.Version)
                 {
                     pendingUpdate = u;
-                    UpdateText.Text = $"Вышел лаунчер {u.Version}";
-                    UpdateBar.Visibility = Visibility.Visible;
-                    if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить сейчас» вверху окна.");
+                    UpdateText.Text = $"Обновить до {u.Version}";
+                    UpdateBtn.Visibility = Visibility.Visible;
+                    if (notified.Add("launcher:" + u.Version)) AnnounceUpdate($"Вышел новый лаунчер {u.Version}. Нажмите «Обновить до {u.Version}» в меню слева.");
                 }
             }
             catch (Exception ex)
@@ -1552,12 +1553,12 @@ public partial class MainWindow : Window
         UpdateBtn.IsEnabled = false;
         try
         {
-            var progress = new Progress<int?>(p => UpdateText.Text = $"Скачиваю лаунчер {pendingUpdate.Version}… {p ?? 0}%");
+            var progress = new Progress<int?>(p => UpdateText.Text = $"Скачиваю {p ?? 0}%");
             await SelfUpdate.Apply(pendingUpdate, progress);
         }
         catch (Exception ex)
         {
-            UpdateText.Text = $"Вышел лаунчер {pendingUpdate.Version}";
+            UpdateText.Text = $"Обновить до {pendingUpdate.Version}";
             UpdateBtn.IsEnabled = true;
             Toast("Не удалось обновить лаунчер: " + ex.Message);
         }
