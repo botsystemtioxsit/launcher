@@ -99,7 +99,7 @@ public partial class MainWindow
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var big = Proxy(main);
-        if (update != null) { big.Content = "▲ " + update.Content; big.Style = (Style)FindResource("Warn"); }
+        if (update != null) { big.Content = update.Content; big.Style = (Style)FindResource("DotBtn"); }
         big.Padding = new Thickness(12, 9, 12, 9);
         line.Children.Add(big);
         if (extra.Count > 0 || info != null)   // описание и версии лежат в шестерёнке, поэтому она есть и у ещё не установленных
