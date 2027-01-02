@@ -14,6 +14,9 @@ namespace BattleLauncher;
 /// сначала край тянется к цели, потом второй край подтягивается следом.
 /// Фигура — объединение (Union) простых частей: скруглённые прямоугольники островов, прямоугольники перемычек и
 /// четыре вогнутых изгиба у каждой перемычки. Линия обводит только внешний контур объединения.
+/// Когда открывают «Аккаунт» (карточка справа) или уходят из него обратно к вкладке меню, перемычка «перелетает»:
+/// прежняя стекает в тонкую трубку, трубка бежит вверх по проходу между меню и содержимым, направо по проходу под
+/// верхней полосой и вниз по проходу между содержимым и карточкой, а там вырастает новая перемычка.
 /// </summary>
 sealed class MergedPanels
 {
@@ -21,6 +24,7 @@ sealed class MergedPanels
     const double Fillet = 12;       // радиус изгиба у перемычки
     const double NeckHalf = 23;     // половина ширины верхних перемычек (полоса ↔ меню, полоса ↔ карточка)
     const double AnimMs = 560;
+    const double FlightMs = 1100;   // перелёт между меню и карточкой аккаунта
 
     readonly Grid host;
     readonly Path path;
@@ -36,6 +40,21 @@ sealed class MergedPanels
     bool wantAnimate;
     bool railLinked;                              // открыта вкладка «Аккаунт» — карточка аккаунта соединена с содержимым
     bool running;
+
+    // проходы между островами, по которым может течь «трубка», и перемычка у карточки аккаунта
+    enum Fl { None, ToRail, FromRail }
+    Fl flightWanted;
+    bool leftOk, topOk, railOk;
+    double leftXL, leftXR, leftRad, leftLo, leftHi;   // проход между меню и содержимым
+    double topY, tubeThick;                           // середина прохода под верхней полосой и толщина трубки
+    double railXL, railXR, railRad, railA, railB;     // проход между содержимым и карточкой аккаунта
+    Geometry? railBridgeGeo;
+    // перелёт
+    bool flying, flyToRail;
+    double flA, flB;                                  // перемычка у меню, которая участвует в перелёте
+    Point[] fp = Array.Empty<Point>();                // путь трубки
+    double[] fc = Array.Empty<double>();              // накопленная длина до каждой точки пути
+    double fS, flightT;
     readonly Stopwatch sw = new();
 
     public MergedPanels(Grid host, Path path, FrameworkElement bar, FrameworkElement side, FrameworkElement content, FrameworkElement rail)
@@ -44,21 +63,19 @@ sealed class MergedPanels
         this.bar = bar; this.side = side; this.content = content; this.rail = rail;
     }
 
-    /// <summary>Вкладка меню, напротив которой стоит перемычка. animate — плавно перетечь от прежней.</summary>
-    public void SetTab(FrameworkElement? btn, bool animate)
+    /// <summary>
+    /// Что показать: вкладка меню, напротив которой стоит перемычка, и открыта ли «Аккаунт» (карточка справа).
+    /// animate — плавно перетечь: между вкладками меню — как жидкость, между меню и карточкой — «перелётом».
+    /// </summary>
+    public void SetState(FrameworkElement? btn, bool railOn, bool animate)
     {
+        bool was = railLinked;
+        EndFlight();
         tab = btn;
+        railLinked = railOn;
         wantAnimate = animate;
+        flightWanted = animate && railOn != was ? (railOn ? Fl.ToRail : Fl.FromRail) : Fl.None;
         sig = "";          // цели поменялись — пересчитать
-        Invalidate();
-    }
-
-    /// <summary>Карточка аккаунта справа (если она видна) соединяется с содержимым перемычкой — это её «вкладка».</summary>
-    public void SetRailLinked(bool on)
-    {
-        if (railLinked == on) return;
-        railLinked = on;
-        sig = "";
         Invalidate();
     }
 
@@ -75,6 +92,7 @@ sealed class MergedPanels
         var key = string.Join("|", scale, b, s, c, r?.ToString() ?? "-", t?.ToString() ?? "-", railLinked && r.HasValue);
         if (key == sig) return;
         sig = key;
+        EndFlight();       // окно перестроилось посреди перелёта — дальше без него
 
         var barR = Inset(b.Value, scale); var sideR = Inset(s.Value, scale); var contentR = Inset(c.Value, scale);
         Rect? railR = r.HasValue ? Inset(r.Value, scale) : null;
@@ -87,35 +105,130 @@ sealed class MergedPanels
         {
             g = U(g, Rounded(railR.Value));
             g = Neck(g, barR, railR.Value, railR.Value.Left + railR.Value.Width / 2);   // полоса ↔ карточка аккаунта
-            if (railLinked)
-            {
-                // содержимое ↔ карточка аккаунта: перемычка по прямому краю карточки (она одна, ездить ей некуда)
-                double rg = railR.Value.Left - contentR.Right;
-                double rr = Math.Min(Fillet, rg / 2);
-                double ra = railR.Value.Top + Round + rr, rb = railR.Value.Bottom - Round - rr;
-                if (rg >= 4 && rg <= 60 && rb - ra >= 8) g = U(g, Bridge(contentR.Right, railR.Value.Left, ra, rb, rr));
-            }
         }
         g.Freeze();
         staticGeo = g;
 
-        // перемычка между меню и содержимым
+        // проходы, по которым может течь «трубка»: левый (меню | содержимое), верхний (под полосой), правый (содержимое | карточка)
         double gap = contentR.Left - sideR.Right;
-        haveBridge = t != null && gap >= 4 && gap <= 60;
+        leftOk = gap >= 4 && gap <= 60;
+        if (leftOk)
+        {
+            leftXL = sideR.Right; leftXR = contentR.Left; leftRad = Math.Min(Fillet, gap / 2);
+            leftLo = sideR.Top + Round + leftRad; leftHi = sideR.Bottom - Round - leftRad;
+        }
+        double gapTop = Math.Min(sideR.Top, contentR.Top) - barR.Bottom;
+        topOk = gapTop >= 4 && gapTop <= 60;
+        topY = barR.Bottom + gapTop / 2;
+        railOk = false; railBridgeGeo = null;
+        double minGap = Math.Min(gap, gapTop);
+        if (railR != null)
+        {
+            double rg = railR.Value.Left - contentR.Right;
+            double rr = Math.Min(Fillet, rg / 2);
+            double ra = railR.Value.Top + Round + rr, rb = railR.Value.Bottom - Round - rr;
+            minGap = Math.Min(minGap, rg);
+            if (rg >= 4 && rg <= 60 && rb - ra >= 8)
+            {
+                railOk = true; railXL = contentR.Right; railXR = railR.Value.Left; railRad = rr; railA = ra; railB = rb;
+                railBridgeGeo = Bridge(railXL, railXR, ra, rb, rr);     // по прямому краю карточки (она одна, ездить ей некуда)
+                railBridgeGeo.Freeze();
+            }
+        }
+        tubeThick = Math.Max(4, Math.Min(11, minGap * 0.62));
+
+        // перемычка между меню и содержимым (у выбранной вкладки)
+        haveBridge = t != null && leftOk;
+        double tA = double.NaN, tB = double.NaN;
         if (haveBridge)
         {
-            bridgeL = sideR.Right; bridgeR = contentR.Left; bridgeFillet = Math.Min(Fillet, gap / 2);
-            double lo = sideR.Top + Round + bridgeFillet, hi = sideR.Bottom - Round - bridgeFillet;
-            double t0 = Math.Max(lo, t.Value.Top), t1 = Math.Min(hi, t.Value.Bottom);
-            if (t1 - t0 < 8) haveBridge = false;
-            else
-            {
-                if (double.IsNaN(y0) || (!wantAnimate && !running)) { Stop(); y0 = t0; y1 = t1; }
-                else if (wantAnimate || running) StartAnim(t0, t1);
-            }
+            bridgeL = leftXL; bridgeR = leftXR; bridgeFillet = leftRad;
+            tA = Math.Max(leftLo, t.Value.Top); tB = Math.Min(leftHi, t.Value.Bottom);
+            if (tB - tA < 8) haveBridge = false;
+        }
+
+        // перелёт между меню и карточкой аккаунта
+        bool flightStarted = false;
+        var want = flightWanted; flightWanted = Fl.None;
+        if (want == Fl.ToRail && railLinked && leftOk && topOk && railOk && !double.IsNaN(y0) && y1 > y0)
+        {
+            double fa = Math.Max(leftLo, y0), fb = Math.Min(leftHi, y1);
+            if (fb - fa >= 8) { BeginFlight(true, fa, fb); flightStarted = true; }
+        }
+        else if (want == Fl.FromRail && !railLinked && leftOk && topOk && railOk && haveBridge)
+        {
+            y0 = tA; y1 = tB;
+            BeginFlight(false, tA, tB); flightStarted = true;
+        }
+
+        if (haveBridge && !flightStarted)
+        {
+            if (double.IsNaN(y0) || (!wantAnimate && !running)) { Stop(); y0 = tA; y1 = tB; }
+            else if (wantAnimate || running) StartAnim(tA, tB);
         }
         wantAnimate = false;
         Apply();
+    }
+
+    // ---------- перелёт: перемычка стекает в трубку, трубка бежит по проходам, на другом конце вырастает перемычка ----------
+    void BeginFlight(bool toRail, double a, double b)
+    {
+        Stop();                                     // обычное перетекание между вкладками здесь не нужно
+        double xl = (leftXL + leftXR) / 2, xr = (railXL + railXR) / 2;
+        flA = a; flB = b; flyToRail = toRail;
+        var pts = toRail
+            ? new[] { new Point(xl, a + 4), new Point(xl, topY), new Point(xr, topY), new Point(xr, railA + 4) }
+            : new[] { new Point(xr, railA + 4), new Point(xr, topY), new Point(xl, topY), new Point(xl, a + 4) };
+        fp = pts;
+        fc = new double[pts.Length];
+        for (int i = 1; i < pts.Length; i++) fc[i] = fc[i - 1] + (pts[i] - pts[i - 1]).Length;
+        fS = fc[pts.Length - 1];
+        flightT = 0;
+        flying = true;
+        sw.Restart();
+        running = true; CompositionTarget.Rendering += Tick;
+    }
+
+    void EndFlight()
+    {
+        if (!flying) return;
+        flying = false;
+        Stop();
+    }
+
+    Point At(double s)
+    {
+        if (s <= 0) return fp[0];
+        for (int i = 1; i < fp.Length; i++)
+            if (s <= fc[i])
+            {
+                double k = fc[i] > fc[i - 1] ? (s - fc[i - 1]) / (fc[i] - fc[i - 1]) : 0;
+                return fp[i - 1] + (fp[i] - fp[i - 1]) * k;
+            }
+        return fp[fp.Length - 1];
+    }
+
+    // Тонкая «трубка» от sT до sH вдоль пути: обводка с круглыми концами и углами
+    Geometry? Tube(double sT, double sH)
+    {
+        if (sH - sT < 0.5) return null;
+        var pts = new System.Collections.Generic.List<Point>();
+        for (int i = 1; i < fp.Length - 1; i++)
+            if (fc[i] > sT + 0.01 && fc[i] < sH - 0.01) pts.Add(fp[i]);
+        pts.Add(At(sH));
+        var fig = new PathFigure { StartPoint = At(sT), IsClosed = false, IsFilled = false };
+        fig.Segments.Add(new PolyLineSegment(pts, true));
+        var pg = new PathGeometry();
+        pg.Figures.Add(fig);
+        var pen = new Pen(Brushes.Black, tubeThick) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        return pg.GetWidenedPathGeometry(pen);
+    }
+
+    // Перемычка длиной len от верхнего края a (на короткой длине изгибы уменьшаются, и она исчезает без рывка)
+    static Geometry? Piece(double xL, double xR, double a, double len, double r)
+    {
+        if (len < 1) return null;
+        return Bridge(xL, xR, a, a + len, Math.Min(r, len / 2));
     }
 
     // ---------- анимация «жидкости» ----------
@@ -136,6 +249,14 @@ sealed class MergedPanels
 
     void Tick(object? sender, EventArgs e)
     {
+        if (flying)
+        {
+            double f = sw.Elapsed.TotalMilliseconds / FlightMs;
+            if (f >= 1) { flying = false; Stop(); }
+            else flightT = f;
+            Apply();
+            return;
+        }
         double t = sw.Elapsed.TotalMilliseconds / AnimMs;
         if (t >= 1) { y0 = to0; y1 = to1; Stop(); }
         else
@@ -158,11 +279,35 @@ sealed class MergedPanels
     {
         if (staticGeo == null) return;
         Geometry g = staticGeo;
-        if (haveBridge && !double.IsNaN(y0) && y1 > y0)
+        Geometry? dyn = null;
+        void Add(Geometry? x) { if (x != null) dyn = dyn == null ? x : U(dyn, x); }
+
+        if (flying)
         {
-            var bridge = Bridge(bridgeL, bridgeR, y0, y1, bridgeFillet);
-            g = U(g, bridge);
+            double t = flightT;
+            double ps = EaseInOut(Clamp01(t / 0.40));              // прежняя перемычка стекает в трубку
+            double ph = EaseInOut(Clamp01(t / 0.60));              // голова трубки бежит по проходам
+            double pt = EaseInOut(Clamp01((t - 0.40) / 0.60));     // хвост подтягивается, когда источник опустел
+            double pd = EaseInOut(Clamp01((t - 0.55) / 0.40));     // новая перемычка вырастает у цели
+            double lenL = flB - flA, lenR = railB - railA;
+            if (flyToRail)
+            {
+                Add(Piece(leftXL, leftXR, flA, lenL * (1 - ps), leftRad));
+                Add(Piece(railXL, railXR, railA, lenR * pd, railRad));
+            }
+            else
+            {
+                Add(Piece(railXL, railXR, railA, lenR * (1 - ps), railRad));
+                Add(Piece(leftXL, leftXR, flA, lenL * pd, leftRad));
+            }
+            Add(Tube(pt * fS, ph * fS));
         }
+        else
+        {
+            if (haveBridge && !double.IsNaN(y0) && y1 > y0) Add(Bridge(bridgeL, bridgeR, y0, y1, bridgeFillet));
+            if (railLinked && railBridgeGeo != null) Add(railBridgeGeo);
+        }
+        if (dyn != null) g = U(g, dyn);
         if (g.CanFreeze) g.Freeze();
         path.Data = g;
     }
